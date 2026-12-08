@@ -1,0 +1,20 @@
+[package]
+name = "oximesh-aprs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "LoRa-APRS frames, payloads, digipeater rules and KISS/AX.25 conversion"
+
+[dependencies]
+heapless.workspace = true
+
+[dev-dependencies]
+# Only to show that MeshCore's parser accepts some APRS frames, which is why
+# the APRS check has to run first on a shared tier.
+oximesh-meshcore.workspace = true
+
+[lints]
+workspace = true

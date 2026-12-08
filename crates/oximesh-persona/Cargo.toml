@@ -1,0 +1,20 @@
+[package]
+name = "oximesh-persona"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Protocol-neutral persona and host-link seam for OxiMesh"
+
+[dependencies]
+heapless.workspace = true
+oximesh-hybrid.workspace = true
+oximesh-meshcore.workspace = true
+oximesh-policy.workspace = true
+oximesh-radio.workspace = true
+oximesh-time.workspace = true
+
+[lints]
+workspace = true

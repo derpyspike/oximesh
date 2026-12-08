@@ -1,0 +1,73 @@
+# Seeed XIAO nRF52840 + Wio-SX1262 kit (C++ env seeed_xiao_nrf52840_kit):
+# L76K GPS, 2 MB QSPI flash, no screen.
+#
+# Pin values come from variants/nrf52840/seeed_xiao_nrf52840_kit/variant.h,
+# D-pins translated through its variant.cpp g_ADigitalPinMap.
+
+name = "seeed-xiao-nrf52840-kit"
+display_name = "Seeed XIAO nRF52840 Kit"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+hw_model = "XiaoNrf52Kit"
+cpp_env = "seeed_xiao_nrf52840_kit"
+ble = "softdevice-s140-v7"
+# No screen.
+gps = true
+psram = false
+external_flash = true
+softdevice = "s140-v7"
+# LED_STATE_ON 0 (common anode).
+led_active_low = true
+# ADC_MULTIPLIER 3, divider switched on by VBAT_ENABLE low.
+battery_multiplier = 3.0
+battery_ctrl_active_low = true
+# C++ MAX_NUM_NODES=60.
+# 50 on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
+features = ["nodes-50"]
+
+[radio]
+kind = "sx1262"
+cs = "P0_04"     # D4
+sck = "P1_13"    # D8
+mosi = "P1_15"   # D10
+miso = "P1_14"   # D9
+reset = "P0_28"  # D2
+busy = "P0_29"   # D3
+dio1 = "P0_03"   # D1
+dio2_rf_switch = true
+rxen = "P0_05"   # D5
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+
+[pins]
+# HICHG low: 100 mA charging (variant.cpp).
+charge_rate = "P0_13"
+led = "P0_30"           # green, PIN_LED1
+gps_tx = "P1_11"        # D6, MCU to GNSS
+gps_rx = "P1_12"        # D7
+gps_standby = "P0_02"   # D0
+battery = "P0_31"
+battery_ctrl = "P0_14"
+qspi_sck = "P0_21"
+qspi_csn = "P0_25"
+qspi_io0 = "P0_20"
+qspi_io1 = "P0_24"
+qspi_io2 = "P0_22"
+qspi_io3 = "P0_23"
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+# OxiCore contacts also on the QSPI flash.
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "ext-contacts"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# seeed_xiao_nrf52840_kit: POSITIONDB, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 0
+telemetry = 0
+environment = 0

@@ -1,0 +1,99 @@
+name: Release
+
+# Builds every board's release images, generic and -spain (SFNarrow built
+# in, defaults/spain.toml), and attaches them to a DRAFT GitHub release.
+# Publishing the draft stays a manual step.
+#
+# Everything runs in the repo's Nix shell (flake.nix), with the same command
+# as on a laptop:
+#
+#   nix develop -c esp-toolchain
+#   nix develop -c cargo xtask release --defaults spain --out dist
+#
+# A board that fails to build does not block the others (xtask reports it
+# at the end and the step fails after the images are collected).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0); empty when run on a tag"
+        required: false
+        default: ""
+        type: string
+      boards:
+        description: "Boards to build, comma-separated; empty for all"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # git describe names the images
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+
+      - name: Cache rustup, cargo and the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: oximesh-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
+          restore-keys: oximesh-${{ runner.os }}-
+
+      - name: Toolchains
+        # espup asks the GitHub API for the Xtensa toolchain; without a token
+        # the shared runner IPs hit the anonymous rate limit.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: nix develop -c esp-toolchain
+
+      - name: Build the release images
+        env:
+          BOARDS: ${{ inputs.boards }}
+        run: |
+          args=(--defaults spain --out dist)
+          [[ -n "$BOARDS" ]] && args+=(--boards "$BOARDS")
+          nix develop -c cargo xtask release "${args[@]}"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: oximesh-images
+          path: dist/
+          if-no-files-found: warn
+
+  draft-release:
+    needs: build
+    if: always() && needs.build.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: oximesh-images
+          path: dist
+
+      - name: Draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: OxiMesh ${{ inputs.tag || github.ref_name }}
+          files: dist/*
+          fail_on_unmatched_files: false

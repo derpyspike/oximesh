@@ -1,0 +1,62 @@
+# nRF52 ProMicro DIY SX1262, without a screen: the same board and pins as
+# nrf52-promicro-diy-sx1262; C++ only builds it with
+# MESHTASTIC_EXCLUDE_DISPLAY/SCREEN (env nrf52_promicro_diy_sx1262-noscreen).
+#
+# Pin values come from variants/nrf52840/diy/nrf52_promicro_diy_sx1262/variant.h.
+
+name = "nrf52-promicro-diy-sx1262-noscreen"
+display_name = "nRF52 ProMicro DIY SX1262 (No Screen)"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+hw_model = "Nrf52PromicroDiy"
+cpp_env = "nrf52_promicro_diy_sx1262-noscreen"
+ble = "softdevice-s140-v6"
+# No screen.
+gps = true
+psram = false
+external_flash = false
+softdevice = "s140-v6"
+# VBAT_DIVIDER_COMP.
+battery_multiplier = 1.73
+# 50 nodes on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
+features = ["nodes-50"]
+
+[radio]
+kind = "sx1262"
+cs = "P1_13"
+sck = "P1_11"
+mosi = "P1_15"
+miso = "P0_02"
+reset = "P0_09"
+busy = "P0_29"
+dio1 = "P0_10"
+dio2_rf_switch = true
+rxen = "P0_17"
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+
+[pins]
+# PIN_3V3_EN: initVariant drives it high (the LoRa module may sit on it).
+power_3v3 = "P0_13"
+button = "P1_00"
+battery = "P0_31"
+gps_tx = "P0_20"
+gps_rx = "P0_22"
+gps_enable = "P0_24"
+led = "P0_15"
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# nrf52_promicro_diy_sx1262-noscreen: MAX_SATELLITE_NODES=5, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 5
+telemetry = 0
+environment = 0

@@ -1,0 +1,71 @@
+# CutreTech ESP32-S3: a XIAO-ESP32S3-class board (8 MB, PSRAM) with an
+# E22 (SX1262 or SX1268) on RXEN, no screen, no GPS.
+#
+# Pin values come from the Nexus variant files:
+# variants/esp32s3/cutretech-esp32s3/variant.h (C++ builds it as
+# EBYTE_ESP32_S3).
+
+name = "cutretech-esp32s3"
+display_name = "CutreTech ESP32-S3"
+mcu = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+firmware_crate = "oximesh-fw-esp32s3"
+flash_tool = "espflash"
+hw_model = "EbyteEsp32S3"
+cpp_env = "cutretech-esp32s3"
+flash_size = "8mb"
+# DIO at 80 MHz, as the C++ bootloader on these octal-PSRAM (qio_opi)
+# modules: the ROM cannot load a QIO bootloader on them (seen on the E290:
+# ets_loader.c 78 boot loop).
+flash_mode = "dio"
+flash_freq = "80mhz"
+# Native USB only.
+console = "usb"
+ble = "nimble"
+# No screen, no GPS.
+gps = false
+# The XIAO's orange LED on GPIO21 lights on a low level (C++ LED_STATE_ON 0).
+led_active_low = true
+# Octal (OPI) PSRAM. The node table lives there: 200 nodes, as C++ on a
+# 8 MB ESP32-S3 (internal RAM keeps a 16-peer fallback and the per-node
+# tables of 50), as on the XIAO S3, V4 and E290 (Jenny, 2026-12-07).
+psram = true
+psram_mode = "octal"
+psram_nodes = 200
+external_flash = false
+features = ["nodes-50", "nodes-in-psram", "psram-buffers"]
+
+[radio]
+# C++ enables SX1262 and SX1268; the SX1268 speaks the same commands.
+kind = "sx1262"
+cs = 5
+sck = 7
+mosi = 9
+miso = 8
+reset = 3
+busy = 4
+dio1 = 2
+dio2_rf_switch = true
+rxen = 6
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+# The E22's own PA is ignored, as C++ (variant.h:21).
+max_power = 22
+
+[pins]
+# C++ LED_POWER. No button: D0 (GPIO1) is the battery pin.
+led_power = 21
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# ESP32-S3 with BOARD_HAS_PSRAM: MEM_CLASS_LARGE, MAX_SATELLITE_NODES=250, in PSRAM.
+[satellites]
+positions = 250
+telemetry = 250
+environment = 250

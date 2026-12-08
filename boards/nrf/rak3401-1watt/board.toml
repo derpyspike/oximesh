@@ -1,0 +1,67 @@
+# RAK3401 + RAK13302 1 W LoRa module (nRF52840 + SX1262 + PA), no screen.
+#
+# Pin values come from variants/nrf52840/rak3401_1watt/variant.h and the
+# RAK13302 gain curve from src/configuration.h:411-413.
+
+name = "rak3401-1watt"
+display_name = "RAK3401 1W"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+hw_model = "Rak3401"
+cpp_env = "rak3401-1watt"
+ble = "softdevice-s140-v6"
+# No screen.
+gps = true
+psram = false
+# IS25LP080D shares the radio's SPI1 pins here; not used.
+external_flash = false
+# RAK bootloader 0.4.3 carries S140 6.1.1 (C++ board wiscore_rak4631,
+# nrf52840_s140_v6.ld): the app starts at 0x26000. A v7 image never runs.
+softdevice = "s140-v6"
+battery_multiplier = 1.73
+# 50 nodes on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
+features = ["nodes-50"]
+
+[radio]
+kind = "sx1262"
+cs = "P0_26"
+sck = "P0_03"
+mosi = "P0_30"
+miso = "P0_29"
+reset = "P0_04"
+busy = "P0_09"
+dio1 = "P0_10"
+# SX126X_POWER_EN 21.
+power = "P0_21"
+dio2_rf_switch = true
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+# RAK13302 TX_GAIN_LORA: dB the PA adds at each SX1262 level from 0 dBm.
+tx_gain = [7, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8]
+
+[pins]
+# PIN_3V3_EN 34 (WB_IO2), high from initVariant and main.cpp.
+power_3v3 = "P1_02"
+led = "P1_03"
+# LED_NOTIFICATION (LED_BLUE, 36): the external notification LED; the
+# green one above is the status LED.
+led_notification = "P1_04"
+battery = "P0_05"
+gps_rx = "P0_15"
+gps_tx = "P0_16"
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# rak3401-1watt: POSITIONDB, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 0
+telemetry = 0
+environment = 0

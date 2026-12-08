@@ -1,0 +1,19 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Repository tasks for OxiMesh"
+
+[dependencies]
+micropb-gen.workspace = true
+oximesh-proto.workspace = true
+oximesh-store.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

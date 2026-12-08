@@ -1,0 +1,1068 @@
+//! Radio setters with the C++ texts: `SETROLE`, `SETPOWER`/`SETPWR`/
+//! `SETTXPOWER`, `GETTXPOWER`, `IGNOREMQTT`/`IGNORMQTT`,
+//! `SETPREAMBLE`/`SETPRE`, `SETSYNCWORD`/`SETSW`, `SETLORA`,
+//! `PRESET`/`SETPRESET` and `LORA-STATUS`/`LRS`.
+//!
+//! LoRa changes are staged and applied 5 s later, as C++ does, so the reply
+//! still goes out on the old settings.
+
+use core::fmt::Write as _;
+
+use oximesh_store::nexus_vault::fields;
+
+use crate::args::{atof, atoi, skip_token};
+use crate::context::{LoraStage, NexusContext};
+use crate::error::CommandError;
+use crate::invocation::Invocation;
+use crate::response::Response;
+
+command!(
+    SETROLE,
+    ["SETROLE"],
+    Radio,
+    "SETROLE <role> [RAM]",
+    "Set the device role",
+    set_role
+);
+command!(
+    SETPOWER,
+    ["SETPOWER", "SETTXPOWER", "SETPWR"],
+    Radio,
+    "SETPOWER <-9..31>",
+    "Set the LoRa TX power",
+    set_power
+);
+command!(
+    GETTXPOWER,
+    ["GETTXPOWER"],
+    Radio,
+    "GETTXPOWER",
+    "Configured and chip TX power",
+    get_tx_power
+);
+command!(
+    IGNOREMQTT,
+    ["IGNOREMQTT", "IGNORMQTT"],
+    Radio,
+    "IGNOREMQTT [ON|OFF]",
+    "Ignore packets that came via MQTT",
+    ignore_mqtt
+);
+command!(
+    SETPREAMBLE,
+    ["SETPREAMBLE", "SETPRE"],
+    Radio,
+    "SETPREAMBLE [6..1024]",
+    "Preamble length override",
+    set_preamble
+);
+command!(
+    SETSYNCWORD,
+    ["SETSYNCWORD", "SETSW"],
+    Radio,
+    "SETSYNCWORD [0xNN|RESET]",
+    "LoRa sync word override",
+    set_syncword
+);
+command!(
+    SETLORA,
+    ["SETLORA"],
+    Radio,
+    "SETLORA <SF> <BW> <CR> <MHz>",
+    "Manual LoRa modem settings",
+    set_lora
+);
+command!(
+    PRESET,
+    ["PRESET", "SETPRESET"],
+    Radio,
+    "PRESET <name>",
+    "Nexus LoRa presets (LF, MADRID24, MINI-1, ...)",
+    preset
+);
+command!(LNA, ["LNA"], Radio, "LNA", "Front-end LNA state", lna);
+command!(
+    SETLNA,
+    ["SETLNA"],
+    Radio,
+    "SETLNA <ON|OFF|BYPASS>",
+    "Front-end LNA on or bypassed",
+    set_lna
+);
+command!(
+    LORA_STATUS,
+    ["LORA-STATUS", "LRS"],
+    Radio,
+    "LORA-STATUS",
+    "The radio as configured",
+    lora_status
+);
+
+fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
+    write!(out, "OM: Unknown command '{}'", invocation.line)?;
+    Err(CommandError::UnknownCommand)
+}
+
+fn args<'a>(invocation: &Invocation<'a>) -> &'a str {
+    invocation.args.trim_start_matches(' ')
+}
+
+/// C++ `SETROLE` names (and digits 0..13).
+fn role_number(name: &str) -> Option<u8> {
+    let is = |names: &[&str]| {
+        names
+            .iter()
+            .any(|candidate| name.eq_ignore_ascii_case(candidate))
+    };
+    Some(if is(&["CLIENT"]) {
+        0
+    } else if is(&["SENS", "SENSOR"]) {
+        6
+    } else if is(&["RTR", "ROUTER"]) {
+        2
+    } else if is(&["RTR_CLIENT"]) {
+        3
+    } else if is(&["ROUTER_LATE"]) {
+        11
+    } else if is(&["BASE", "CLIENT_BASE"]) {
+        12
+    } else if is(&["MUTE", "CLIENT_MUTE"]) {
+        1
+    } else if is(&["HIDDEN", "CLIENT_HIDDEN"]) {
+        8
+    } else if is(&["LOST", "LOST_AND_FOUND"]) {
+        9
+    } else if is(&["TAK"]) {
+        7
+    } else if is(&["TAK_TRACKER"]) {
+        10
+    } else if name.starts_with(|c: char| c.is_ascii_digit()) {
+        u8::try_from(atoi(name)).ok().filter(|role| *role <= 13)?
+    } else {
+        return None;
+    })
+}
+
+fn set_role(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let text = args(invocation);
+    if text.is_empty() {
+        return unknown(invocation, out);
+    }
+    // C++ copies the role token into a 32-byte buffer.
+    let end = text.find(' ').unwrap_or(text.len());
+    let name = crate::args::capped(&text[..end], 31);
+    let ram = text[end..]
+        .trim_start_matches(' ')
+        .eq_ignore_ascii_case("RAM");
+    match role_number(name) {
+        Some(role) if ram => {
+            context.set_role(role, true);
+            write!(out, "OM: Role set to {name} ({role}) in RAM (no reboot).")?;
+        }
+        Some(role) => {
+            context.set_role(role, false);
+            write!(out, "OM: Role updated to {name} ({role}).")?;
+        }
+        None => write!(out, "OM: Invalid role '{name}'")?,
+    }
+    Ok(())
+}
+
+fn set_power(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let text = args(invocation);
+    if text.is_empty() {
+        return unknown(invocation, out);
+    }
+    // C++ narrows atoi() to an int8_t before its range check, so 286 set
+    // 30 dBm and "abc" set 0 (the region maximum). Check the whole number,
+    // and want digits (review NX-09).
+    match crate::args::strtol(text).0 {
+        Some(power @ -9..=31) => {
+            let power = power as i8;
+            context.set_tx_power(power);
+            write!(out, "OM: TX Power set to {power} dBm.")?;
+        }
+        _ => write!(out, "OM: Invalid Power (-9 to 31)")?,
+    }
+    Ok(())
+}
+
+fn get_tx_power(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if !args(invocation).is_empty() {
+        return unknown(invocation, out);
+    }
+    let active = context.lora().tx_power_dbm;
+    let chip = context.chip_power(active);
+    write!(out, "OM TX Power:\nActive: {active} dBm\nChip: {chip} dBm")?;
+    Ok(())
+}
+
+fn ignore_mqtt(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let text = args(invocation);
+    if text.is_empty() {
+        let on = context.lora().ignore_mqtt;
+        write!(
+            out,
+            "OM: LoRa Ignore MQTT is {}",
+            if on { "ON" } else { "OFF" }
+        )?;
+        return Ok(());
+    }
+    let on = text.eq_ignore_ascii_case("ON") || text == "1";
+    context.set_ignore_mqtt(on);
+    write!(
+        out,
+        "OM: LoRa Ignore MQTT set to {}",
+        if on { "ON" } else { "OFF" }
+    )?;
+    Ok(())
+}
+
+fn set_preamble(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let text = args(invocation);
+    if text.is_empty() {
+        let mut current = 0;
+        context.with_vault(&mut |vault| current = vault.u16(fields::PREAMBLE_OVERRIDE));
+        write!(out, "OM Preamble Override: {current}")?;
+        return Ok(());
+    }
+    let value = atoi(text);
+    if (6..=1024).contains(&value) {
+        context.with_vault(&mut |vault| vault.set_u16(fields::PREAMBLE_OVERRIDE, value as u16));
+        context.stage_lora(LoraStage::Reapply);
+        write!(out, "OM: Preamble Length set to {value}. Applying in 5s...")?;
+    } else {
+        write!(out, "OM: Invalid Preamble (6-1024)")?;
+    }
+    Ok(())
+}
+
+/// C `strtoul(text, &end, 0)` that must read at least one digit.
+fn strtoul_digits(text: &str) -> Option<u64> {
+    let trimmed = text.trim_start_matches([' ', '\t']);
+    let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    unsigned
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then(|| crate::args::strtoul_base0(text))
+}
+
+fn set_syncword(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let text = args(invocation);
+    if text.is_empty() {
+        let mut current = 0;
+        context.with_vault(&mut |vault| current = vault.u8(fields::SYNCWORD_OVERRIDE));
+        if current == 0 {
+            write!(out, "OM Sync Word: 0x2B (Meshtastic default)")?;
+        } else {
+            write!(out, "OM Sync Word: 0x{current:02X} (override)")?;
+        }
+        return Ok(());
+    }
+    let is = |names: &[&str]| names.iter().any(|name| text.eq_ignore_ascii_case(name));
+    if is(&["RESET", "DEFAULT", "DEF"]) {
+        context.with_vault(&mut |vault| vault.set_u8(fields::SYNCWORD_OVERRIDE, 0));
+        context.stage_lora(LoraStage::Reapply);
+        write!(
+            out,
+            "OM: Sync Word reset to default 0x2B. Applying in 5s..."
+        )?;
+        return Ok(());
+    }
+    match strtoul_digits(text).filter(|value| *value <= 0xFF) {
+        None => write!(out, "OM: Invalid SyncWord (0x00-0xFF, RESET)")?,
+        Some(value) => {
+            let byte = value as u8;
+            context.with_vault(&mut |vault| vault.set_u8(fields::SYNCWORD_OVERRIDE, byte));
+            context.stage_lora(LoraStage::Reapply);
+            write!(out, "OM: Sync Word set to 0x{byte:02X}. Applying in 5s...")?;
+        }
+    }
+    Ok(())
+}
+
+fn set_lora(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let mut text = args(invocation);
+    if text.is_empty() {
+        return unknown(invocation, out);
+    }
+    let sf = atoi(text);
+    text = skip_token(text);
+    let bw = atoi(text);
+    text = skip_token(text);
+    let cr = atoi(text);
+    text = skip_token(text);
+    let freq = atof(text);
+    let ghz24 = (2400.0..=2500.0).contains(&freq);
+    let freq_ok = (863.0..=873.0).contains(&freq) || ghz24;
+    let bw_ok = if ghz24 {
+        matches!(bw, 200 | 400 | 800 | 1600)
+    } else {
+        matches!(bw, 31 | 62 | 125 | 250 | 500)
+    };
+    // The radio's bands, as PRESET checks them: SETLORA 2450 on an SX1262
+    // was accepted, saved and left the node on an unusable link (NX-07).
+    let (cap_24, cap_sub, no_mini) = bands(context.system().board.radio);
+    let params_ok = (5..=12).contains(&sf) && (5..=8).contains(&cr) && bw_ok && freq_ok;
+    if params_ok && ghz24 && !cap_24 {
+        write!(out, "OM: Cannot set 2.4GHz LoRa on this single-band radio.")?;
+    } else if params_ok && !ghz24 && !cap_sub {
+        write!(
+            out,
+            "OM: Cannot set Sub-GHz LoRa on this single-band radio."
+        )?;
+    } else if params_ok && bw == 31 && no_mini {
+        write!(out, "OM: BW 31.25 kHz is not supported on this radio.")?;
+    } else if params_ok {
+        context.stage_lora(LoraStage::Manual {
+            sf: sf as u8,
+            bw: bw as u16,
+            cr: cr as u8,
+            freq_mhz: freq,
+            region: None,
+        });
+        write!(
+            out,
+            "OM: LoRa accepted. SF:{sf} BW:{bw} CR:{cr} Freq:{freq:.4}MHz. Applying LIVE in 5s.",
+            freq = crate::fixed::Fixed(freq)
+        )?;
+    } else if ghz24 {
+        write!(
+            out,
+            "OM: Invalid 2.4GHz params (SF:5-12, CR:5-8, BW:200|400|800|1600, Freq:2400-2500)"
+        )?;
+    } else {
+        write!(
+            out,
+            "OM: Invalid sub-GHz params (SF:5-12, CR:5-8, BW:31|62|125|250|500, Freq:863-873)"
+        )?;
+    }
+    Ok(())
+}
+
+/// Region codes the presets use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Region {
+    Eu868,
+    Lora24,
+    Eu866,
+    EuN868,
+}
+
+impl Region {
+    fn code(self) -> u32 {
+        match self {
+            Region::Eu868 => 3,
+            Region::Lora24 => 13,
+            Region::Eu866 => 29,
+            Region::EuN868 => 32,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Region::Eu868 => "EU_868",
+            Region::Lora24 => "LORA_24",
+            Region::Eu866 => "EU_866",
+            Region::EuN868 => "EU_N_868",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Params {
+    sf: u8,
+    bw: u16,
+    cr: u8,
+    freq: f32,
+    region: Region,
+}
+
+const fn p(sf: u8, bw: u16, cr: u8, freq: f32, region: Region) -> Params {
+    Params {
+        sf,
+        bw,
+        cr,
+        freq,
+        region,
+    }
+}
+
+/// A preset is fixed, or follows the band the node is on now.
+#[derive(Clone, Copy, Debug)]
+enum Target {
+    Fixed(Params),
+    Band { ghz24: Params, sub_ghz: Params },
+}
+
+/// C++ `PRESET` names and targets, in C++ order (generated from
+/// `NexusCommands.cpp`; 57 rows, 159 names).
+// The C++ float literals are kept exactly as written there.
+#[allow(clippy::excessive_precision)]
+const PRESETS: &[(&[&str], Target)] = &[
+    (
+        &["MADRID24", "MADRID-24", "MADRID_24"],
+        Target::Fixed(p(9, 400, 5, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["LF24", "LONGFAST24", "LONGFAST_24"],
+        Target::Fixed(p(11, 800, 5, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["MS24", "MEDSLOW24", "MEDSLOW_24"],
+        Target::Fixed(p(10, 800, 5, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["MF24", "MEDFAST24", "MEDFAST_24"],
+        Target::Fixed(p(9, 800, 5, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["SS24", "SHORTSLOW24", "SHORTSLOW_24"],
+        Target::Fixed(p(8, 800, 5, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["SF24", "SHORTFAST24", "SHORTFAST_24"],
+        Target::Fixed(p(7, 800, 5, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["LM24", "LONGMODERATE24", "LONGMODERATE_24"],
+        Target::Fixed(p(11, 400, 8, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["LS24", "LONGSLOW24", "LONGSLOW_24"],
+        Target::Fixed(p(12, 400, 8, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["ST24", "SHORTTURBO24", "SHORTTURBO_24"],
+        Target::Fixed(p(7, 1600, 5, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["LT24", "LONGTURBO24", "LONGTURBO_24"],
+        Target::Fixed(p(11, 1600, 8, 2482.0000, Region::Lora24)),
+    ),
+    (
+        &["LF868", "LONGFAST868", "LONGFAST_868"],
+        Target::Fixed(p(11, 250, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["MS868", "MEDSLOW868", "MEDSLOW_868"],
+        Target::Fixed(p(10, 250, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["MF868", "MEDFAST868", "MEDFAST_868"],
+        Target::Fixed(p(9, 250, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["SS868", "SHORTSLOW868", "SHORTSLOW_868"],
+        Target::Fixed(p(8, 250, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["SF868", "SHORTFAST868", "SHORTFAST_868"],
+        Target::Fixed(p(7, 250, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["LM868", "LONGMODERATE868", "LONGMODERATE_868"],
+        Target::Fixed(p(11, 125, 8, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["LS868", "LONGSLOW868", "LONGSLOW_868"],
+        Target::Fixed(p(12, 125, 8, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["ST868", "SHORTTURBO868", "SHORTTURBO_868"],
+        Target::Fixed(p(7, 500, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["LT868", "LONGTURBO868", "LONGTURBO_868"],
+        Target::Fixed(p(11, 500, 8, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["LF", "LONGFAST"],
+        Target::Band {
+            ghz24: p(11, 800, 5, 2482.0000, Region::Lora24),
+            sub_ghz: p(11, 250, 5, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["LT", "LONGTURBO"],
+        Target::Band {
+            ghz24: p(11, 1600, 8, 2482.0000, Region::Lora24),
+            sub_ghz: p(11, 500, 8, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["LM", "LONGMODERATE"],
+        Target::Band {
+            ghz24: p(11, 400, 8, 2482.0000, Region::Lora24),
+            sub_ghz: p(11, 125, 8, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["LS", "LONGSLOW"],
+        Target::Band {
+            ghz24: p(12, 400, 8, 2482.0000, Region::Lora24),
+            sub_ghz: p(12, 125, 8, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["MF", "MEDFAST"],
+        Target::Band {
+            ghz24: p(9, 800, 5, 2482.0000, Region::Lora24),
+            sub_ghz: p(9, 250, 5, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["MS", "MEDSLOW"],
+        Target::Band {
+            ghz24: p(10, 800, 5, 2482.0000, Region::Lora24),
+            sub_ghz: p(10, 250, 5, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["SS", "SHORTSLOW"],
+        Target::Band {
+            ghz24: p(8, 800, 5, 2482.0000, Region::Lora24),
+            sub_ghz: p(8, 250, 5, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["SF", "SHORTFAST"],
+        Target::Band {
+            ghz24: p(7, 800, 5, 2482.0000, Region::Lora24),
+            sub_ghz: p(7, 250, 5, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["ST", "SHORTTURBO"],
+        Target::Band {
+            ghz24: p(7, 1600, 5, 2482.0000, Region::Lora24),
+            sub_ghz: p(7, 500, 5, 869.5250, Region::Eu868),
+        },
+    ),
+    (
+        &["NF", "NARROWFAST", "NARF", "NARROW_FAST", "NARROW-FAST"],
+        Target::Fixed(p(7, 62, 6, 869.4417, Region::EuN868)),
+    ),
+    (
+        &["NS", "NARROWSLOW", "NARS", "NARROW_SLOW", "NARROW-SLOW"],
+        Target::Fixed(p(8, 62, 6, 869.4417, Region::EuN868)),
+    ),
+    (
+        &["LITEFAST", "LITEF", "LITE_FAST", "LITE-FAST"],
+        Target::Fixed(p(9, 125, 5, 866.3000, Region::Eu866)),
+    ),
+    (
+        &["LITESLOW", "LITES", "LITE_SLOW", "LITE-SLOW"],
+        Target::Fixed(p(10, 125, 5, 865.7000, Region::Eu866)),
+    ),
+    (
+        &["P1", "SFNARROW"],
+        Target::Fixed(p(7, 62, 5, 869.6180, Region::Eu868)),
+    ),
+    (
+        &["P7", "NARROWPLUS"],
+        Target::Fixed(p(6, 62, 5, 869.6180, Region::Eu868)),
+    ),
+    (
+        &["NARROWPROMAX", "NARROWPREMIUM"],
+        Target::Fixed(p(5, 62, 5, 869.6180, Region::Eu868)),
+    ),
+    (
+        &["SP", "SHORTPLUS"],
+        Target::Fixed(p(6, 250, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["SPM", "SHORTPROMAX"],
+        Target::Fixed(p(5, 250, 5, 869.5250, Region::Eu868)),
+    ),
+    (
+        &["CZ", "CZECHIA"],
+        Target::Fixed(p(7, 62, 5, 869.4320, Region::Eu868)),
+    ),
+    (
+        &["MM", "MADMESH"],
+        Target::Fixed(p(8, 62, 5, 869.6180, Region::Eu868)),
+    ),
+    (
+        &["NAP-1", "NAP1"],
+        Target::Fixed(p(7, 125, 5, 865.7000, Region::Eu866)),
+    ),
+    (
+        &["NAP-2", "NAP2"],
+        Target::Fixed(p(7, 125, 5, 866.3000, Region::Eu866)),
+    ),
+    (
+        &["NAP-3", "NAP3"],
+        Target::Fixed(p(7, 125, 5, 866.9000, Region::Eu866)),
+    ),
+    (
+        &["NAP-4", "NAP4"],
+        Target::Fixed(p(7, 125, 5, 867.5000, Region::Eu866)),
+    ),
+    (
+        &["NAP-5", "NAP5"],
+        Target::Fixed(p(7, 125, 5, 871.0000, Region::Eu866)),
+    ),
+    (
+        &["NAPN-1", "NAPN1"],
+        Target::Fixed(p(7, 62, 5, 865.7000, Region::Eu866)),
+    ),
+    (
+        &["NAPN-2", "NAPN2"],
+        Target::Fixed(p(7, 62, 5, 866.3000, Region::Eu866)),
+    ),
+    (
+        &["NAPN-3", "NAPN3"],
+        Target::Fixed(p(7, 62, 5, 866.9000, Region::Eu866)),
+    ),
+    (
+        &["NAPN-4", "NAPN4"],
+        Target::Fixed(p(7, 62, 5, 867.5000, Region::Eu866)),
+    ),
+    (
+        &["NAPN-5", "NAPN5"],
+        Target::Fixed(p(7, 62, 5, 871.0000, Region::Eu866)),
+    ),
+    (
+        &["MINI-1", "MINI1", "MICRO-1", "MICRO1"],
+        Target::Fixed(p(6, 31, 5, 865.6188, Region::Eu866)),
+    ),
+    (
+        &["MINI-2", "MINI2", "MICRO-2", "MICRO2"],
+        Target::Fixed(p(6, 31, 5, 865.7812, Region::Eu866)),
+    ),
+    (
+        &["MINI-3", "MINI3", "MICRO-3", "MICRO3"],
+        Target::Fixed(p(6, 31, 5, 866.2188, Region::Eu866)),
+    ),
+    (
+        &["MINI-4", "MINI4", "MICRO-4", "MICRO4"],
+        Target::Fixed(p(6, 31, 5, 866.3812, Region::Eu866)),
+    ),
+    (
+        &["MINI-5", "MINI5", "MICRO-5", "MICRO5"],
+        Target::Fixed(p(6, 31, 5, 866.8188, Region::Eu866)),
+    ),
+    (
+        &["MINI-6", "MINI6", "MICRO-6", "MICRO6"],
+        Target::Fixed(p(6, 31, 5, 866.9812, Region::Eu866)),
+    ),
+    (
+        &["MINI-7", "MINI7", "MICRO-7", "MICRO7"],
+        Target::Fixed(p(6, 31, 5, 867.4188, Region::Eu866)),
+    ),
+    (
+        &["MINI-8", "MINI8", "MICRO-8", "MICRO8"],
+        Target::Fixed(p(6, 31, 5, 867.5812, Region::Eu866)),
+    ),
+];
+
+/// A `PRESET` name's SF, bandwidth (kHz code), CR and frequency (MHz),
+/// with band presets resolved for `on_24` (SPLIT's targets).
+pub(crate) fn preset_link(name: &str, on_24: bool) -> Option<(u8, u16, u8, f32)> {
+    PRESETS
+        .iter()
+        .find(|(names, _)| {
+            names
+                .iter()
+                .any(|candidate| name.eq_ignore_ascii_case(candidate))
+        })
+        .map(|(_, target)| match *target {
+            Target::Fixed(params) => params,
+            Target::Band { ghz24, sub_ghz } => {
+                if on_24 {
+                    ghz24
+                } else {
+                    sub_ghz
+                }
+            }
+        })
+        .map(|params| (params.sf, params.bw, params.cr, params.freq))
+}
+
+/// What the radio chip can do (C++ `radioType`), by board radio name.
+fn bands(radio: &str) -> (bool, bool, bool) {
+    let has = |names: &[&str]| names.iter().any(|name| radio.eq_ignore_ascii_case(name));
+    let ghz24 = has(&["SX1280", "LR1121", "LR2021", "SIM", "NONE"]);
+    let sub_ghz = has(&[
+        "RF95", "SX1262", "SX1268", "LLCC68", "LR1110", "LR1120", "LR1121", "LR2021", "STM32WL",
+        "SIM", "NONE",
+    ]);
+    let no_mini = has(&["LR1110", "LR1120", "LR1121"]);
+    (ghz24, sub_ghz, no_mini)
+}
+
+fn preset(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let name = args(invocation);
+    if name.is_empty() {
+        write!(out, "OM: Usage: PRESET <name>. See HELP PRESET for list.")?;
+        return Ok(());
+    }
+    let on_24 = context.lora().region == Region::Lora24.code();
+    let target = PRESETS
+        .iter()
+        .find(|(names, _)| {
+            names
+                .iter()
+                .any(|candidate| name.eq_ignore_ascii_case(candidate))
+        })
+        .map(|(_, target)| match *target {
+            Target::Fixed(params) => params,
+            Target::Band { ghz24, sub_ghz } => {
+                if on_24 {
+                    ghz24
+                } else {
+                    sub_ghz
+                }
+            }
+        });
+    let Some(target) = target else {
+        write!(out, "OM: Unknown Preset '{name}'")?;
+        return Ok(());
+    };
+    let (cap_24, cap_sub, no_mini) = bands(context.system().board.radio);
+    let target_24 = target.region == Region::Lora24;
+    if target_24 && !cap_24 {
+        write!(
+            out,
+            "OM: Cannot set 2.4GHz preset on this single-band radio."
+        )?;
+    } else if !target_24 && !cap_sub {
+        write!(
+            out,
+            "OM: Cannot set Sub-GHz preset on this single-band radio."
+        )?;
+    } else if target.bw == 31 && no_mini {
+        write!(
+            out,
+            "OM: Mini presets (BW 31.25 kHz) are not supported on this radio."
+        )?;
+    } else {
+        context.stage_lora(LoraStage::Manual {
+            sf: target.sf,
+            bw: target.bw,
+            cr: target.cr,
+            freq_mhz: target.freq,
+            region: Some(target.region.code()),
+        });
+        write!(
+            out,
+            "OM: Preset '{name}' accepted ({}). SF:{} BW:{} CR:{} Freq:{:.4}MHz. Applying LIVE in 5s.",
+            target.region.name(),
+            target.sf,
+            target.bw,
+            target.cr,
+            crate::fixed::Fixed(target.freq)
+        )?;
+    }
+    Ok(())
+}
+
+/// Boards without a LoRa front-end module (C++ `HAS_LORA_FEM` off) answer
+/// `NO_FEM`; OxiMesh drives no FEM LNA yet (the Heltec V4's comes with its
+/// bring-up).
+fn lna(
+    invocation: &Invocation<'_>,
+    _context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if !args(invocation).is_empty() {
+        return unknown(invocation, out);
+    }
+    write!(out, "OM LNA: NO_FEM")?;
+    Ok(())
+}
+
+fn set_lna(
+    invocation: &Invocation<'_>,
+    _context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if args(invocation).is_empty() {
+        return unknown(invocation, out);
+    }
+    write!(out, "OM LNA: NO_FEM")?;
+    Ok(())
+}
+
+fn lora_status(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if !args(invocation).is_empty() {
+        return unknown(invocation, out);
+    }
+    let radio = context.radio_status();
+    let mut multi_sf = false;
+    context.with_vault(&mut |vault| multi_sf = vault.u8(fields::MULTI_SF) != 0);
+    // SETFLRC on: the LoRa values are parked; C++ shows what is on the air
+    // (Jenny, 2026-10-16).
+    if let Some(flrc) = context.flrc() {
+        write!(
+            out,
+            "OM LORA Status:\nMode: FLRC\nFreq: {:.3}MHz\nBR:{:.1}k CR:{} BT:{}\nPre:{} bits\nChipPwr:{}dBm\nMultiP:{} JC:{} JR:{} MSF:{}\nSpeed:{} b/s",
+            crate::fixed::Fixed(radio.freq_mhz),
+            crate::fixed::Fixed(f32::from(flrc.bitrate_kbps)),
+            flrc.cr_name(),
+            flrc.bt,
+            flrc.preamble_bits,
+            radio.chip_power_dbm,
+            on_off(radio.jencore.is_some()),
+            on_off(radio.jencore == Some(true)),
+            on_off(radio.rnode),
+            on_off(multi_sf),
+            u32::from(flrc.bitrate_kbps) * 1000,
+        )?;
+        return Ok(());
+    }
+    let symbol_ms = (1u32 << radio.sf) as f32 / radio.bw_khz;
+    let preamble_ms = (f32::from(radio.preamble) * symbol_ms) as u32;
+    let speed = (radio.bw_khz * 1000.0 * f32::from(radio.sf) * 4.0
+        / ((1u32 << radio.sf) as f32 * f32::from(radio.cr))) as u32;
+    let mut hybrid = heapless::String::<16>::new();
+    match radio.hybrid {
+        Some(on) => {
+            let _ = write!(hybrid, "{}/0x14B4", if on { "ON" } else { "OFF" });
+        }
+        None => {
+            let _ = hybrid.push_str("N/A");
+        }
+    }
+    write!(
+        out,
+        "OM LORA Status:\nFreq: {:.3}MHz\nBW:{:.2}kHz SF:{} CR:{}\nPre:{} ({preamble_ms}ms)\nSlot:{}ms CW:3-8\nSW:0x{:02X} (Hyb:{hybrid})\nChipPwr:{}dBm\nMultiP:{} JC:{} JR:{} MSF:{}\nSpeed:{speed} b/s",
+        crate::fixed::Fixed(radio.freq_mhz),
+        crate::fixed::Fixed(radio.bw_khz),
+        radio.sf,
+        radio.cr,
+        radio.preamble,
+        radio.slot_ms,
+        radio.sync_byte,
+        radio.chip_power_dbm,
+        on_off(radio.jencore.is_some()),
+        on_off(radio.jencore == Some(true)),
+        on_off(radio.rnode),
+        on_off(multi_sf),
+    )?;
+    Ok(())
+}
+
+const fn on_off(on: bool) -> &'static str {
+    if on {
+        "ON"
+    } else {
+        "OFF"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use std::string::String;
+
+    use super::*;
+    use crate::command::CommandSpec;
+    use crate::context::{RadioStatus, TestContext};
+    use crate::invocation::parse;
+
+    fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> String {
+        let invocation = parse(line).unwrap();
+        let mut response = Response::new();
+        let _ = (spec.run)(&invocation, context, &mut response);
+        response.reply().into()
+    }
+
+    #[test]
+    fn roles_power_and_mqtt() {
+        let mut context = TestContext::default();
+        assert_eq!(
+            run(&mut context, &SETROLE, "/nexus-local SETROLE rtr"),
+            "OM: Role updated to rtr (2)."
+        );
+        assert_eq!(
+            run(&mut context, &SETROLE, "/nexus-local SETROLE BASE ram"),
+            "OM: Role set to BASE (12) in RAM (no reboot)."
+        );
+        assert_eq!(
+            run(&mut context, &SETROLE, "/nexus-local SETROLE 14"),
+            "OM: Invalid role '14'"
+        );
+        assert_eq!(
+            run(&mut context, &SETPOWER, "/nexus-local SETPWR 30"),
+            "OM: TX Power set to 30 dBm."
+        );
+        // atoi into int8_t: 300 wraps to 44.
+        assert_eq!(
+            run(&mut context, &SETPOWER, "/nexus-local SETPOWER 300"),
+            "OM: Invalid Power (-9 to 31)"
+        );
+        assert_eq!(
+            run(&mut context, &GETTXPOWER, "/nexus-local GETTXPOWER"),
+            "OM TX Power:\nActive: 30 dBm\nChip: 30 dBm"
+        );
+        assert_eq!(
+            run(&mut context, &IGNOREMQTT, "/nexus-local IGNORMQTT"),
+            "OM: LoRa Ignore MQTT is OFF"
+        );
+        assert_eq!(
+            run(&mut context, &IGNOREMQTT, "/nexus-local IGNOREMQTT 1"),
+            "OM: LoRa Ignore MQTT set to ON"
+        );
+    }
+
+    #[test]
+    fn overrides_and_modem() {
+        let mut context = TestContext::default();
+        assert_eq!(
+            run(&mut context, &SETPREAMBLE, "/nexus-local SETPRE"),
+            "OM Preamble Override: 0"
+        );
+        assert_eq!(
+            run(&mut context, &SETPREAMBLE, "/nexus-local SETPRE 32"),
+            "OM: Preamble Length set to 32. Applying in 5s..."
+        );
+        assert_eq!(
+            run(&mut context, &SETPREAMBLE, "/nexus-local SETPRE 5"),
+            "OM: Invalid Preamble (6-1024)"
+        );
+        assert_eq!(
+            run(&mut context, &SETSYNCWORD, "/nexus-local SETSW 0x12"),
+            "OM: Sync Word set to 0x12. Applying in 5s..."
+        );
+        assert_eq!(
+            run(&mut context, &SETSYNCWORD, "/nexus-local SETSW"),
+            "OM Sync Word: 0x12 (override)"
+        );
+        assert_eq!(
+            run(&mut context, &SETSYNCWORD, "/nexus-local SETSW zz"),
+            "OM: Invalid SyncWord (0x00-0xFF, RESET)"
+        );
+        assert_eq!(
+            run(&mut context, &SETSYNCWORD, "/nexus-local SETSW def"),
+            "OM: Sync Word reset to default 0x2B. Applying in 5s..."
+        );
+        assert_eq!(
+            run(
+                &mut context,
+                &SETLORA,
+                "/nexus-local SETLORA 6 62 5 869.618"
+            ),
+            "OM: LoRa accepted. SF:6 BW:62 CR:5 Freq:869.6180MHz. Applying LIVE in 5s."
+        );
+        assert_eq!(
+            run(&mut context, &SETLORA, "/nexus-local SETLORA 6 62 5 2450"),
+            "OM: Invalid 2.4GHz params (SF:5-12, CR:5-8, BW:200|400|800|1600, Freq:2400-2500)"
+        );
+        context.system.board.radio = "SX1262";
+        assert_eq!(
+            run(&mut context, &SETLORA, "/nexus-local SETLORA 9 800 5 2450"),
+            "OM: Cannot set 2.4GHz LoRa on this single-band radio."
+        );
+        context.system.board.radio = "LR2021";
+        assert!(
+            run(&mut context, &SETLORA, "/nexus-local SETLORA 9 800 5 2450")
+                .starts_with("OM: LoRa accepted.")
+        );
+        assert_eq!(atof("869.618abc"), 869.618);
+        assert_eq!(atof("x"), 0.0);
+    }
+
+    #[test]
+    fn presets_by_band() {
+        let mut context = TestContext::default();
+        context.system.board.radio = "SX1262";
+        assert_eq!(
+            run(&mut context, &PRESET, "/nexus-local PRESET lf"),
+            "OM: Preset 'lf' accepted (EU_868). SF:11 BW:250 CR:5 Freq:869.5250MHz. Applying LIVE in 5s."
+        );
+        assert_eq!(
+            run(&mut context, &PRESET, "/nexus-local SETPRESET madrid24"),
+            "OM: Cannot set 2.4GHz preset on this single-band radio."
+        );
+        assert_eq!(
+            run(&mut context, &PRESET, "/nexus-local PRESET MINI-3"),
+            "OM: Preset 'MINI-3' accepted (EU_866). SF:6 BW:31 CR:5 Freq:866.2188MHz. Applying LIVE in 5s."
+        );
+        assert_eq!(
+            run(&mut context, &PRESET, "/nexus-local PRESET nope"),
+            "OM: Unknown Preset 'nope'"
+        );
+        assert_eq!(
+            run(&mut context, &PRESET, "/nexus-local PRESET"),
+            "OM: Usage: PRESET <name>. See HELP PRESET for list."
+        );
+    }
+
+    #[test]
+    fn lna_without_fem() {
+        let mut context = TestContext::default();
+        assert_eq!(
+            run(&mut context, &LNA, "/nexus-local LNA"),
+            "OM LNA: NO_FEM"
+        );
+        assert_eq!(
+            run(&mut context, &SETLNA, "/nexus-local SETLNA ON"),
+            "OM LNA: NO_FEM"
+        );
+        assert_eq!(
+            run(&mut context, &SETLNA, "/nexus-local SETLNA"),
+            "OM: Unknown command 'SETLNA'"
+        );
+    }
+
+    #[test]
+    fn lora_status_layout() {
+        let mut context = TestContext {
+            radio_status: RadioStatus {
+                freq_mhz: 869.618,
+                bw_khz: 62.5,
+                sf: 6,
+                cr: 5,
+                preamble: 16,
+                slot_ms: 12,
+                sync_byte: 0x2B,
+                chip_power_dbm: 21,
+                hybrid: Some(false),
+                jencore: None,
+                rnode: false,
+            },
+            ..TestContext::default()
+        };
+        assert_eq!(
+            run(&mut context, &LORA_STATUS, "/nexus-local LRS"),
+            "OM LORA Status:\nFreq: 869.618MHz\nBW:62.50kHz SF:6 CR:5\nPre:16 (16ms)\nSlot:12ms CW:3-8\nSW:0x2B (Hyb:OFF/0x14B4)\nChipPwr:21dBm\nMultiP:OFF JC:OFF JR:OFF MSF:OFF\nSpeed:4687 b/s"
+        );
+    }
+}

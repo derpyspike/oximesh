@@ -1,0 +1,109 @@
+# Heltec WiFi LoRa 32 V4 (OLED): ESP32-S3 (16 MB flash, PSRAM) + SX1262
+# behind a GC1109 or KCT8103L front end (told apart at boot), SSD1315 OLED
+# (SSD1306-compatible), L76K GPS.
+#
+# Pin values come from the Nexus variant files:
+# variants/esp32s3/heltec_v4/variant.h and the [env:heltec-v4] flags in its
+# platformio.ini (HELTEC_V4_OLED). The TFT V4 is a separate board.
+
+name = "heltec-v4"
+display_name = "Heltec V4"
+mcu = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+firmware_crate = "oximesh-fw-esp32s3"
+flash_tool = "espflash"
+hw_model = "HeltecV4"
+cpp_env = "heltec-v4"
+flash_size = "16mb"
+# QIO at 80 MHz stops the ROM loading the bootloader on this V4
+# (ets_loader.c 78, watchdog loop); DIO at 40 MHz boots.
+flash_mode = "dio"
+flash_freq = "40mhz"
+# No USB-UART chip: the phone API and logs share the S3's native USB.
+console = "usb"
+gps_enable_active_low = true
+gps_reset_active_low = true
+ble = "nimble"
+display = "ssd1306"
+gps = true
+psram = true
+external_flash = false
+# The node table lives in PSRAM: 250 nodes as C++ on a 16 MB ESP32-S3
+# (internal RAM keeps a 16-peer fallback and the per-node tables of 50).
+features = ["nodes-50", "nodes-in-psram", "psram-buffers"]
+psram_nodes = 250
+
+# C++ ADC_MULTIPLIER 4.9 * 1.045.
+battery_multiplier = 5.1205
+[radio]
+kind = "sx1262"
+cs = 8
+sck = 9
+mosi = 10
+miso = 11
+reset = 12
+busy = 13
+dio1 = 14
+dio2_rf_switch = true
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+# The PA gain curve comes from the front end detected at boot (C++
+# LoRaFEMInterface::powerConversion), so no fixed tx_gain here.
+
+[radio.frontend]
+kind = "gc1109-kct8103l"
+# VFEM_Ctrl: the front end's LDO.
+pa_power = 7
+# CSD: chip enable on both chips; read at boot to tell them apart.
+pa_enable = 2
+# GC1109 CPS: full PA (high) or bypass on TX.
+gc1109_cps = 46
+# KCT8103L CTX: TX/bypass (high) or RX through the LNA (low).
+kct8103l_ctx = 5
+
+[pins]
+button = 0
+battery = 1
+battery_ctrl = 37
+vext = 36
+oled_reset = 21
+led = 35
+# GPS_RESET_MODE LOW, GPS_EN_ACTIVE LOW (variant.h:89-91).
+gps_reset = 42
+gps_enable = 34
+gps_standby = 40
+gps_pps = 41
+gps_tx = 38
+gps_rx = 39
+
+[[i2c]]
+name = "oled"
+sda = 17
+scl = 18
+frequency_hz = 400000
+
+[[i2c.devices]]
+kind = "ssd1306"
+name = "OLED"
+address = 0x3C
+
+[[i2c]]
+# C++ I2C_SDA1 / I2C_SCL1: the second bus, for sensors.
+name = "sensors"
+sda = 4
+scl = 3
+frequency_hz = 100000
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["wifi", "ble", "module-position-gps", "module-neighbor-info", "module-status-message", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# ESP32-S3 with BOARD_HAS_PSRAM: MEM_CLASS_LARGE, MAX_SATELLITE_NODES=250, in PSRAM.
+[satellites]
+positions = 250
+telemetry = 250
+environment = 250

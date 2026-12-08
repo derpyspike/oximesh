@@ -1,0 +1,88 @@
+# nRF52 ProMicro DIY with whichever LoRa module is fitted: the radio is found
+# at boot, as C++ env nrf52_promicro_diy_tcxo (SX1262/SX1268/LLCC68, LR1121,
+# LR2021; RF95 is left out on purpose). Screenless, as the C++ env, for
+# flash: it carries three radio drivers.
+#
+# Pin values come from variants/nrf52840/diy/nrf52_promicro_diy_tcxo
+# (variant.h, rfswitch.h, pa_table.h).
+
+name = "nrf52-promicro-diy-tcxo"
+display_name = "nRF52 ProMicro DIY (any radio)"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+hw_model = "Nrf52PromicroDiy"
+cpp_env = "nrf52_promicro_diy_tcxo"
+ble = "softdevice-s140-v6"
+gps = true
+psram = false
+external_flash = false
+softdevice = "s140-v6"
+# VBAT_DIVIDER_COMP.
+battery_multiplier = 1.73
+# 50 nodes on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
+features = ["nodes-50"]
+
+[radio]
+kind = "auto"
+cs = "P1_13"
+sck = "P1_11"
+mosi = "P1_15"
+miso = "P0_02"
+reset = "P0_09"
+busy = "P0_29"
+dio1 = "P0_10"
+# SX126x: DIO2 switches TX, RXEN on P0.17.
+dio2_rf_switch = true
+rxen = "P0_17"
+# Every module here runs a 1.8 V TCXO (C++ SX126X/LR11X0/LR2021 DIO3).
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+# LR2021: IRQ on DIO9 (LR2021_IRQ_DIO_NUM), the datasheet LF PA table
+# (LR2021_CUSTOM_PA_TABLE).
+irq_dio = 9
+lr2021_pa_table = "datasheet-915"
+
+# LR1121 (E80 module, C++'s default LR1121_MODULE_E80) over DIO5..7, bit 0 =
+# DIO5: STBY LLL, RX LHL, TX HHL, TX_HP HLL, TX_HF LLL, GNSS LLH, WIFI LLL.
+[radio.rf_switch]
+enable = 0x07
+standby = 0x00
+rx = 0x02
+tx_lp = 0x03
+tx_hp = 0x01
+tx_hf = 0x00
+gnss = 0x04
+wifi = 0x00
+
+# LR2021 (rfswitch.h:94-98): DIO5 high on RX and TX, DIO6 on TX, DIO7
+# unused, DIO8 on RX and TX.
+[radio.lr2021_rf_switch]
+dio5 = ["rx", "tx"]
+dio6 = ["tx"]
+dio7 = []
+dio8 = ["rx", "tx"]
+
+[pins]
+# PIN_3V3_EN: initVariant drives it high (the LoRa module may sit on it).
+power_3v3 = "P0_13"
+battery = "P0_31"
+gps_tx = "P0_20"
+gps_rx = "P0_22"
+gps_enable = "P0_24"
+led = "P0_15"
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# nrf52_promicro_diy_tcxo: MAX_SATELLITE_NODES=5, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 5
+telemetry = 0
+environment = 0

@@ -1,0 +1,15 @@
+# The -spain images: SFNarrow, the Spanish Meshtastic community's settings
+# (Nexus PRESET P1 / SFNARROW: EU868, 869.618 MHz, BW 62.5 kHz, SF7, CR 4/5),
+# on a channel named SFNarrow with the default key.
+
+[lora]
+region = "EU_868"
+use_preset = false
+override_frequency = 869.618
+bandwidth = 62
+spread_factor = 7
+coding_rate = 5
+
+[[channel]]
+name = "SFNarrow"
+psk = "AQ=="

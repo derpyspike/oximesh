@@ -1,0 +1,127 @@
+[workspace]
+resolver = "3"
+exclude = ["vendor/esp-storage", "vendor/lora-phy", "vendor/trouble-host", "vendor/nrf-softdevice", "vendor/littlefs2-rust"]
+members = [
+    "crates/oximesh-aprs",
+    "crates/oximesh-boards",
+    "crates/oximesh-crypto",
+    "crates/oximesh-firewall",
+    "crates/oximesh-fw-esp32s3",
+    "crates/oximesh-fw-nrf52",
+    "crates/oximesh-hybrid",
+    "crates/oximesh-i2c",
+    "crates/oximesh-mesh",
+    "crates/oximesh-meshcore",
+    "crates/oximesh-meshcore-companion",
+    "crates/oximesh-module",
+    "crates/oximesh-mqtt",
+    "crates/oximesh-nexus",
+    "crates/oximesh-node",
+    "crates/oximesh-phone",
+    "crates/oximesh-persona",
+    "crates/oximesh-policy",
+    "crates/oximesh-proto",
+    "crates/oximesh-radio",
+    "crates/oximesh-rnode",
+    "crates/oximesh-radio-sx126x",
+    "crates/oximesh-sim",
+    "crates/oximesh-store",
+    "crates/oximesh-time",
+    "crates/oximesh-ui",
+    "crates/oximesh-ui-ssd1306",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "AGPL-3.0-or-later"
+authors = ["Jenny and OxiMesh contributors"]
+publish = false
+
+[workspace.dependencies]
+# Internal crates. Keeping the paths in one place prevents version drift
+# between firmware targets and host tools.
+oximesh-aprs = { path = "crates/oximesh-aprs" }
+oximesh-boards = { path = "crates/oximesh-boards" }
+oximesh-crypto = { path = "crates/oximesh-crypto" }
+oximesh-hybrid = { path = "crates/oximesh-hybrid" }
+oximesh-i2c = { path = "crates/oximesh-i2c" }
+oximesh-mesh = { path = "crates/oximesh-mesh" }
+oximesh-meshcore = { path = "crates/oximesh-meshcore" }
+oximesh-meshcore-companion = { path = "crates/oximesh-meshcore-companion" }
+oximesh-module = { path = "crates/oximesh-module" }
+oximesh-nexus = { path = "crates/oximesh-nexus" }
+oximesh-node = { path = "crates/oximesh-node" }
+oximesh-phone = { path = "crates/oximesh-phone" }
+oximesh-persona = { path = "crates/oximesh-persona" }
+oximesh-policy = { path = "crates/oximesh-policy" }
+oximesh-firewall = { path = "crates/oximesh-firewall" }
+oximesh-proto = { path = "crates/oximesh-proto" }
+oximesh-rnode = { path = "crates/oximesh-rnode" }
+oximesh-radio = { path = "crates/oximesh-radio" }
+oximesh-radio-sx126x = { path = "crates/oximesh-radio-sx126x" }
+oximesh-store = { path = "crates/oximesh-store" }
+oximesh-time = { path = "crates/oximesh-time" }
+oximesh-mqtt = { path = "crates/oximesh-mqtt" }
+oximesh-ui = { path = "crates/oximesh-ui" }
+oximesh-ui-ssd1306 = { path = "crates/oximesh-ui-ssd1306" }
+
+# Host-side code generation and the fixed-capacity containers used by the
+# generated protobuf types.
+aes = "0.8"
+bt-hci = "0.9"
+ccm = { version = "0.5", default-features = false }
+ctr = "0.9"
+critical-section = "1.1"
+curve25519-dalek = { version = "4", default-features = false }
+embassy-futures = "0.1"
+embassy-net = { version = "0.9", default-features = false, features = ["auto-icmp-echo-reply", "dhcpv4", "dns", "medium-ethernet", "proto-ipv4", "tcp", "udp"] }
+ed25519-dalek = { version = "2", default-features = false }
+embedded-graphics = "0.8"
+esp-alloc = "0.11"
+esp-storage = { path = "vendor/esp-storage", default-features = false, features = ["critical-section", "esp32s3", "embedded-storage"] }
+esp-metadata-generated = "0.5.1"
+esp-radio = { version = "=1.0.0-beta.1", default-features = false, features = ["ble", "esp32s3", "esp-alloc", "unstable"] }
+embedded-hal = "1"
+embedded-hal-async = "1"
+embassy-sync = "0.7"
+futures = "0.3"
+heapless = "0.9"
+littlefs2-rust = { version = "0.1.1", default-features = false }
+lora-phy = { path = "vendor/lora-phy", default-features = false }
+micropb = { version = "0.7.0", features = ["container-heapless-0-9"] }
+micropb-gen = "0.7.0"
+serde = { version = "1", features = ["derive"] }
+sha2 = { version = "0.10", default-features = false }
+ssd1306 = { version = "0.10", default-features = false, features = ["graphics"] }
+static_cell = "2.1"
+toml = "1"
+trouble-host = { path = "vendor/trouble-host", features = ["security"] }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+
+# Embedded firmware wants small, single-unit release builds. Host tools also
+# build in release for release artifacts, so these settings stay conservative.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = 2
+
+[profile.dev]
+# Embedded debug builds are more useful with some optimisation and full
+# debug info; host unit tests still compile quickly at this level.
+opt-level = 1
+debug = 2
+
+[patch.crates-io]
+esp-storage = { path = "vendor/esp-storage" }
+# Vendored to fix and slim (rewrite NoSpace on 128-byte blocks, heap churn).
+littlefs2-rust = { path = "vendor/littlefs2-rust" }

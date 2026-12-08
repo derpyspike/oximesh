@@ -1,0 +1,200 @@
+[package]
+name = "oximesh-fw-esp32s3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "ESP32-S3 firmware entry points for OxiMesh"
+
+[features]
+# Board capability marker; the TFT driver itself lands with the UI work.
+display-tft = []
+# Node limits below the default 100; 50 saves about 12 KiB of RAM.
+nodes-50 = ["oximesh-node/nodes-50"]
+nodes-60 = ["oximesh-node/nodes-60"]
+# The node table in PSRAM (manifest psram_nodes); a small internal fallback.
+nodes-in-psram = ["oximesh-node/nodes-in-psram"]
+# Node buffers in PSRAM (oximesh-node psram_cell.rs).
+psram-buffers = ["oximesh-node/psram-buffers"]
+# A serial NMEA GPS on the board's gps_rx/gps_tx (UART1, 9600 baud).
+module-position-gps = []
+# Optional BLE bring-up. Kept out of the serial firmware until the GATT service
+# is verified on hardware.
+storage = [
+    "dep:esp-alloc",
+    "dep:esp-bootloader-esp-idf",
+    "dep:esp-storage",
+    "dep:littlefs2-rust",
+    "dep:micropb",
+    "dep:oximesh-store",
+]
+wifi = [
+    "dep:embassy-net",
+    "dep:oximesh-mqtt",
+    "dep:sha2",
+    "dep:esp-alloc",
+    "dep:esp-radio",
+    "dep:static_cell",
+    "esp-rtos/esp-alloc",
+    "esp-rtos/esp-radio",
+    "esp-radio/wifi",
+    "esp-radio/coex",
+    "oximesh-node/wifi",
+]
+ble = [
+    "dep:bt-hci",
+    "dep:esp-alloc",
+    "dep:esp-radio",
+    "dep:static_cell",
+    "dep:trouble-host",
+    "esp-rtos/esp-alloc",
+    "esp-rtos/esp-radio",
+    "oximesh-node/ble",
+]
+
+module-neighbor-info = ["oximesh-node/module-neighbor-info"]
+module-environment-telemetry = ["oximesh-node/module-environment-telemetry", "dep:bme280"]
+module-power-telemetry = ["oximesh-node/module-power-telemetry", "dep:ina219"]
+module-detection-sensor = ["oximesh-node/module-detection-sensor"]
+module-canned-message = ["oximesh-node/module-canned-message"]
+module-external-notification = ["oximesh-node/module-external-notification"]
+module-serial = ["oximesh-node/module-serial"]
+module-remote-hardware = ["oximesh-node/module-remote-hardware"]
+module-status-message = ["oximesh-node/module-status-message"]
+module-mesh-beacon = ["oximesh-node/module-mesh-beacon"]
+module-key-verification = ["oximesh-node/module-key-verification"]
+module-tak = ["oximesh-node/module-tak"]
+module-store-forward = ["oximesh-node/module-store-forward"]
+module-traffic-management = ["oximesh-node/module-traffic-management"]
+module-hop-scaling = ["oximesh-node/module-hop-scaling"]
+# Nexus `G3`/`FRONTEND` (Station G3 only, as C++). The PA/LNA setup itself
+# comes from the board file either way.
+g3 = ["oximesh-node/g3"]
+persona-oxicore = ["oximesh-node/persona-oxicore"]
+# Nexus `SETADSB`: ADS-B receive on an LR2021 (the CutreTech LR2021), as on nRF.
+adsb = ["oximesh-node/adsb", "oximesh-radio-sx126x?/adsb"]
+# OxiCore/OxiRNode-only builds: see oximesh-node.
+no-meshtastic = ["oximesh-node/no-meshtastic"]
+# RNode KISS host link over TCP 7633 alongside the Meshtastic phone API.
+persona-rnode = ["oximesh-node/persona-rnode", "wifi", "dep:oximesh-rnode", "dep:heapless"]
+
+# Kept off by default so the host workspace does not try to compile the
+# Xtensa HAL. `cargo xtask build` enables this feature.
+firmware = [
+    "dep:critical-section",
+    "dep:defmt",
+    "dep:embassy-executor",
+    "dep:embassy-futures",
+    "dep:embassy-sync",
+    "dep:embassy-time",
+    "dep:embedded-hal-async",
+    "dep:embedded-hal-bus",
+    "dep:esp-backtrace",
+    "dep:embedded-storage",
+    "dep:embedded-io-async",
+    "dep:esp-bootloader-esp-idf",
+    "dep:esp-hal",
+    "dep:esp-nvs",
+    "dep:esp-metadata-generated",
+    "dep:esp-println",
+    "dep:esp-rtos",
+    "dep:heapless",
+    "dep:oximesh-crypto",
+    "dep:oximesh-mesh",
+    "dep:oximesh-node",
+    # Its log lines go to the USB serial port: always built on ESP32.
+    "oximesh-node/log",
+    "oximesh-node/deep-sleep",
+    "dep:oximesh-phone",
+    "dep:oximesh-proto",
+    "dep:oximesh-radio",
+    "dep:oximesh-radio-sx126x",
+    "dep:oximesh-time",
+    "dep:oximesh-ui",
+    "dep:oximesh-ui-ssd1306",
+    "dep:ssd1306",
+    "dep:embedded-graphics",
+    "dep:display-interface",
+    "storage",
+    "wifi",
+]
+
+[dependencies]
+oximesh-nexus.workspace = true
+oximesh-i2c.workspace = true
+oximesh-boards.workspace = true
+
+bt-hci = { workspace = true, optional = true }
+bme280 = { version = "0.5.1", default-features = false, features = ["sync"], optional = true }
+critical-section = { workspace = true, optional = true }
+defmt = { version = "1.2", optional = true }
+embassy-executor = { version = "0.10", features = ["defmt", "executor-thread"], optional = true }
+embassy-futures = { workspace = true, optional = true }
+embassy-net = { workspace = true, optional = true }
+embassy-sync = { workspace = true, optional = true }
+embassy-time = { version = "0.5", features = ["defmt"], optional = true }
+embedded-hal-async = { version = "1", optional = true }
+embedded-hal-bus = { version = "0.3", features = ["async"], optional = true }
+# No `panic-handler`: the firmware has its own, which keeps a crash record
+# across the reset (crash.rs).
+esp-backtrace = { version = "0.20", features = ["esp32s3", "println", "custom-halt"], optional = true }
+esp-alloc = { workspace = true, optional = true }
+embedded-storage = { version = "0.3", optional = true }
+embedded-io-async = { version = "0.6", optional = true }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"], optional = true }
+sha2 = { workspace = true, optional = true }
+oximesh-mqtt = { workspace = true, optional = true }
+esp-nvs = { version = "0.6", default-features = false, optional = true }
+esp-hal = { version = "1.2.2", features = ["esp32s3", "unstable", "defmt"], optional = true }
+esp-metadata-generated = { workspace = true, optional = true }
+esp-rtos = { version = "0.4", features = ["esp32s3", "embassy", "defmt"], optional = true }
+esp-println = { version = "0.18", features = ["esp32s3", "defmt-espflash", "timestamp"], optional = true }
+esp-radio = { workspace = true, optional = true }
+esp-storage = { workspace = true, optional = true }
+ina219 = { version = "0.2.1", default-features = false, features = ["sync"], optional = true }
+heapless = { workspace = true, optional = true }
+littlefs2-rust = { workspace = true, optional = true }
+micropb = { workspace = true, optional = true }
+nb = "1"
+oximesh-crypto = { workspace = true, optional = true }
+oximesh-mesh = { workspace = true, optional = true }
+oximesh-node = { workspace = true, optional = true }
+oximesh-rnode = { workspace = true, optional = true }
+oximesh-phone = { workspace = true, optional = true }
+oximesh-proto = { workspace = true, optional = true }
+oximesh-radio = { workspace = true, optional = true }
+oximesh-radio-sx126x = { workspace = true, optional = true }
+oximesh-store = { workspace = true, optional = true }
+oximesh-time = { workspace = true, optional = true }
+oximesh-ui = { workspace = true, optional = true }
+oximesh-ui-ssd1306 = { workspace = true, optional = true }
+embedded-graphics = { workspace = true, optional = true }
+display-interface = { version = "0.5", optional = true }
+static_cell = { workspace = true, optional = true }
+# A queue of 8 connection events: with the default 2 a Disconnected event
+# can be dropped while pairing events wait, and the BLE task never sees the
+# link go (review EB-03).
+trouble-host = { workspace = true, optional = true, features = ["connection-event-queue-size-8"] }
+ssd1306 = { workspace = true, optional = true }
+
+[[bin]]
+name = "firmware"
+path = "src/bin/firmware.rs"
+required-features = ["firmware"]
+test = false
+bench = false
+
+[[bin]]
+name = "hello"
+path = "src/bin/hello.rs"
+required-features = ["firmware"]
+test = false
+bench = false
+
+[lints]
+workspace = true
+
+[build-dependencies]
+toml.workspace = true

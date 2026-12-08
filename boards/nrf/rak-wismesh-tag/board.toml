@@ -1,0 +1,69 @@
+# RAK WisMesh Tag: RAK4630 (nRF52840 + SX1262), GPS, buzzer, no screen.
+#
+# Pin values come from variants/nrf52840/rak_wismeshtag/variant.h (Arduino
+# pin n is P(n/32).(n%32)).
+
+name = "rak-wismesh-tag"
+display_name = "RAK WisMesh Tag"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+hw_model = "WismeshTag"
+cpp_env = "rak_wismeshtag"
+ble = "softdevice-s140-v6"
+# No screen.
+gps = true
+psram = false
+external_flash = false
+# RAK bootloader 0.4.3 carries S140 6.1.1 (C++ board wiscore_rak4631,
+# nrf52840_s140_v6.ld): the app starts at 0x26000. A v7 image never runs.
+softdevice = "s140-v6"
+battery_multiplier = 1.73
+# 50 nodes on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
+features = ["nodes-50"]
+
+[radio]
+kind = "sx1262"
+cs = "P1_10"     # 42
+sck = "P1_11"    # 43
+mosi = "P1_12"   # 44
+miso = "P1_13"   # 45
+reset = "P1_06"  # 38
+busy = "P1_14"   # 46
+dio1 = "P1_15"   # 47
+# SX126X_POWER_EN 37: high while the radio is in use.
+power = "P1_05"
+dio2_rf_switch = true
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+
+[pins]
+# PIN_3V3_EN 34 is also C++'s PIN_GPS_EN: GPS off cuts this switched 3V3
+# rail, as C++ GPS::writePinEN does on the Tag (its variant.h comment says
+# not to toggle it; its code does). Nothing else OxiMesh uses on the Tag is
+# on it (Jenny, 2026-12-03). On at boot while gps_mode is ENABLED.
+gps_enable = "P1_02"
+button = "P0_09"        # PIN_BUTTON1, BUTTON_NEED_PULLUP
+led = "P1_03"           # 35, green
+# LED_NOTIFICATION (LED_BLUE, 36): the external notification LED; the
+# green one above is the status LED.
+led_notification = "P1_04"
+buzzer = "P0_21"
+battery = "P0_05"       # PIN_A0
+gps_rx = "P0_15"
+gps_tx = "P0_16"
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# rak_wismeshtag: POSITIONDB, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 0
+telemetry = 0
+environment = 0

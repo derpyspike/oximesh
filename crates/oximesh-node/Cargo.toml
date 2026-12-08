@@ -1,0 +1,103 @@
+[package]
+name = "oximesh-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Platform-neutral OxiMesh node state and runtime"
+
+[features]
+default = []
+# Build the log lines (`logln!`, `state::log`). ESP32 always; nRF only in
+# TRACE (`boot-delay`) builds, where they reach USB.
+log = []
+ble = []
+wifi = []
+# Node limits below the default 100.
+nodes-50 = ["oximesh-mesh/nodes-50"]
+nodes-60 = ["oximesh-mesh/nodes-60"]
+# The node table lives in PSRAM (the board attaches it at boot); the internal
+# fallback, for a failed PSRAM, shrinks to 16 peers.
+nodes-in-psram = []
+# The larger node buffers (traffic stats, MQTT queue, text backlog, packet
+# history, deferred Nexus replies) in PSRAM, placed at boot (psram_cell.rs).
+psram-buffers = []
+# Debug-only: transmit without CAD/CAD->RX.
+no-cad = []
+# Optional Meshtastic modules. Off by default until the module implementation
+# and its parity tests land. Core modules (Admin, NodeInfo, Text, Routing,
+# Traceroute, Position, DeviceTelemetry) are always compiled.
+module-neighbor-info = []
+module-environment-telemetry = []
+module-power-telemetry = []
+module-detection-sensor = []
+module-canned-message = []
+module-external-notification = []
+module-serial = []
+module-remote-hardware = []
+module-status-message = []
+module-mesh-beacon = []
+module-key-verification = []
+module-tak = []
+module-store-forward = []
+module-traffic-management = []
+module-hop-scaling = []
+# No Meshtastic on the air: its config, storage, identity and phone API
+# stay (the app still configures the node), but nothing Meshtastic is sent
+# or handled off the air; the radio's default sync word is 0x12
+# (`SETSYNCWORD` overrides it). For OxiCore and/or OxiRNode-only builds.
+no-meshtastic = []
+# OxiCore: the JenCore/MeshCore relay and hybrid receive (C++ NEXUS_ENABLE_JENCORE).
+persona-oxicore = ["oximesh-nexus/jencore"]
+# OxiCore contacts beyond the 32 in RAM, on the external flash's `sec`
+# partition (boards with QSPI flash: X1, Wio L1, XIAO kit).
+ext-contacts = ["persona-oxicore"]
+# OxiRNode: an RNode for Reticulum hosts (docs/rnode/). The firmware brings
+# the host link (BLE on nRF, TCP on ESP32).
+persona-rnode = ["oximesh-nexus/rnode"]
+# Nexus `G3` (Station G3) and leaving out `GPIO`: see oximesh-nexus.
+g3 = ["oximesh-nexus/g3"]
+# Super deep sleep commands and winter mode (ESP32).
+deep-sleep = ["oximesh-nexus/deep-sleep"]
+no-gpio = ["oximesh-nexus/no-gpio"]
+# Nexus `SETADSB`: the LR2021 as an ADS-B receiver, frames to the phone over
+# JRAW (boards that always have an LR2021). The firmware also turns on the
+# radio driver's `adsb`.
+adsb = []
+
+[dependencies]
+critical-section.workspace = true
+embassy-executor = { version = "0.10", default-features = false, features = ["executor-thread"] }
+embassy-futures.workspace = true
+embassy-sync.workspace = true
+embassy-time = { version = "0.5", default-features = false }
+heapless.workspace = true
+oximesh-crypto.workspace = true
+oximesh-meshcore.workspace = true
+oximesh-meshcore-companion.workspace = true
+oximesh-firewall.workspace = true
+oximesh-hybrid.workspace = true
+oximesh-mesh.workspace = true
+micropb.workspace = true
+oximesh-module.workspace = true
+oximesh-nexus.workspace = true
+oximesh-phone.workspace = true
+oximesh-persona.workspace = true
+oximesh-rnode.workspace = true
+oximesh-policy.workspace = true
+oximesh-proto.workspace = true
+oximesh-radio.workspace = true
+oximesh-store.workspace = true
+oximesh-time.workspace = true
+
+[dev-dependencies]
+critical-section = { workspace = true, features = ["std"] }
+micropb.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+toml.workspace = true

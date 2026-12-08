@@ -1,0 +1,22 @@
+# Cargo aliases used by contributors and docs.
+#
+# Do not set a global `build.target` here: the host tests and the nRF52
+# firmware must be able to coexist in one workspace.
+
+[alias]
+xtask = "run -p xtask --"
+boards = "run -p xtask -- boards"
+check-host = "check --workspace --all-targets"
+test-host = "test --workspace"
+clippy-host = "clippy --workspace --all-targets -- -D warnings"
+build-nrf52 = "build -p oximesh-fw-nrf52 --target thumbv7em-none-eabihf"
+
+
+# Xtensa devices build the core library from rust-src with the esp toolchain.
+# `cargo xtask build` sets CARGO_UNSTABLE_BUILD_STD=core for these targets.
+# The link scripts come from esp-hal and defmt.
+[target.xtensa-esp32s3-none-elf]
+rustflags = [
+  "-C", "link-arg=-Tlinkall.x",
+  "-C", "link-arg=-Tdefmt.x",
+]

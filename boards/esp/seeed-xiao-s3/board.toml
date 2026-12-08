@@ -1,0 +1,89 @@
+# Seeed XIAO ESP32S3 with the SX1262 LoRa expansion and optional 1.3" OLED.
+#
+# Pin values come from the Nexus v2.8.202 variant:
+# variants/esp32s3/seeed_xiao_s3/variant.h
+
+name = "seeed-xiao-s3"
+display_name = "Seeed XIAO ESP32S3"
+mcu = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+firmware_crate = "oximesh-fw-esp32s3"
+flash_tool = "espflash"
+hw_model = "SeeedXiaoS3"
+cpp_env = "seeed-xiao-s3"
+flash_size = "8mb"
+# DIO at 80 MHz, as the C++ bootloader on these octal-PSRAM (qio_opi)
+# modules: the ROM cannot load a QIO bootloader on them (seen on the E290:
+# ets_loader.c 78 boot loop).
+flash_mode = "dio"
+flash_freq = "80mhz"
+# Native USB only.
+console = "usb"
+ble = "nimble"
+display = "ssd1306"
+display_detect = true
+# No GPS (Jenny, 2026-12-07): D0 (GPIO1), the L76K standby pin in C++, is
+# the button instead, since GPIO21 is the status LED.
+gps = false
+# The XIAO's orange LED lights on a low level (C++ cutretech LED_STATE_ON 0).
+led_active_low = true
+# Octal (OPI) PSRAM. The node table lives there: 200 nodes, as C++ on a
+# 8 MB ESP32-S3 (internal RAM keeps a 16-peer fallback and the per-node
+# tables of 50), as on the V4 and E290. With 99 internal slots as well,
+# the main stack was only 29.7 KiB (boot peak ~24 KiB on the V3; Jenny,
+# 2026-12-07).
+psram = true
+psram_mode = "octal"
+psram_nodes = 200
+external_flash = false
+features = ["nodes-50", "nodes-in-psram", "psram-buffers"]
+
+[radio]
+kind = "sx1262"
+cs = 41
+sck = 7
+mosi = 9
+miso = 8
+reset = 42
+busy = 40
+dio1 = 39
+dio2_rf_switch = true
+rxen = 38
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+
+[pins]
+# D0: C++ has the button on GPIO21, which is the XIAO's orange LED here.
+# Both LEDs blink the status pattern together (Jenny, 2026-12-07): the
+# XIAO's orange LED on GPIO21 and the Wio kit's LED on GPIO48 (C++
+# LED_POWER, active high).
+button = 1
+led_power = 21
+led_power_2 = 48
+oled_sda = 5
+oled_scl = 6
+
+[[i2c]]
+name = "oled"
+sda = 5
+scl = 6
+frequency_hz = 400000
+
+[[i2c.devices]]
+kind = "ssd1306"
+name = "OLED"
+address = 0x3C
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# ESP32-S3 with BOARD_HAS_PSRAM: MEM_CLASS_LARGE, MAX_SATELLITE_NODES=250, in PSRAM.
+[satellites]
+positions = 250
+telemetry = 250
+environment = 250

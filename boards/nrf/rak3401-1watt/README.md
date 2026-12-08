@@ -1,0 +1,14 @@
+# RAK3401 1W
+
+RAK3401 (nRF52840) + RAK13302 1 W LoRa module (SX1262 + PA) on SPI1 · no
+screen. C++ env `rak3401-1watt`.
+
+Status: builds; not yet run on hardware.
+
+## Quirks
+
+- The RAK13302 gain curve (C++ `TX_GAIN_LORA`, 22 points) is the manifest
+  `tx_gain`, so the node subtracts the PA's gain before setting the SX1262,
+  as C++ `limitPower`.
+- Rails held high from boot: PIN_3V3_EN (P1.02) and SX126X_POWER_EN (P0.21).
+- The IS25LP080D flash shares the radio's SPI1 pins and is not used.

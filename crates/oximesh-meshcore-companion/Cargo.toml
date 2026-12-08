@@ -1,0 +1,15 @@
+[package]
+name = "oximesh-meshcore-companion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "The MeshCore companion protocol, as the MeshCore phone apps speak it"
+
+[dependencies]
+heapless.workspace = true
+
+[lints]
+workspace = true

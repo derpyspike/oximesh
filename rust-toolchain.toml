@@ -1,0 +1,10 @@
+# Pinned so every contributor and CI run uses the same compiler.
+#
+# The ESP32-S3 target needs the esp-rs Xtensa toolchain and is therefore kept
+# out of this rustup toolchain file. See docs/PLAN.md, Phase 0.
+# rust-src: nRF52 release images build core/alloc (CARGO_UNSTABLE_BUILD_STD).
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["thumbv7em-none-eabihf"]

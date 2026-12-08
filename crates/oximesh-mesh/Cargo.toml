@@ -1,0 +1,25 @@
+[package]
+name = "oximesh-mesh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Meshtastic packet, routing and node database types"
+
+[features]
+# Node limits below the default 100 (C++ `-DMAX_NUM_NODES`), for boards short
+# on RAM. With both set, 50 wins.
+nodes-50 = []
+nodes-60 = []
+
+[dependencies]
+heapless.workspace = true
+micropb.workspace = true
+oximesh-crypto.workspace = true
+oximesh-proto.workspace = true
+oximesh-time.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,419 @@
+//! Node actions with the C++ texts: `REBOOT`, `TX ON|OFF`, `NAME`, `OWNER`,
+//! `FIXMYINFO`/`FMI`, `GOODPRACTICES`, `BSAVE` and `BLOAD`.
+
+use core::fmt::Write as _;
+
+use crate::context::NexusContext;
+use crate::error::CommandError;
+use crate::invocation::Invocation;
+use crate::response::{floor_char_boundary, Deferred, Response};
+
+command!(
+    REBOOT,
+    ["REBOOT"],
+    System,
+    "REBOOT",
+    "Reboot in 20 s",
+    reboot,
+    Targeted
+);
+command!(
+    TX,
+    ["TX"],
+    Radio,
+    "TX ON|OFF",
+    "Allow or stop LoRa transmit",
+    tx
+);
+command!(
+    NAME,
+    ["NAME"],
+    Nodes,
+    "NAME <long name>",
+    "Set the long name (RAM)",
+    name
+);
+command!(
+    OWNER,
+    ["OWNER"],
+    Nodes,
+    "OWNER <short> <long>",
+    "Set the short and long name (RAM)",
+    owner
+);
+command!(
+    FIXMYINFO,
+    ["FIXMYINFO", "FMI"],
+    Nodes,
+    "FIXMYINFO",
+    "Copy the owner into our own NodeDB record",
+    fix_my_info
+);
+command!(
+    GOODPRACTICES,
+    ["GOODPRACTICES", "BUENASPRACTICAS", "GP", "BP"],
+    System,
+    "GOODPRACTICES",
+    "Airtime best practices: NodeInfo/position 72 h, telemetry 24 h",
+    good_practices
+);
+command!(
+    SETCONFIG,
+    ["SETCONFIG"],
+    System,
+    "SETCONFIG NI|TEL_D|TEL_E|TEL_P|POS|SMART|FIXED|GPS <val> | LOC lat,lon",
+    "Change one config value",
+    set_config
+);
+command!(
+    BSAVE,
+    ["BSAVE"],
+    Storage,
+    "BSAVE",
+    "Save a config snapshot to flash",
+    backup
+);
+command!(
+    BLOAD,
+    ["BLOAD"],
+    Storage,
+    "BLOAD",
+    "Restore the config snapshot and reboot",
+    restore
+);
+
+/// C++ compares these commands as a whole (`strcasecmp`): anything after
+/// the name makes them unknown.
+fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
+    write!(out, "OM: Unknown command '{}'", invocation.line)?;
+    Err(CommandError::UnknownCommand)
+}
+
+fn exact(invocation: &Invocation<'_>, out: &mut Response) -> Result<bool, CommandError> {
+    if invocation.args.trim_start_matches(' ').is_empty() {
+        Ok(true)
+    } else {
+        unknown(invocation, out).map(|_| false)
+    }
+}
+
+fn reboot(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if exact(invocation, out)? {
+        context.reboot(20);
+        write!(out, "OM: Rebooting in 20s...")?;
+    }
+    Ok(())
+}
+
+fn tx(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let args = invocation.args.trim_start_matches(' ');
+    if args.eq_ignore_ascii_case("ON") {
+        context.set_tx_enabled(true);
+        write!(out, "OM: LoRa TX ENABLED")?;
+    } else if args.eq_ignore_ascii_case("OFF") {
+        context.set_tx_enabled(false);
+        write!(out, "OM: LoRa TX DISABLED (Silent)")?;
+    } else {
+        return unknown(invocation, out);
+    }
+    Ok(())
+}
+
+/// C++ copies into `owner.long_name[40]`: at most 39 bytes.
+fn long_name(text: &str) -> &str {
+    &text[..floor_char_boundary(text, 39)]
+}
+
+/// C++ also calls `pickNewNodeNum`, which keeps the number on 2.8 (it is
+/// the crc32 of the public key); the reply still says a new one was
+/// assigned. Neither command saves or announces the new name.
+fn name(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let args = invocation.args.trim_start_matches(' ');
+    if args.is_empty() {
+        return unknown(invocation, out);
+    }
+    context.set_owner_names(None, long_name(args));
+    write!(out, "OM: Name set. New NodeNum assigned.")?;
+    Ok(())
+}
+
+fn owner(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let args = invocation.args.trim_start_matches(' ');
+    if args.is_empty() {
+        return unknown(invocation, out);
+    }
+    // The short name is the first token, at most 4 bytes.
+    let token_end = args.find(' ').unwrap_or(args.len());
+    let short_end = floor_char_boundary(&args[..token_end], 4);
+    let short = &args[..short_end];
+    let long = args[short_end..].trim_start_matches(' ');
+    if short.is_empty() || long.is_empty() {
+        write!(out, "OM: Usage - OWNER <short> <long>")?;
+        return Ok(());
+    }
+    let long = long_name(long);
+    context.set_owner_names(Some(short), long);
+    write!(
+        out,
+        "OM: Owner updated to {short} / {long}. New NodeNum assigned."
+    )?;
+    Ok(())
+}
+
+fn fix_my_info(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if !exact(invocation, out)? {
+        return Ok(());
+    }
+    match context.fix_own_record() {
+        None => write!(out, "OM FMI Error: Local node not found in NodeDB!")?,
+        Some(fixed) if fixed.is_empty() => write!(out, "OM FMI: Info already in sync.")?,
+        Some(fixed) => write!(out, "OM FMI: Fixed fields: {fixed}")?,
+    }
+    Ok(())
+}
+
+fn good_practices(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if exact(invocation, out)? {
+        let bumped = context.apply_good_practices();
+        write!(
+            out,
+            "OM: Good Practices applied: NI=72h, POS=72h, SmartPos=OFF, TelemBumped={bumped} (to 24h)"
+        )?;
+    }
+    Ok(())
+}
+
+fn set_config(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    use crate::args::{atof, skip_token};
+    use crate::context::ConfigValue;
+    let key = invocation.args.trim_start_matches(' ');
+    let value = skip_token(key);
+    let starts = |prefix: &str| {
+        key.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    // C++ casts atoi into a uint32_t: a missing value was 0 and -1 became
+    // 4294967295; a switch took anything but ON as OFF (review NX-12/21).
+    let interval = ["NI", "TEL_D", "TEL_E", "TEL_P", "POS"]
+        .iter()
+        .any(|key| starts(key));
+    let number = crate::args::number_in(value, 0..=i64::from(u32::MAX));
+    if interval && number.is_none() {
+        write!(out, "OM SETCONFIG: give a number of seconds (0 = default)")?;
+        return Ok(());
+    }
+    let number = number.unwrap_or(0) as u32;
+    let switch = ["SMART", "FIXED", "GPS"].iter().any(|k| starts(k));
+    let on = value.eq_ignore_ascii_case("ON");
+    if switch && !on && !value.eq_ignore_ascii_case("OFF") {
+        write!(out, "OM SETCONFIG: ON or OFF")?;
+        return Ok(());
+    }
+    let change = if starts("NI") {
+        Some(ConfigValue::NodeInfo(number))
+    } else if starts("TEL_D") {
+        Some(ConfigValue::DeviceTelemetry(number))
+    } else if starts("TEL_E") {
+        Some(ConfigValue::EnvironmentTelemetry(number))
+    } else if starts("TEL_P") {
+        Some(ConfigValue::PowerTelemetry(number))
+    } else if starts("POS") {
+        Some(ConfigValue::Position(number))
+    } else if starts("SMART") {
+        Some(ConfigValue::SmartPosition(on))
+    } else if starts("FIXED") {
+        Some(ConfigValue::FixedPosition(on))
+    } else if starts("GPS") {
+        Some(ConfigValue::Gps(on))
+    } else if starts("LOC") {
+        value.split_once(',').and_then(|(lat, lon)| {
+            let (lat, lon) = (atof(lat), atof(lon));
+            if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+                return None;
+            }
+            write!(
+                out,
+                "OM: Manual location set to {lat:.5},{lon:.5}",
+                lat = crate::fixed::Fixed(lat),
+                lon = crate::fixed::Fixed(lon)
+            )
+            .ok();
+            Some(ConfigValue::Location(
+                (f64::from(lat) * 1e7) as i32,
+                (f64::from(lon) * 1e7) as i32,
+            ))
+        })
+    } else {
+        None
+    };
+    match change {
+        Some(change) => {
+            context.apply_config_value(change);
+            if out.reply().is_empty() {
+                write!(out, "OM: Config updated.")?;
+            }
+        }
+        None => write!(
+            out,
+            "OM SETCONFIG: NI|TEL_D|TEL_E|TEL_P|POS|SMART|FIXED|GPS <val> | LOC lat,lon"
+        )?,
+    }
+    Ok(())
+}
+
+fn backup(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if exact(invocation, out)? {
+        context.request_backup();
+        out.defer(Deferred::Backup);
+    }
+    Ok(())
+}
+
+fn restore(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if exact(invocation, out)? {
+        context.request_restore();
+        out.defer(Deferred::Restore);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use std::string::String;
+
+    use super::*;
+    use crate::command::CommandSpec;
+    use crate::context::TestContext;
+    use crate::invocation::parse;
+
+    fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> String {
+        let invocation = parse(line).unwrap();
+        let mut response = Response::new();
+        let _ = (spec.run)(&invocation, context, &mut response);
+        response.reply().into()
+    }
+
+    #[test]
+    fn forms_as_cpp() {
+        let mut context = TestContext::default();
+        assert_eq!(
+            run(&mut context, &REBOOT, "/nexus-local REBOOT"),
+            "OM: Rebooting in 20s..."
+        );
+        assert_eq!(
+            run(&mut context, &REBOOT, "/nexus-local REBOOT now"),
+            "OM: Unknown command 'REBOOT now'"
+        );
+        assert_eq!(
+            run(&mut context, &TX, "/nexus-local TX off"),
+            "OM: LoRa TX DISABLED (Silent)"
+        );
+        assert_eq!(
+            run(&mut context, &TX, "/nexus-local TX"),
+            "OM: Unknown command 'TX'"
+        );
+        assert_eq!(
+            run(&mut context, &NAME, "/nexus-local NAME Jenny's node"),
+            "OM: Name set. New NodeNum assigned."
+        );
+        assert_eq!(
+            run(&mut context, &OWNER, "/nexus-local OWNER Abcdef Long name"),
+            "OM: Owner updated to Abcd / ef Long name. New NodeNum assigned."
+        );
+        assert_eq!(
+            run(&mut context, &OWNER, "/nexus-local OWNER Ab"),
+            "OM: Usage - OWNER <short> <long>"
+        );
+        assert_eq!(
+            run(&mut context, &FIXMYINFO, "/nexus-local FMI"),
+            "OM FMI Error: Local node not found in NodeDB!"
+        );
+        assert_eq!(
+            run(&mut context, &GOODPRACTICES, "/nexus-local GP"),
+            "OM: Good Practices applied: NI=72h, POS=72h, SmartPos=OFF, TelemBumped=0 (to 24h)"
+        );
+        assert_eq!(
+            run(&mut context, &SETCONFIG, "/nexus-local SETCONFIG NI 7200"),
+            "OM: Config updated."
+        );
+        assert_eq!(
+            run(
+                &mut context,
+                &SETCONFIG,
+                "/nexus-local SETCONFIG LOC 40.4168,-3.7038"
+            ),
+            "OM: Manual location set to 40.41680,-3.70380"
+        );
+        assert_eq!(
+            run(&mut context, &SETCONFIG, "/nexus-local SETCONFIG LOC 40"),
+            "OM SETCONFIG: NI|TEL_D|TEL_E|TEL_P|POS|SMART|FIXED|GPS <val> | LOC lat,lon"
+        );
+        // Review NX-12/21: no number, a negative one, a switch word other
+        // than ON/OFF and an impossible location change nothing.
+        for (line, reply) in [
+            (
+                "SETCONFIG TEL_D",
+                "OM SETCONFIG: give a number of seconds (0 = default)",
+            ),
+            (
+                "SETCONFIG POS -1",
+                "OM SETCONFIG: give a number of seconds (0 = default)",
+            ),
+            ("SETCONFIG GPS", "OM SETCONFIG: ON or OFF"),
+            ("SETCONFIG GPS MAYBE", "OM SETCONFIG: ON or OFF"),
+        ] {
+            let line = std::format!("/nexus-local {line}");
+            assert_eq!(run(&mut context, &SETCONFIG, &line), reply, "{line}");
+        }
+        assert!(run(
+            &mut context,
+            &SETCONFIG,
+            "/nexus-local SETCONFIG LOC 999,999"
+        )
+        .starts_with("OM SETCONFIG: NI|"));
+        let invocation = parse("/nexus-local BLOAD").unwrap();
+        let mut response = Response::new();
+        (BLOAD.run)(&invocation, &mut context, &mut response).unwrap();
+        assert_eq!(response.deferred(), Some(&Deferred::Restore));
+        let mut done = Response::new();
+        Deferred::Backup.finish(false, &mut done);
+        assert_eq!(done.reply(), "OM: BSAVE Error - Flash write failed.");
+    }
+}

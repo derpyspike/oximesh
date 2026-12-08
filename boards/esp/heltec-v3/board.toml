@@ -1,0 +1,70 @@
+# Heltec WiFi LoRa 32 V3: ESP32-S3 + SX1262 + SSD1306.
+#
+# Pin values come from the Nexus v2.8.202 variant files:
+# variants/esp32s3/heltec_v3/variant.h
+
+name = "heltec-v3"
+display_name = "Heltec V3"
+mcu = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+firmware_crate = "oximesh-fw-esp32s3"
+flash_tool = "espflash"
+hw_model = "HeltecV3"
+cpp_env = "heltec-v3"
+flash_size = "8mb"
+ble = "nimble"
+display = "ssd1306"
+gps = false
+psram = false
+external_flash = false
+# 50 peers, as the Nexus build on this board; the RAM goes to the main stack.
+features = ["nodes-50"]
+
+# C++ ADC_MULTIPLIER 4.9 * 1.045.
+battery_multiplier = 5.1205
+[radio]
+kind = "sx1262"
+cs = 8
+sck = 9
+mosi = 10
+miso = 11
+reset = 12
+busy = 13
+dio1 = 14
+dio2_rf_switch = true
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+
+[pins]
+button = 0
+battery = 1
+battery_ctrl = 37
+vext = 36
+oled_sda = 17
+oled_scl = 18
+oled_reset = 21
+
+[[i2c]]
+name = "oled"
+sda = 17
+scl = 18
+frequency_hz = 400000
+
+[[i2c.devices]]
+kind = "ssd1306"
+name = "OLED"
+address = 0x3C
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["wifi", "ble", "module-environment-telemetry", "module-neighbor-info", "module-power-telemetry", "module-status-message", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# heltec-v3: POSITIONDB, TELEMETRYDB, ENVIRONMENTDB (and STATUSDB) excluded.
+[satellites]
+positions = 0
+telemetry = 0
+environment = 0

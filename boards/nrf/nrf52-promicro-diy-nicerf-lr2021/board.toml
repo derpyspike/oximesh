@@ -1,0 +1,88 @@
+# nRF52 ProMicro DIY with the NiceRF LR2021 module, no screen (C++ Nexus
+# 2.8.301 env nrf52_promicro_diy_nicerf_lr2021: MESHTASTIC_EXCLUDE_DISPLAY).
+# The ProMicro DIY pinout; the radio is the LR2021 with NiceRF's own wiring,
+# which the auto-detecting nrf52-promicro-diy-tcxo image does not match
+# (1.8 V TCXO, another RF-switch table).
+#
+# Pin values come from variants/nrf52840/diy/nrf52_promicro_diy_nicerf_lr2021
+# (variant.h, rfswitch.h).
+
+name = "nrf52-promicro-diy-nicerf-lr2021"
+display_name = "nRF52 NiceRF Pro-Micro LR2021 DIY"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+# hw_model 63, as the other ProMicro DIY variants.
+hw_model = "Nrf52PromicroDiy"
+cpp_env = "nrf52_promicro_diy_nicerf_lr2021"
+ble = "softdevice-s140-v6"
+# No screen.
+gps = true
+psram = false
+external_flash = false
+softdevice = "s140-v6"
+# VBAT_DIVIDER_COMP.
+battery_multiplier = 1.73
+# C++ MAX_NUM_NODES=60; 50 on every nRF board (Jenny, 2026-12-06).
+features = ["nodes-50"]
+
+[radio]
+kind = "lr2021"
+cs = "P1_13"
+sck = "P1_11"
+mosi = "P1_15"
+miso = "P0_02"
+reset = "P0_09"
+busy = "P0_29"
+dio1 = "P0_10"
+# NiceRF routes the module IRQ from DIO9 (LR2021_IRQ_DIO_NUM); RadioLib's
+# default DIO5 is the 2.4 GHz LNA switch here.
+irq_dio = 9
+# NiceRF's demo: LR20XX_SYSTEM_TCXO_CTRL_3_3V (LR2021_DIO3_TCXO_VOLTAGE).
+tcxo_voltage_mv = 3300
+dcdc = true
+rx_boost = true
+# LR2021_MAX_POWER (sub-GHz; 12 dBm at 2.4 GHz, not used here).
+max_power = 22
+# C++ LR2021_DIO7_PAEN_ALWAYS_HIGH (its RadioLib patch): DIO7, the NiceRF
+# module's 2.4 GHz PA enable, is a static high GPIO after the RF switch setup.
+lr2021_gpio_high = [7]
+
+# The module's internal RF switch (rfswitch.h): DIO5 RX 2.4 GHz, DIO6 TX
+# 868 MHz, DIO7 2.4 GHz enable (RX and TX), DIO8 TX 2.4 GHz. Sub-GHz RX has
+# every line low. DIO7 ends up held high anyway (lr2021_gpio_high above), as
+# C++.
+[radio.lr2021_rf_switch]
+dio5 = ["rx_hf"]
+dio6 = ["tx"]
+dio7 = ["rx_hf", "tx_hf"]
+dio8 = ["tx_hf"]
+
+[pins]
+# PIN_3V3_EN: initVariant drives it high (the LoRa module may sit on it).
+power_3v3 = "P0_13"
+button = "P1_00"
+battery = "P0_31"
+gps_tx = "P0_20"
+gps_rx = "P0_22"
+gps_enable = "P0_24"
+led = "P0_15"
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "adsb"]
+
+# The MeshCore phone apps over BLE.
+[[release.variant]]
+suffix = "meshcoreapp"
+features = ["meshcore-app"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# nrf52_promicro_diy_nicerf_lr2021: MAX_SATELLITE_NODES=5, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 5
+telemetry = 0
+environment = 0

@@ -1,0 +1,15 @@
+[package]
+name = "oximesh-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Status-screen model and display abstraction"
+
+[dependencies]
+heapless.workspace = true
+
+[lints]
+workspace = true

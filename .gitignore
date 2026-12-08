@@ -1,0 +1,34 @@
+# Rust build output
+/target
+/out
+**/*.rs.bk
+
+# PlatformIO / legacy firmware builds
+.pio
+**/.pio
+
+# Local editor and OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local firmware artifacts
+*.bin
+*.uf2
+*.elf
+*.map
+
+# Captured compatibility vectors are source files, even when they use a
+# binary-looking extension.
+!tests/vectors/**/*.bin
+
+# Python cache from local helper scripts
+__pycache__/
+
+# build-oximesh.sh output
+/outbuilds
+
+# Build output of the vendored crates (built on their own, outside the workspace).
+vendor/*/target/
+/dist/

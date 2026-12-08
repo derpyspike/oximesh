@@ -1,0 +1,92 @@
+# B&Q Consulting Station G3: ESP32-S3 (16 MB, octal PSRAM) + SX1262 behind
+# an external PA + 128x64 SH1107.
+#
+# Pin values come from the Nexus variant files:
+# variants/esp32s3/station-common/station_common.h and station-g3/variant.h.
+
+name = "station-g3"
+display_name = "Station G3"
+mcu = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+firmware_crate = "oximesh-fw-esp32s3"
+flash_tool = "espflash"
+hw_model = "StationG3"
+cpp_env = "station-g3"
+flash_size = "16mb"
+# DIO at 80 MHz, as the C++ bootloader on these octal-PSRAM (qio_opi)
+# modules: the ROM cannot load a QIO bootloader on them (seen on the E290:
+# ets_loader.c 78 boot loop).
+flash_mode = "dio"
+flash_freq = "80mhz"
+# ARDUINO_USB_MODE=1: the console is the S3's native USB.
+console = "usb"
+ble = "nimble"
+display = "sh1107"
+# The Grove GPS socket is optional; without a receiver the task just waits.
+gps = true
+# Octal (OPI) PSRAM. The node table moves there at boot (250 nodes, as
+# C++ on a 16 MB ESP32-S3); the internal 50-node table stays as the
+# fallback until this board has run it.
+psram = true
+psram_mode = "octal"
+psram_nodes = 250
+external_flash = false
+features = ["nodes-50"]
+
+[radio]
+kind = "sx1262"
+cs = 11
+sck = 12
+mosi = 13
+miso = 14
+reset = 21
+busy = 47
+dio1 = 48
+dio2_rf_switch = true
+tcxo_voltage_mv = 1800
+dcdc = true
+rx_boost = true
+# 19 dBm into the PA gives ~31 dBm at PA level 1 (variant.h:8). The G3 PA (GPIO9) and LNA (GPIO10) control is not driven yet: see README.
+max_power = 19
+
+# The B&Q PA module's control pins (C++ NexusModule, STATION_G3): PA active
+# high, LNA active low, each left alone when its jumper (PL1 / LNA-P) holds
+# it high at boot. GPIO42 (a second LNA slot) is not used, as C++.
+[radio.frontend]
+kind = "station-g3"
+pa = 9
+lna = 10
+
+[pins]
+# BUTTON_NEED_PULLUP.
+button = 38
+oled_sda = 5
+oled_scl = 6
+# Grove GPS socket: GPS_RX_PIN 7 (to the CPU), GPS_TX_PIN 15.
+gps_rx = 7
+gps_tx = 15
+
+[[i2c]]
+name = "oled"
+sda = 5
+scl = 6
+frequency_hz = 400000
+
+[[i2c.devices]]
+kind = "sh1107"
+name = "OLED"
+address = 0x3C
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+# Only the G3 has the Nexus G3 (PA/LNA) command, as C++.
+features = ["wifi", "ble", "module-position-gps", "module-neighbor-info", "module-status-message", "persona-oxicore", "g3"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# ESP32-S3 with BOARD_HAS_PSRAM: MEM_CLASS_LARGE, MAX_SATELLITE_NODES=250, in PSRAM.
+[satellites]
+positions = 250
+telemetry = 250
+environment = 250

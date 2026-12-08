@@ -1,0 +1,743 @@
+//! The C++ Nexus multi-SF TIER table (`NexusMultiSF.h`).
+//!
+//! One main detector plus up to three side detectors on the same carrier,
+//! each owned by a protocol (LR2021 only). The table is stored in the Nexus
+//! vault exactly as C++ lays it out: [`MultiSfConfig`] is the vault's
+//! `multi_sf` field (v70) and [`TierChannels`] its `tier_channels` field
+//! (v73, per-channel Meshtastic TX tier overrides).
+
+/// `TierProtocol`.
+pub mod protocol {
+    /// No protocol.
+    pub const NONE: u8 = 0;
+    /// Meshtastic.
+    pub const MESHTASTIC: u8 = 1;
+    /// RNode/Reticulum.
+    pub const RNODE: u8 = 2;
+    /// MeshCore/JenCore.
+    pub const MESHCORE: u8 = 3;
+    /// RNode + MeshCore on one detector, told apart by frame content.
+    pub const DOUBLESHARED: u8 = 4;
+    /// Meshtastic + RNode + MeshCore on one detector.
+    pub const TRIPLESHARED: u8 = 5;
+}
+
+/// Side detectors at most.
+pub const MAX_SIDE: usize = 3;
+/// `tx_power` meaning "the radio default".
+pub const DEFAULT_POWER: i8 = 0x7F;
+/// `meshtastic_tx_slot` meaning "the first Meshtastic side".
+pub const NO_TX_SLOT: u8 = 0xFF;
+/// Bytes of [`MultiSfConfig`] in the vault.
+pub const CONFIG_LEN: usize = 25;
+/// Bytes of [`TierChannels`] in the vault.
+pub const CHANNELS_LEN: usize = 36;
+/// Per-channel overrides at most.
+pub const MAX_CHANNEL_OVERRIDES: usize = 8;
+
+/// `TierConfig`: one side detector (6 bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TierConfig {
+    /// Non-zero when active.
+    pub enabled: u8,
+    /// 5..=12; above the main SF.
+    pub sf: u8,
+    /// Syncword byte (0x2B Meshtastic, 0x12 RNode/MeshCore).
+    pub syncword: u8,
+    /// A [`protocol`] value.
+    pub protocol: u8,
+    /// dBm, or [`DEFAULT_POWER`].
+    pub tx_power: i8,
+    /// Reserved.
+    pub flags: u8,
+}
+
+impl TierConfig {
+    const fn new(sf: u8, syncword: u8, protocol: u8) -> Self {
+        Self {
+            enabled: 1,
+            sf,
+            syncword,
+            protocol,
+            tx_power: DEFAULT_POWER,
+            flags: 0,
+        }
+    }
+}
+
+/// `MultiSFConfig` (25 bytes, packed).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MultiSfConfig {
+    /// Non-zero when the table is on.
+    pub enabled: u8,
+    /// Protocol of the main detector.
+    pub main_protocol: u8,
+    /// Syncword of the main detector.
+    pub main_syncword: u8,
+    /// dBm, or [`DEFAULT_POWER`] for `lora.tx_power`.
+    pub main_tx_power: i8,
+    /// Active sides, `side[..side_count]`.
+    pub side_count: u8,
+    /// Side used for Meshtastic TX, or [`NO_TX_SLOT`].
+    pub meshtastic_tx_slot: u8,
+    /// Reserved byte, kept as stored.
+    pub reserved: u8,
+    /// Side detectors.
+    pub side: [TierConfig; MAX_SIDE],
+}
+
+impl MultiSfConfig {
+    /// Reads the vault field.
+    pub fn decode(bytes: &[u8; CONFIG_LEN]) -> Self {
+        let mut side = [TierConfig::default(); MAX_SIDE];
+        for (index, tier) in side.iter_mut().enumerate() {
+            let b = &bytes[7 + index * 6..13 + index * 6];
+            *tier = TierConfig {
+                enabled: b[0],
+                sf: b[1],
+                syncword: b[2],
+                protocol: b[3],
+                tx_power: b[4] as i8,
+                flags: b[5],
+            };
+        }
+        Self {
+            enabled: bytes[0],
+            main_protocol: bytes[1],
+            main_syncword: bytes[2],
+            main_tx_power: bytes[3] as i8,
+            side_count: bytes[4],
+            meshtastic_tx_slot: bytes[5],
+            reserved: bytes[6],
+            side,
+        }
+    }
+
+    /// The vault field.
+    pub fn encode(&self) -> [u8; CONFIG_LEN] {
+        let mut bytes = [0; CONFIG_LEN];
+        bytes[..7].copy_from_slice(&[
+            self.enabled,
+            self.main_protocol,
+            self.main_syncword,
+            self.main_tx_power as u8,
+            self.side_count,
+            self.meshtastic_tx_slot,
+            self.reserved,
+        ]);
+        for (index, tier) in self.side.iter().enumerate() {
+            bytes[7 + index * 6..13 + index * 6].copy_from_slice(&[
+                tier.enabled,
+                tier.sf,
+                tier.syncword,
+                tier.protocol,
+                tier.tx_power as u8,
+                tier.flags,
+            ]);
+        }
+        bytes
+    }
+
+    /// The active sides.
+    pub fn sides(&self) -> &[TierConfig] {
+        &self.side[..usize::from(self.side_count).min(MAX_SIDE)]
+    }
+
+    /// C++ `TIER TX` / `TXCHANNEL` target: `1..=3` is a side number,
+    /// `5..=12` the SF of a Meshtastic side. Returns the side index and SF
+    /// when it names an enabled Meshtastic side.
+    pub fn meshtastic_side(&self, value: i32) -> Option<(usize, u8)> {
+        let slot = if (5..=12).contains(&value) {
+            self.sides().iter().position(|tier| {
+                tier.enabled != 0
+                    && carries(tier.protocol, protocol::MESHTASTIC)
+                    && i32::from(tier.sf) == value
+            })?
+        } else if (1..=3).contains(&value) {
+            (value - 1) as usize
+        } else {
+            return None;
+        };
+        let tier = self.sides().get(slot)?;
+        (tier.enabled != 0 && carries(tier.protocol, protocol::MESHTASTIC))
+            .then_some((slot, tier.sf))
+    }
+}
+
+/// `tierCarriesProtocol`: a shared tier carries several protocols.
+pub fn carries(tier_protocol: u8, wanted: u8) -> bool {
+    use protocol::*;
+    tier_protocol == wanted
+        || (tier_protocol == DOUBLESHARED && matches!(wanted, RNODE | MESHCORE))
+        || (tier_protocol == TRIPLESHARED && matches!(wanted, MESHTASTIC | RNODE | MESHCORE))
+}
+
+/// `isSharedTier`: one detector carries several protocols, told apart by
+/// frame content.
+pub fn is_shared(tier_protocol: u8) -> bool {
+    matches!(
+        tier_protocol,
+        protocol::DOUBLESHARED | protocol::TRIPLESHARED
+    )
+}
+
+impl MultiSfConfig {
+    /// `multiSFProtocolForDetector`: the protocol a frame caught by
+    /// `detector` (0 main, 1..=3 a side) carries.
+    pub fn protocol_for_detector(&self, detector: u8) -> u8 {
+        if self.enabled == 0 {
+            return protocol::MESHTASTIC;
+        }
+        if detector == 0 {
+            return self.main_protocol;
+        }
+        self.sides()
+            .get(usize::from(detector - 1))
+            .map_or(protocol::NONE, |tier| tier.protocol)
+    }
+
+    /// `multiSFTxTier`: the side Meshtastic goes out on, the TX slot first.
+    pub fn tx_tier(&self) -> Option<&TierConfig> {
+        if self.enabled == 0 {
+            return None;
+        }
+        let meshtastic =
+            |tier: &&TierConfig| tier.enabled != 0 && carries(tier.protocol, protocol::MESHTASTIC);
+        if self.meshtastic_tx_slot != NO_TX_SLOT {
+            if let Some(tier) = self
+                .sides()
+                .get(usize::from(self.meshtastic_tx_slot))
+                .filter(meshtastic)
+            {
+                return Some(tier);
+            }
+        }
+        self.sides().iter().find(meshtastic)
+    }
+
+    /// `multiSFTxTierForChannel`: the channel's TXCHANNEL side, else
+    /// [`tx_tier`](Self::tx_tier).
+    pub fn tx_tier_for_channel(&self, channels: &TierChannels, channel: u8) -> Option<&TierConfig> {
+        if self.enabled == 0 {
+            return None;
+        }
+        if let Some(entry) = channels.find(channel) {
+            if let Some(tier) = self.sides().iter().find(|tier| {
+                tier.enabled != 0
+                    && carries(tier.protocol, protocol::MESHTASTIC)
+                    && tier.sf == entry.sf
+            }) {
+                return Some(tier);
+            }
+        }
+        self.tx_tier()
+    }
+
+    /// `sendRawFrame`'s tier for an RNode or MeshCore frame: the main tier
+    /// when it carries `wanted` (`None` SF: the main SF), else the first
+    /// side that does; `None` when no tier carries it.
+    pub fn raw_tier(&self, wanted: u8) -> Option<(Option<u8>, u8)> {
+        if self.enabled == 0 {
+            return None;
+        }
+        if carries(self.main_protocol, wanted) {
+            return Some((None, self.main_syncword));
+        }
+        self.sides()
+            .iter()
+            .find(|tier| tier.enabled != 0 && carries(tier.protocol, wanted))
+            .map(|tier| (Some(tier.sf), tier.syncword))
+    }
+}
+
+/// C++ `bwCodeToKHz` (`MeshRadio.h`): the stored bandwidth code in kHz.
+pub fn bw_code_to_khz(code: u16) -> f32 {
+    match code {
+        8 => 7.8,
+        10 => 10.4,
+        16 => 15.6,
+        21 => 20.8,
+        31 => 31.25,
+        42 => 41.7,
+        62 => 62.5,
+        200 => 203.125,
+        400 => 406.25,
+        800 => 812.5,
+        1600 => 1625.0,
+        other => f32::from(other),
+    }
+}
+
+/// `tierDetectionFactor`.
+pub fn detection_factor(sf: u8) -> u32 {
+    if !(5..=12).contains(&sf) {
+        return 0;
+    }
+    10 + (u32::from((sf - 5) >> 1) << 1)
+}
+
+/// `tierProtocolName`.
+pub fn protocol_name(value: u8) -> &'static str {
+    match value {
+        protocol::MESHTASTIC => "MESHTASTIC",
+        protocol::RNODE => "RNODE",
+        protocol::MESHCORE => "MESHCORE",
+        protocol::DOUBLESHARED => "DOUBLESHARED",
+        protocol::TRIPLESHARED => "TRIPLESHARED",
+        _ => "NONE",
+    }
+}
+
+/// `parseTierProtocol`, case-insensitive.
+pub fn parse_protocol(text: &str) -> Option<u8> {
+    let is = |names: &[&str]| names.iter().any(|name| text.eq_ignore_ascii_case(name));
+    if is(&["MESHTASTIC", "MESH", "MT"]) {
+        Some(protocol::MESHTASTIC)
+    } else if is(&["RNODE", "RETICULUM", "RNS"]) {
+        Some(protocol::RNODE)
+    } else if is(&["MESHCORE", "JENCORE", "MC"]) {
+        Some(protocol::MESHCORE)
+    } else if is(&["DOUBLESHARED", "DOUBLE", "DS", "RNSMC"]) {
+        Some(protocol::DOUBLESHARED)
+    } else if is(&["TRIPLESHARED", "TRIPLE", "TS", "ALL"]) {
+        Some(protocol::TRIPLESHARED)
+    } else {
+        None
+    }
+}
+
+/// `validateMultiSF` against the main detector's SF and bandwidth. The
+/// error is C++'s reason text.
+pub fn validate(cfg: &MultiSfConfig, main_sf: u8, bw_khz: f32) -> Result<(), &'static str> {
+    use protocol::*;
+    if cfg.enabled == 0 {
+        return Ok(());
+    }
+    if !(5..=12).contains(&main_sf) {
+        return Err("main SF out of range [5..12]");
+    }
+    if !(MESHTASTIC..=TRIPLESHARED).contains(&cfg.main_protocol) {
+        return Err("main protocol invalid");
+    }
+    if cfg.main_syncword == 0 {
+        return Err("main syncword must be non-zero");
+    }
+    if usize::from(cfg.side_count) > MAX_SIDE {
+        return Err("more than 3 side detectors");
+    }
+    if cfg.side_count >= 3 && bw_khz > 500.0 {
+        return Err("BW > 500 kHz allows only 2 side detectors");
+    }
+    if cfg.side_count >= 3 && main_sf >= 10 {
+        return Err("main SF >= 10 allows only 2 side detectors");
+    }
+    if cfg.meshtastic_tx_slot != NO_TX_SLOT && cfg.meshtastic_tx_slot >= cfg.side_count {
+        return Err("Meshtastic TX slot outside the side table");
+    }
+
+    let mut used = [false; 13];
+    used[usize::from(main_sf)] = true;
+    let mut detection_sum = detection_factor(main_sf);
+    let mut largest_sf = main_sf;
+    for tier in cfg.sides() {
+        if tier.enabled == 0 {
+            return Err("active side slot is not enabled");
+        }
+        if !(5..=12).contains(&tier.sf) {
+            return Err("side SF out of range [5..12]");
+        }
+        if tier.sf <= main_sf {
+            return Err("side SF must be higher than the main SF");
+        }
+        if used[usize::from(tier.sf)] {
+            return Err("duplicate SF in the tier table");
+        }
+        if !(MESHTASTIC..=TRIPLESHARED).contains(&tier.protocol) {
+            return Err("side protocol invalid");
+        }
+        if tier.syncword == 0 {
+            return Err("side syncword must be non-zero");
+        }
+        used[usize::from(tier.sf)] = true;
+        largest_sf = largest_sf.max(tier.sf);
+        detection_sum += detection_factor(tier.sf);
+    }
+
+    if largest_sf - main_sf > 4 {
+        return Err("SF spread must be <= 4");
+    }
+    if detection_sum as f32 * bw_khz >= 32000.0 {
+        return Err("detection factor sum x BW must be < 32e6");
+    }
+    // NO_TX_SLOT means "first Meshtastic tier" and is always accepted here.
+    if cfg.meshtastic_tx_slot != NO_TX_SLOT
+        && !carries(
+            cfg.side[usize::from(cfg.meshtastic_tx_slot)].protocol,
+            MESHTASTIC,
+        )
+    {
+        return Err("Meshtastic TX slot is not a Meshtastic tier");
+    }
+    Ok(())
+}
+
+/// A C++ preset: the table, plus the main LoRa link it needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Preset {
+    /// Name in replies.
+    pub label: &'static str,
+    /// Description in replies.
+    pub description: &'static str,
+    /// Main SF.
+    pub sf: u8,
+    /// Main bandwidth in kHz.
+    pub bw_khz: f32,
+    /// Carrier in MHz.
+    pub freq_mhz: f32,
+    /// C++ also switches the RNode bridge and JenCore on.
+    pub bridges: bool,
+    /// The table.
+    pub config: MultiSfConfig,
+}
+
+const fn preset_config(
+    main_protocol: u8,
+    main_syncword: u8,
+    tx_slot: u8,
+    side: [TierConfig; MAX_SIDE],
+    side_count: u8,
+) -> MultiSfConfig {
+    MultiSfConfig {
+        enabled: 1,
+        main_protocol,
+        main_syncword,
+        main_tx_power: DEFAULT_POWER,
+        side_count,
+        meshtastic_tx_slot: tx_slot,
+        reserved: 0,
+        side,
+    }
+}
+
+const UNUSED: TierConfig = TierConfig {
+    enabled: 0,
+    sf: 0,
+    syncword: 0,
+    protocol: 0,
+    tx_power: 0,
+    flags: 0,
+};
+
+/// `makeMadridPreset`: SF5 RNode main, SF6/7 Meshtastic, SF8 MeshCore.
+pub const MADRID: Preset = Preset {
+    label: "Madrid",
+    description: "SF5 JenRNode main, SF6/7 Meshtastic, SF8 MeshCore; Meshtastic TX SF7",
+    sf: 5,
+    bw_khz: 62.5,
+    freq_mhz: 869.618,
+    bridges: true,
+    config: preset_config(
+        protocol::RNODE,
+        0x12,
+        1,
+        [
+            TierConfig::new(6, 0x2B, protocol::MESHTASTIC),
+            TierConfig::new(7, 0x2B, protocol::MESHTASTIC),
+            TierConfig::new(8, 0x12, protocol::MESHCORE),
+        ],
+        3,
+    ),
+};
+
+/// `makeCataloniaPreset`: SF5 RNode main, SF6 Meshtastic, SF7 shared on 0x1B.
+pub const CATALONIA: Preset = Preset {
+    label: "Catalonia",
+    description:
+        "SF5 JenRNode main, SF6 Meshtastic, SF7 Meshtastic+MeshCore on 0x1B; Meshtastic TX SF7",
+    sf: 5,
+    bw_khz: 62.5,
+    freq_mhz: 869.618,
+    bridges: true,
+    config: preset_config(
+        protocol::RNODE,
+        0x12,
+        1,
+        [
+            TierConfig::new(6, 0x2B, protocol::MESHTASTIC),
+            TierConfig::new(7, 0x1B, protocol::TRIPLESHARED),
+            UNUSED,
+        ],
+        2,
+    ),
+};
+
+/// `makeEU868Preset`: SF7 Meshtastic main, SF8/9/11 Meshtastic.
+pub const EU868: Preset = Preset {
+    label: "EU868",
+    description: "SF7 Meshtastic main, SF8/9/11 Meshtastic; Meshtastic TX SF11",
+    sf: 7,
+    bw_khz: 250.0,
+    freq_mhz: 869.525,
+    bridges: false,
+    config: preset_config(
+        protocol::MESHTASTIC,
+        0x2B,
+        2,
+        [
+            TierConfig::new(8, 0x2B, protocol::MESHTASTIC),
+            TierConfig::new(9, 0x2B, protocol::MESHTASTIC),
+            TierConfig::new(11, 0x2B, protocol::MESHTASTIC),
+        ],
+        3,
+    ),
+};
+
+/// One per-channel Meshtastic TX tier override.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChannelOverride {
+    /// Channel index.
+    pub channel: u8,
+    /// SF of the side to transmit on.
+    pub sf: u8,
+}
+
+/// `tierChannelOverrides`: up to 8 overrides, in insertion order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TierChannels {
+    entries: [ChannelOverride; MAX_CHANNEL_OVERRIDES],
+    count: usize,
+}
+
+impl TierChannels {
+    /// Reads the vault field like C++ `loadVault`: the count is clamped and
+    /// entries with a bad channel or SF are skipped. `max_channels` is
+    /// `MAX_NUM_CHANNELS`.
+    pub fn decode(bytes: &[u8; CHANNELS_LEN], max_channels: u8) -> Self {
+        let mut channels = Self::default();
+        let count = usize::from(bytes[0]).min(MAX_CHANNEL_OVERRIDES);
+        for index in 0..count {
+            let channel = bytes[4 + index * 4];
+            let sf = bytes[5 + index * 4];
+            if channel < max_channels && (5..=12).contains(&sf) {
+                channels.set(channel, sf);
+            }
+        }
+        channels
+    }
+
+    /// The vault field as C++ `saveVault` writes it.
+    pub fn encode(&self) -> [u8; CHANNELS_LEN] {
+        let mut bytes = [0; CHANNELS_LEN];
+        bytes[0] = self.count as u8;
+        for (index, entry) in self.iter().enumerate() {
+            bytes[4 + index * 4] = entry.channel;
+            bytes[5 + index * 4] = entry.sf;
+        }
+        bytes
+    }
+
+    /// The overrides.
+    pub fn iter(&self) -> impl Iterator<Item = &ChannelOverride> {
+        self.entries[..self.count].iter()
+    }
+
+    /// Number of overrides.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// True without overrides.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// `setTierChannelOverride`: updates or appends; false when full.
+    pub fn set(&mut self, channel: u8, sf: u8) -> bool {
+        if let Some(entry) = self.entries[..self.count]
+            .iter_mut()
+            .find(|entry| entry.channel == channel)
+        {
+            entry.sf = sf;
+            return true;
+        }
+        if self.count >= MAX_CHANNEL_OVERRIDES {
+            return false;
+        }
+        self.entries[self.count] = ChannelOverride { channel, sf };
+        self.count += 1;
+        true
+    }
+
+    /// `clearTierChannelOverride`: false when the channel had none.
+    pub fn clear(&mut self, channel: u8) -> bool {
+        let Some(index) = self.iter().position(|entry| entry.channel == channel) else {
+            return false;
+        };
+        self.entries.copy_within(index + 1..self.count, index);
+        self.count -= 1;
+        self.entries[self.count] = ChannelOverride::default();
+        true
+    }
+
+    /// `findTierChannelOverride`.
+    pub fn find(&self, channel: u8) -> Option<&ChannelOverride> {
+        self.iter().find(|entry| entry.channel == channel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn madrid_sends_meshtastic_on_sf7_and_raw_frames_on_their_tiers() {
+        let madrid = MADRID.config;
+        let tier = madrid.tx_tier().expect("a Meshtastic tier");
+        assert_eq!((tier.sf, tier.syncword), (7, 0x2B));
+        // RNode is the main tier (main SF, 0x12); MeshCore the SF8 side.
+        assert_eq!(madrid.raw_tier(protocol::RNODE), Some((None, 0x12)));
+        assert_eq!(madrid.raw_tier(protocol::MESHCORE), Some((Some(8), 0x12)));
+        // Detectors: main RNode, SF6/SF7 Meshtastic, SF8 MeshCore.
+        assert_eq!(madrid.protocol_for_detector(0), protocol::RNODE);
+        assert_eq!(madrid.protocol_for_detector(1), protocol::MESHTASTIC);
+        assert_eq!(madrid.protocol_for_detector(3), protocol::MESHCORE);
+        assert_eq!(madrid.protocol_for_detector(4), protocol::NONE);
+    }
+
+    #[test]
+    fn a_tx_channel_override_picks_its_meshtastic_side() {
+        let madrid = MADRID.config;
+        let mut channels = TierChannels::default();
+        assert!(channels.set(2, 6));
+        assert_eq!(
+            madrid.tx_tier_for_channel(&channels, 2).map(|t| t.sf),
+            Some(6)
+        );
+        // Other channels keep the TX slot; an override naming no
+        // Meshtastic side (SF8 is MeshCore) falls back to it too.
+        assert_eq!(
+            madrid.tx_tier_for_channel(&channels, 0).map(|t| t.sf),
+            Some(7)
+        );
+        assert!(channels.set(3, 8));
+        assert_eq!(
+            madrid.tx_tier_for_channel(&channels, 3).map(|t| t.sf),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn without_tier_nothing_is_chosen_and_every_frame_is_meshtastic() {
+        let mut off = MADRID.config;
+        off.enabled = 0;
+        assert!(off.tx_tier().is_none());
+        assert!(off.raw_tier(protocol::RNODE).is_none());
+        assert_eq!(off.protocol_for_detector(2), protocol::MESHTASTIC);
+    }
+
+    #[test]
+    fn the_tx_slot_falls_back_to_the_first_meshtastic_side() {
+        let mut madrid = MADRID.config;
+        madrid.meshtastic_tx_slot = 2; // the MeshCore side
+        assert_eq!(madrid.tx_tier().map(|t| t.sf), Some(6));
+        madrid.meshtastic_tx_slot = NO_TX_SLOT;
+        assert_eq!(madrid.tx_tier().map(|t| t.sf), Some(6));
+        assert!(is_shared(protocol::DOUBLESHARED) && !is_shared(protocol::RNODE));
+    }
+
+    use super::*;
+
+    #[test]
+    fn madrid_bytes_match_the_cpp_struct() {
+        let bytes = MADRID.config.encode();
+        assert_eq!(
+            bytes,
+            [
+                1, 2, 0x12, 0x7F, 3, 1, 0, //
+                1, 6, 0x2B, 1, 0x7F, 0, //
+                1, 7, 0x2B, 1, 0x7F, 0, //
+                1, 8, 0x12, 3, 0x7F, 0,
+            ]
+        );
+        assert_eq!(MultiSfConfig::decode(&bytes), MADRID.config);
+    }
+
+    #[test]
+    fn presets_validate_on_their_own_link() {
+        for preset in [MADRID, CATALONIA, EU868] {
+            assert_eq!(validate(&preset.config, preset.sf, preset.bw_khz), Ok(()));
+        }
+        // Madrid on a SF6 main: SF6 side is not above the main SF.
+        assert_eq!(
+            validate(&MADRID.config, 6, 62.5),
+            Err("side SF must be higher than the main SF")
+        );
+        // EU868: 3 sides on SF10 main.
+        assert_eq!(
+            validate(&EU868.config, 10, 250.0),
+            Err("main SF >= 10 allows only 2 side detectors")
+        );
+    }
+
+    #[test]
+    fn validation_reasons() {
+        let mut cfg = MADRID.config;
+        cfg.side[2].sf = 10;
+        assert_eq!(validate(&cfg, 5, 62.5), Err("SF spread must be <= 4"));
+        let mut cfg = EU868.config;
+        cfg.side[2].sf = 10;
+        // 12 + 12 + 14 + 14 = 52; 52 x 500 kHz = 26000 < 32000.
+        assert_eq!(validate(&cfg, 7, 500.0), Ok(()));
+        let mut cfg = MADRID.config;
+        cfg.meshtastic_tx_slot = 2;
+        assert_eq!(
+            validate(&cfg, 5, 62.5),
+            Err("Meshtastic TX slot is not a Meshtastic tier")
+        );
+        cfg.enabled = 0;
+        assert_eq!(validate(&cfg, 5, 62.5), Ok(()));
+    }
+
+    #[test]
+    fn shared_tiers_and_tx_targets() {
+        assert!(carries(protocol::TRIPLESHARED, protocol::MESHTASTIC));
+        assert!(!carries(protocol::DOUBLESHARED, protocol::MESHTASTIC));
+        assert_eq!(CATALONIA.config.meshtastic_side(7), Some((1, 7)));
+        assert_eq!(CATALONIA.config.meshtastic_side(2), Some((1, 7)));
+        assert_eq!(MADRID.config.meshtastic_side(3), None); // MeshCore side
+        assert_eq!(MADRID.config.meshtastic_side(9), None);
+        assert_eq!(parse_protocol("rns"), Some(protocol::RNODE));
+        assert_eq!(parse_protocol("x"), None);
+        assert_eq!(protocol_name(9), "NONE");
+    }
+
+    #[test]
+    fn channel_overrides_round_trip_as_cpp_writes_them() {
+        let mut channels = TierChannels::default();
+        assert!(channels.set(2, 7));
+        assert!(channels.set(0, 6));
+        assert!(channels.set(2, 8)); // update in place
+        assert_eq!(channels.len(), 2);
+        let bytes = channels.encode();
+        assert_eq!(&bytes[..12], &[2, 0, 0, 0, 2, 8, 0, 0, 0, 6, 0, 0]);
+        assert_eq!(TierChannels::decode(&bytes, 8), channels);
+        assert!(channels.clear(2));
+        assert!(!channels.clear(2));
+        assert_eq!(channels.find(0).map(|entry| entry.sf), Some(6));
+
+        // Bad entries and an oversized count are dropped at load.
+        let mut raw = [0u8; CHANNELS_LEN];
+        raw[0] = 200;
+        raw[4..8].copy_from_slice(&[9, 7, 0, 0]); // channel 9 >= 8
+        raw[8..12].copy_from_slice(&[1, 13, 0, 0]); // SF13
+        raw[12..16].copy_from_slice(&[3, 6, 0xAA, 0xAA]); // reserved dropped
+        let loaded = TierChannels::decode(&raw, 8);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(&loaded.encode()[..8], &[1, 0, 0, 0, 3, 6, 0, 0]);
+        for channel in 10..20 {
+            channels.set(channel, 6);
+        }
+        assert_eq!(channels.len(), MAX_CHANNEL_OVERRIDES);
+        assert!(!channels.set(100, 6));
+        assert!(channels.set(0, 7)); // an existing one still updates
+    }
+}

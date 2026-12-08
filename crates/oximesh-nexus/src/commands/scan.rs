@@ -1,0 +1,448 @@
+//! Signal analysis: `RSSILOG`, `RSSITEL`, `SIGSTATS`, `LCS`, and the scans
+//! that answer later (`NETSCAN`, `CLIENTSCAN`, `NOISE`, `FREQSCAN`), with
+//! the C++ texts.
+
+use core::fmt::Write as _;
+
+use crate::args::atoi;
+use crate::context::{NexusContext, ScanStart, SignalEntry};
+use crate::error::CommandError;
+use crate::invocation::Invocation;
+use crate::response::Response;
+
+command!(
+    RSSILOG,
+    ["RSSILOG", "PL"],
+    Sigint,
+    "RSSILOG [n]",
+    "The last n packets' signal (default 5, at most 32)",
+    rssilog
+);
+command!(
+    RSSITEL,
+    ["RSSITEL", "RT"],
+    Sigint,
+    "RSSITEL",
+    "Signal of this command packet plus our telemetry",
+    rssitel
+);
+command!(
+    SIGSTATS,
+    ["SIGSTATS", "SS"],
+    Sigint,
+    "SIGSTATS",
+    "Wire packets, private share and the noise floor",
+    sigstats
+);
+command!(
+    LCS,
+    ["LORACHIPSTATS", "LCS"],
+    Sigint,
+    "LCS [RESET]",
+    "Radio chip state samples",
+    lcs
+);
+command!(
+    NETSCAN,
+    ["NETSCAN"],
+    Sigint,
+    "NETSCAN",
+    "Zero-hop traceroute, then 60 s of who answers",
+    netscan
+);
+command!(
+    CLIENTSCAN,
+    ["CLIENTSCAN"],
+    Sigint,
+    "CLIENTSCAN [secs]",
+    "Send a text and list who repeats it (1-600 s)",
+    clientscan
+);
+command!(
+    NOISE,
+    ["NOISE"],
+    Sigint,
+    "NOISE",
+    "Noise floor snapshot (100 samples)",
+    noise
+);
+command!(
+    FREQSCAN,
+    ["FREQSCAN"],
+    Sigint,
+    "FREQSCAN <MHz> <kHz>",
+    "Noise snapshot on another frequency (deaf 15 s)",
+    freqscan
+);
+
+fn rssilog(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let args = invocation.args.trim_start_matches(' ');
+    // C++ also prints a negative count; nothing is listed then, so 0.
+    let wanted = if args.is_empty() { 5 } else { atoi(args) };
+    let count = wanted.clamp(0, 32).min(context.signal_log_len() as i32) as usize;
+    out.start_report("RSSI Log");
+    context.signal_log(count, &mut |entry: &SignalEntry| {
+        let _ = writeln!(
+            out.report(),
+            "{:04x},{}/{},{},{:.1},{:02x},{}s",
+            entry.from & 0xFFFF,
+            entry.hop_start.saturating_sub(entry.hop_limit),
+            entry.hop_start,
+            entry.rssi,
+            crate::fixed::Fixed(entry.snr),
+            entry.relay,
+            entry.age_secs
+        );
+    });
+    write!(out, "OM: Paging RSSILOG ({count} entries) to mesh...")?;
+    Ok(())
+}
+
+fn rssitel(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    // Like RSSI and SR: the signal of the command packet, none for a local
+    // command (C++ `isFromUs`).
+    if invocation.is_local() {
+        return Ok(());
+    }
+    let Some(rx) = context.last_rx() else {
+        writeln!(out, "OM RT: no packet yet")?;
+        return Ok(());
+    };
+    let telemetry = context.telemetry();
+    let system = context.system();
+    let hops = rx.hop_start.saturating_sub(rx.hop_limit);
+    write!(out, "OM RT:\nH:{hops}/{} ", rx.hop_start)?;
+    if hops == 0 {
+        writeln!(out, "relay:none")?;
+    } else {
+        writeln!(out, "relay:{:02x}", rx.relay_node)?;
+    }
+    writeln!(
+        out,
+        "R:{} S:{:.1} F:{:.1}",
+        rx.rssi_dbm,
+        crate::fixed::Fixed(f32::from(rx.snr_q4.unwrap_or(0)) / 4.0),
+        crate::fixed::Fixed(rx.frequency_error_hz.unwrap_or(0) as f32)
+    )?;
+    writeln!(
+        out,
+        "CU:{:.1}% AT:{:.1}%",
+        crate::fixed::Fixed(telemetry.channel_utilization.unwrap_or(0.0)),
+        crate::fixed::Fixed(telemetry.air_util_tx.unwrap_or(0.0))
+    )?;
+    writeln!(
+        out,
+        "B%:{}% BV:{:.2}V",
+        telemetry.battery_level.unwrap_or(0),
+        crate::fixed::Fixed(telemetry.voltage_mv.unwrap_or(0) as f32 / 1000.0)
+    )?;
+    let mut extra = heapless::String::<96>::new();
+    if let Some(power) = context.power_reading() {
+        match power.channels[0] {
+            (Some(volts), Some(milliamps)) => {
+                let _ = write!(
+                    extra,
+                    "V1:{volts:.2}V I1:{milliamps:.0}mA ",
+                    volts = crate::fixed::Fixed(volts),
+                    milliamps = crate::fixed::Fixed(milliamps)
+                );
+            }
+            (Some(volts), None) => {
+                let _ = write!(extra, "V1:{volts:.2}V ", volts = crate::fixed::Fixed(volts));
+            }
+            _ => {}
+        }
+    }
+    if let Some(environment) = context.environment() {
+        if let Some(value) = environment.temperature {
+            let _ = write!(extra, "T:{value:.1}C ", value = crate::fixed::Fixed(value));
+        }
+        if let Some(value) = environment.humidity {
+            let _ = write!(extra, "H:{value:.0}% ", value = crate::fixed::Fixed(value));
+        }
+        if let Some(value) = environment.pressure {
+            let _ = write!(extra, "P:{value:.2} ", value = crate::fixed::Fixed(value));
+        }
+    }
+    if !extra.is_empty() {
+        writeln!(out, "{}", extra.trim_end())?;
+    }
+    write!(
+        out,
+        "CPUT:{:.1}C Up:{:.2}",
+        crate::fixed::Fixed(f32::from(system.cpu_temp_tenths.unwrap_or(0)) / 10.0),
+        crate::fixed::Fixed(system.uptime_secs as f32 / 86_400.0)
+    )?;
+    Ok(())
+}
+
+fn percent(part: u32, total: u32) -> u32 {
+    if total == 0 {
+        0
+    } else {
+        (u64::from(part) * 100 / u64::from(total)) as u32
+    }
+}
+
+fn sigstats(
+    _invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let mut counts = (0, 0);
+    context.with_traffic(&mut |stats| counts = (stats.rx_total, stats.rx_private));
+    let (total, private) = counts;
+    let known = total.saturating_sub(private);
+    write!(
+        out,
+        "OM SIG-STATS:\nTotal Wire: {total}\nPrivate: {private} ({}%)\nKnown/Dec: {known} ({}%)\nNoise Floor: {} dBm",
+        percent(private, total),
+        percent(known, total),
+        context.noise_floor()
+    )?;
+    Ok(())
+}
+
+fn lcs(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let Some(counts) = context.chip_states() else {
+        write!(out, "OM LCS: no radio")?;
+        return Ok(());
+    };
+    if invocation
+        .args
+        .trim_start_matches(' ')
+        .eq_ignore_ascii_case("RESET")
+    {
+        context.reset_chip_states();
+        write!(out, "OM LCS: counters reset")?;
+        return Ok(());
+    }
+    let total: u32 = counts.iter().fold(0u32, |sum, &n| sum.saturating_add(n));
+    if total == 0 {
+        write!(out, "OM LCS: no samples yet")?;
+        return Ok(());
+    }
+    write!(out, "OM LCS: n={total} (~{}d)", total / 86_400)?;
+    for (name, count) in ["TX", "RX", "STBY", "FS", "SLP", "BUSY", "ERR", "UNK"]
+        .iter()
+        .zip(counts)
+    {
+        let tenths = (u64::from(count) * 1000 / u64::from(total)) as u32;
+        write!(out, "\n{name} {}.{}% ({count})", tenths / 10, tenths % 10)?;
+    }
+    Ok(())
+}
+
+fn netscan(
+    _invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    match context.start_netscan() {
+        ScanStart::Started => write!(out, "OM: NETSCAN started. Collecting for 60s...")?,
+        ScanStart::Busy(left) => write!(out, "OM: Scan already in progress ({left}s left)")?,
+        // C++ stays silent when it cannot allocate the packet.
+        ScanStart::Failed => write!(out, "OM: NETSCAN failed (radio queue full)")?,
+    }
+    Ok(())
+}
+
+fn clientscan(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let args = invocation.args.trim_start_matches(' ');
+    let secs = if args.is_empty() { 100 } else { atoi(args) };
+    if !(1..=600).contains(&secs) {
+        write!(out, "OM: Invalid ClientScan duration (1-600s)")?;
+        return Ok(());
+    }
+    // C++ sends the start text itself, with the id whose repeats it counts,
+    // instead of the reply.
+    let mut text = heapless::String::<48>::new();
+    let _ = write!(text, "OM: CLIENTSCAN Start ({secs}s)");
+    match context.start_clientscan(secs as u32, &text) {
+        ScanStart::Started => out.set_answered_elsewhere(),
+        ScanStart::Busy(left) => write!(out, "OM: ClientScan in progress ({left}s left)")?,
+        ScanStart::Failed => write!(out, "OM: CLIENTSCAN failed (radio queue full)")?,
+    }
+    Ok(())
+}
+
+fn noise(
+    _invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    if context.start_noise(None) {
+        write!(out, "OM: Noise snapshot started...")?;
+    } else {
+        write!(out, "OM: Noise sampling already in progress.")?;
+    }
+    Ok(())
+}
+
+fn freqscan(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let args = invocation.args.trim_start_matches(' ');
+    let mut words = args.split(' ').filter(|word| !word.is_empty());
+    let mhz = words
+        .next()
+        .and_then(crate::args::parse_decimal)
+        .map(|mhz| mhz as f32)
+        .unwrap_or(0.0);
+    let khz = words.next().map(atoi).unwrap_or(0);
+    let valid = (100.0..=2500.0).contains(&mhz) && matches!(khz, 31 | 62 | 125 | 250 | 500);
+    if !valid {
+        write!(
+            out,
+            "OM: Invalid Params (Freq: 100-2500, BW: 31|62|125|250|500)"
+        )?;
+        return Ok(());
+    }
+    if context.start_noise(Some((mhz, khz as u16))) {
+        write!(
+            out,
+            "OM: FreqScan START ({mhz:.2}M/{khz}k). Deaf for 15s.",
+            mhz = crate::fixed::Fixed(mhz)
+        )?;
+    } else {
+        write!(out, "OM: Radio busy.")?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use std::string::String;
+
+    use super::*;
+    use crate::command::{CommandTable, Origin};
+    use crate::context::TestContext;
+    use crate::invocation::parse;
+    use crate::response::Signature;
+
+    fn run(context: &mut TestContext, line: &str) -> String {
+        let invocation = parse(line).unwrap();
+        let mut response = Response::new();
+        let table = CommandTable::new(crate::commands::COMMANDS);
+        let _ = table.dispatch(&invocation, Origin::Local, context, &mut response);
+        response
+            .messages(Signature::Verified)
+            .iter()
+            .map(|m| m.as_str())
+            .collect::<std::vec::Vec<_>>()
+            .join("|")
+    }
+
+    #[test]
+    fn rssilog_lists_newest_first() {
+        let mut context = TestContext::default();
+        for i in 0..3u8 {
+            context.signal_log.push(SignalEntry {
+                from: 0x9a66_932d + u32::from(i),
+                rssi: -40 - i as i8,
+                snr: 10.5,
+                hop_start: 3,
+                hop_limit: 3 - i,
+                relay: 0x2d,
+                age_secs: u32::from(i) * 7,
+            });
+        }
+        assert_eq!(
+            run(&mut context, "/nexus-local PL 2"),
+            "🟢 OM: Paging RSSILOG (2 entries) to mesh...|P1: OM RSSI Log:\n932d,0/3,-40,10.5,2d,0s\n932e,1/3,-41,10.5,2d,7s\n"
+        );
+        assert!(run(&mut context, "/nexus-local RSSILOG 99")
+            .starts_with("🟢 OM: Paging RSSILOG (3 entries)"));
+        assert!(run(&mut context, "/nexus-local RSSILOG -4")
+            .starts_with("🟢 OM: Paging RSSILOG (0 entries)"));
+    }
+
+    #[test]
+    fn sigstats_and_lcs() {
+        let mut context = TestContext::default();
+        assert_eq!(
+            run(&mut context, "/nexus-local SS"),
+            "🟢 OM SIG-STATS:\nTotal Wire: 0\nPrivate: 0 (0%)\nKnown/Dec: 0 (0%)\nNoise Floor: -97 dBm"
+        );
+        assert_eq!(run(&mut context, "/nexus-local LCS"), "🟢 OM LCS: no radio");
+        context.chip_states = Some([0; 8]);
+        assert_eq!(
+            run(&mut context, "/nexus-local LCS"),
+            "🟢 OM LCS: no samples yet"
+        );
+        context.chip_states = Some([3, 990, 7, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            run(&mut context, "/nexus-local LORACHIPSTATS"),
+            "🟢 OM LCS: n=1000 (~0d)\nTX 0.3% (3)\nRX 99.0% (990)\nSTBY 0.7% (7)\nFS 0.0% (0)\nSLP 0.0% (0)\nBUSY 0.0% (0)\nERR 0.0% (0)\nUNK 0.0% (0)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local LCS reset"),
+            "🟢 OM LCS: counters reset"
+        );
+        assert_eq!(context.chip_states, Some([0; 8]));
+    }
+
+    #[test]
+    fn scans_start_or_refuse() {
+        let mut context = TestContext::default();
+        assert_eq!(
+            run(&mut context, "/nexus-local NETSCAN"),
+            "🟢 OM: NETSCAN started. Collecting for 60s..."
+        );
+        assert_eq!(run(&mut context, "/nexus-local CLIENTSCAN 30"), "");
+        assert_eq!(context.sent[0], "CLIENTSCAN 30: OM: CLIENTSCAN Start (30s)");
+        assert_eq!(
+            run(&mut context, "/nexus-local CLIENTSCAN 0"),
+            "🟢 OM: Invalid ClientScan duration (1-600s)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local FREQSCAN 869.525 250"),
+            "🟢 OM: FreqScan START (869.53M/250k). Deaf for 15s."
+        );
+        assert_eq!(context.sent[1], "NOISE Some((869.525, 250))");
+        assert_eq!(
+            run(&mut context, "/nexus-local FREQSCAN 869.525 200"),
+            "🟢 OM: Invalid Params (Freq: 100-2500, BW: 31|62|125|250|500)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local NOISE"),
+            "🟢 OM: Noise snapshot started..."
+        );
+        context.scan_result = ScanStart::Busy(42);
+        assert_eq!(
+            run(&mut context, "/nexus-local NETSCAN"),
+            "🟢 OM: Scan already in progress (42s left)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local CLIENTSCAN"),
+            "🟢 OM: ClientScan in progress (42s left)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local NOISE"),
+            "🟢 OM: Noise sampling already in progress."
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local FREQSCAN 433 125"),
+            "🟢 OM: Radio busy."
+        );
+    }
+}

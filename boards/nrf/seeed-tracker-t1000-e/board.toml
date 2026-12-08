@@ -1,0 +1,94 @@
+# Seeed SenseCAP T1000-E: nRF52840 + LR1110 (TCXO 1.6 V, DIO5-8 RF switch)
+# + AG3335 GPS + buzzer, no screen.
+#
+# Pin values come from variants/nrf52840/tracker-t1000-e/variant.h,
+# rfswitch.h and variant.cpp (initVariant).
+
+name = "seeed-tracker-t1000-e"
+display_name = "Seeed SenseCAP T1000-E"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+hw_model = "TrackerT1000E"
+cpp_env = "tracker-t1000-e"
+ble = "softdevice-s140-v7"
+gps = true
+# BUTTON_ACTIVE_LOW false, BUTTON_SENSE_TYPE pull-down.
+button_active_high = true
+# GPS_BAUDRATE.
+gps_baud = 115200
+psram = false
+external_flash = false
+softdevice = "s140-v7"
+# ADC_MULTIPLIER 2.0 (the default).
+battery_multiplier = 2.0
+# C++ -DMAX_NUM_NODES=60 (variants/nrf52840/tracker-t1000-e/platformio.ini).
+# Without it the table held 100 (22.5 KB of RAM) and, with OxiRNode's RAM
+# added, the stack crossed the 90% fault (2026-12-03).
+# 50 on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
+features = ["nodes-50"]
+
+[radio]
+kind = "lr1110"
+cs = "P0_12"
+sck = "P0_11"
+mosi = "P1_09"
+miso = "P1_08"
+reset = "P1_10"
+busy = "P0_07"
+dio1 = "P1_01"
+tcxo_voltage_mv = 1600
+dcdc = true
+rx_boost = true
+# LR1110_MAX_POWER (LR11x0Interface.cpp).
+max_power = 22
+
+# rfswitch.h over DIO5..DIO8 (bit 0 = DIO5): STBY LLLL, RX HLLH,
+# TX HHLH, TX_HP LHLH, TX_HF LLLL, GNSS LLHL, WIFI LLLL.
+[radio.rf_switch]
+enable = 0x0F
+standby = 0x00
+rx = 0x09
+tx_lp = 0x0B
+tx_hp = 0x0A
+tx_hf = 0x00
+gnss = 0x04
+wifi = 0x00
+
+[pins]
+led = "P0_24"
+# EXT_PWR_DETECT (high on USB) and EXT_CHRG_DETECT (low while charging):
+# the status LED's charging patterns.
+ext_pwr_detect = "P0_05"
+ext_chrg_detect = "P1_03"
+# BUTTON_PIN, BUTTON_ACTIVE_LOW false with a pull-down.
+button = "P0_06"
+buzzer = "P0_25"
+battery = "P0_02"
+gps_rx = "P0_14"
+gps_tx = "P0_13"
+# PIN_GPS_EN, GPS_EN_ACTIVE HIGH.
+gps_enable = "P1_11"
+# PIN_GPS_RESET, GPS_RESET_MODE HIGH: held low (released).
+gps_reset = "P1_15"
+
+# initVariant: sensor 3V3 (P1.06), accelerometer (P1.07), sensor power
+# (P0.04), buzzer enable (P1.05), GPS VRTC (P0.08) and SLEEP_INT (P1.12)
+# high; GPS RTC_INT (P0.15) low.
+[hold]
+high = ["P1_06", "P1_07", "P0_04", "P1_05", "P0_08", "P1_12"]
+low = ["P0_15"]
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# tracker-t1000-e: MAX_SATELLITE_NODES=10, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 10
+telemetry = 0
+environment = 0

@@ -1,0 +1,156 @@
+//! Radio-level statistics C++ keeps in `RadioLibInterface`: the noise
+//! floor (an average of 20 instant-RSSI readings, one per 5 s while the
+//! receiver idles) and the chip-state counts behind `LCS` (one sample per
+//! second; TX from our own transmits, the rest from a status read).
+
+use core::cell::RefCell;
+
+use critical_section::Mutex;
+use oximesh_radio::{ChipMode, Radio, RadioError};
+
+/// C++ `NOISE_FLOOR_SAMPLES`.
+const NOISE_SAMPLES: usize = 20;
+/// C++ `NOISE_FLOOR_DEFAULT`: reported before any sample.
+pub const NOISE_FLOOR_DEFAULT: i32 = -120;
+/// C++ `NOISE_FLOOR_UPDATE_INTERVAL_MS`.
+const NOISE_INTERVAL_MS: u32 = 5_000;
+/// C++ `CHIP_STATE_SAMPLE_INTERVAL_MS`.
+const CHIP_INTERVAL_MS: u32 = 1_000;
+
+/// `LCS` buckets, in the C++ order: TX, RX, STBY, FS, SLP, BUSY, ERR, UNK.
+pub const CHIP_STATES: usize = 8;
+const TX: usize = 0;
+const RX: usize = 1;
+const STANDBY: usize = 2;
+const SYNTH: usize = 3;
+const SLEEP: usize = 4;
+const UNKNOWN: usize = 7;
+
+struct Stats {
+    noise: [i32; NOISE_SAMPLES],
+    noise_len: usize,
+    noise_next: usize,
+    last_noise_ms: Option<u32>,
+    chip: [u32; CHIP_STATES],
+    last_chip_ms: Option<u32>,
+}
+
+static STATS: Mutex<RefCell<Stats>> = Mutex::new(RefCell::new(Stats {
+    noise: [0; NOISE_SAMPLES],
+    noise_len: 0,
+    noise_next: 0,
+    last_noise_ms: None,
+    chip: [0; CHIP_STATES],
+    last_chip_ms: None,
+}));
+
+fn with<R>(f: impl FnOnce(&mut Stats) -> R) -> R {
+    critical_section::with(|cs| f(&mut STATS.borrow(cs).borrow_mut()))
+}
+
+fn due(last: Option<u32>, now_ms: u32, interval: u32) -> bool {
+    last.is_none_or(|last| now_ms.wrapping_sub(last) >= interval)
+}
+
+/// One maintenance step from the radio loop while it is not transmitting.
+/// `receiving` is false while the receiver sleeps (VOLT hibernation) or a
+/// frame is arriving (the preamble hold); then no SPI read is made.
+pub async fn sample<R>(radio: &mut R, now_ms: u32, receiving: bool, asleep: bool)
+where
+    R: Radio<Error = RadioError>,
+{
+    let (noise_due, chip_due) = with(|stats| {
+        (
+            due(stats.last_noise_ms, now_ms, NOISE_INTERVAL_MS),
+            due(stats.last_chip_ms, now_ms, CHIP_INTERVAL_MS),
+        )
+    });
+    if chip_due {
+        let state = if asleep {
+            SLEEP
+        } else {
+            match radio.chip_mode().await {
+                Ok(Some(ChipMode::Rx)) => RX,
+                Ok(Some(ChipMode::Tx)) => TX,
+                Ok(Some(ChipMode::Standby)) => STANDBY,
+                Ok(Some(ChipMode::Synth)) => SYNTH,
+                _ => UNKNOWN,
+            }
+        };
+        with(|stats| {
+            stats.chip[state] = stats.chip[state].saturating_add(1);
+            stats.last_chip_ms = Some(now_ms);
+        });
+    }
+    if noise_due && receiving && !asleep {
+        let reading = radio.instant_rssi().await.ok().flatten();
+        with(|stats| {
+            stats.last_noise_ms = Some(now_ms);
+            // C++ skips -128 (invalid), anything >= 0 and below -127.
+            if let Some(rssi) = reading
+                .map(i32::from)
+                .filter(|rssi| (-127..0).contains(rssi))
+            {
+                stats.noise[stats.noise_next] = rssi;
+                stats.noise_next = (stats.noise_next + 1) % NOISE_SAMPLES;
+                stats.noise_len = (stats.noise_len + 1).min(NOISE_SAMPLES);
+            }
+        });
+    }
+}
+
+/// A transmit from `start_ms` to `end_ms`: the 1 s samples C++ would have
+/// taken meanwhile count as TX.
+pub fn transmitted(start_ms: u32, end_ms: u32) {
+    with(|stats| {
+        let Some(last) = stats.last_chip_ms else {
+            return;
+        };
+        let missed = end_ms.wrapping_sub(last) / CHIP_INTERVAL_MS;
+        let during = end_ms.wrapping_sub(start_ms) / CHIP_INTERVAL_MS;
+        let count = missed.min(during);
+        if count > 0 {
+            stats.chip[TX] = stats.chip[TX].saturating_add(count);
+            stats.last_chip_ms = Some(last.wrapping_add(count * CHIP_INTERVAL_MS));
+        }
+    });
+}
+
+/// C++ `getAverageNoiseFloor`.
+pub fn noise_floor() -> i32 {
+    with(|stats| {
+        if stats.noise_len == 0 {
+            NOISE_FLOOR_DEFAULT
+        } else {
+            stats.noise[..stats.noise_len].iter().sum::<i32>() / stats.noise_len as i32
+        }
+    })
+}
+
+/// The `LCS` counts.
+pub fn chip_counts() -> [u32; CHIP_STATES] {
+    with(|stats| stats.chip)
+}
+
+/// `LCS RESET`.
+pub fn reset_chip_counts() {
+    with(|stats| stats.chip = [0; CHIP_STATES]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transmit_counts_the_seconds_it_covered() {
+        reset_chip_counts();
+        with(|stats| stats.last_chip_ms = Some(10_000));
+        // 2.5 s on air ending 3.2 s after the last sample: two samples.
+        transmitted(10_700, 13_200);
+        assert_eq!(chip_counts()[TX], 2);
+        assert_eq!(with(|stats| stats.last_chip_ms), Some(12_000));
+        // A short burst between samples counts nothing.
+        transmitted(12_100, 12_400);
+        assert_eq!(chip_counts()[TX], 2);
+    }
+}

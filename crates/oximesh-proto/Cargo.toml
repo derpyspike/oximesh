@@ -1,0 +1,16 @@
+[package]
+name = "oximesh-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Meshtastic protobuf and wire constants for OxiMesh"
+
+[dependencies]
+heapless.workspace = true
+micropb.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,105 @@
+# Seeed XIAO ESP32-S3 + NiceRF LR2021 ("Javi LR2021"): the XIAO S3 (8 MB,
+# octal PSRAM) with a NiceRF LR2021 module on the XIAO LR1121 kit's pads.
+#
+# Pin values come from the Nexus variant files:
+# variants/esp32s3/diy/seeed-xiao-s3-nicerf-lr2021/variant.h, rfswitch.h and
+# pins_arduino.h (C++ env diy-seeed-xiao-s3-nicerf-lr2021). The radio settings
+# are the NiceRF module's, as on the CutreTech LR2021 and the ProMicro NiceRF
+# LR2021 (same rfswitch.h table).
+
+name = "seeed-xiao-s3-nicerf-lr2021"
+display_name = "Seeed XIAO ESP32-S3 NiceRF LR2021"
+mcu = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+firmware_crate = "oximesh-fw-esp32s3"
+flash_tool = "espflash"
+# C++ custom_meshtastic_hw_model 81 (SEEED_XIAO_S3).
+hw_model = "SeeedXiaoS3"
+cpp_env = "diy-seeed-xiao-s3-nicerf-lr2021"
+flash_size = "8mb"
+# DIO at 80 MHz, as the C++ bootloader on these octal-PSRAM (qio_opi)
+# modules: the ROM cannot load a QIO bootloader on them (seen on the E290:
+# ets_loader.c 78 boot loop).
+flash_mode = "dio"
+flash_freq = "80mhz"
+# Native USB only (pins_arduino.h TX/RX -1; GPIO43/44 carry the radio).
+console = "usb"
+ble = "nimble"
+# C++ sets no HAS_SCREEN: an SSD1306 on the I2C pads (SDA 7, SCL 8) is found
+# at boot.
+display = "ssd1306"
+display_detect = true
+# No GPS (no GPS pins in the C++ variant).
+gps = false
+# Octal (OPI) PSRAM (BOARD_HAS_PSRAM). The node table lives there: 200
+# nodes, as C++ on a 8 MB ESP32-S3, as on the XIAO S3 and CutreTech.
+psram = true
+psram_mode = "octal"
+psram_nodes = 200
+external_flash = false
+features = ["nodes-50", "nodes-in-psram", "psram-buffers"]
+
+[radio]
+kind = "lr2021"
+cs = 43
+sck = 44
+mosi = 5
+miso = 4
+reset = 2
+busy = 6
+dio1 = 1
+# NiceRF routes the module IRQ from DIO9 (LR2021_IRQ_DIO_NUM); RadioLib's
+# default DIO5 is the 2.4 GHz LNA switch here.
+irq_dio = 9
+# NiceRF: LR2021_DIO3_TCXO_VOLTAGE 3.3.
+tcxo_voltage_mv = 3300
+dcdc = true
+rx_boost = true
+# LR2021_MAX_POWER (sub-GHz; 12 dBm at 2.4 GHz, not used here).
+max_power = 22
+# C++ LR2021_DIO7_PAEN_ALWAYS_HIGH (its RadioLib patch): DIO7, the NiceRF
+# module's 2.4 GHz PA enable, is a static high GPIO after the RF switch setup.
+lr2021_gpio_high = [7]
+
+# The module's internal RF switch (rfswitch.h, the same table as the
+# CutreTech LR2021 and ProMicro NiceRF): DIO5 RX 2.4 GHz, DIO6 TX 868 MHz,
+# DIO7 2.4 GHz enable (RX and TX), DIO8 TX 2.4 GHz. Sub-GHz RX has every
+# line low. DIO7 ends up held high anyway (lr2021_gpio_high above), as C++.
+[radio.lr2021_rf_switch]
+dio5 = ["rx_hf"]
+dio6 = ["tx"]
+dio7 = ["rx_hf", "tx_hf"]
+dio8 = ["tx_hf"]
+
+[pins]
+# C++ BUTTON_PIN 21 (pull-up) and LED_POWER 48 (LED_STATE_ON 1, active
+# high). D0 (GPIO1) is the radio IRQ here, so the button cannot move to D0
+# as on the seeed-xiao-s3 board.
+button = 21
+led_power = 48
+oled_sda = 7
+oled_scl = 8
+
+[[i2c]]
+name = "oled"
+sda = 7
+scl = 8
+frequency_hz = 400000
+
+[[i2c.devices]]
+kind = "ssd1306"
+name = "OLED"
+address = 0x3C
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# ESP32-S3 with BOARD_HAS_PSRAM: MEM_CLASS_LARGE, MAX_SATELLITE_NODES=250, in PSRAM.
+[satellites]
+positions = 250
+telemetry = 250
+environment = 250

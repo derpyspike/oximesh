@@ -1,0 +1,496 @@
+//! The command registry.
+//!
+//! Add a command by defining a [`CommandSpec`] in the matching domain module
+//! and adding one line here. This table is the only place that needs to know
+//! the complete command surface; it contains data, not dispatch logic.
+
+/// Defines a [`CommandSpec`] constant answering on any interface:
+/// `command!(NAME, ["NAME", "ALIAS"], Category, "usage", "summary", run)`.
+macro_rules! command {
+    ($name:ident, [$($alias:literal),+], $category:ident, $usage:literal, $summary:literal, $run:ident) => {
+        #[doc = concat!("`", $usage, "`.")]
+        pub const $name: $crate::command::CommandSpec = $crate::command::CommandSpec {
+            names: &[$($alias),+],
+            usage: $usage,
+            summary: $summary,
+            category: $crate::command::Category::$category,
+            scope: $crate::command::Scope::Any,
+            run: $run,
+        };
+    };
+    ($name:ident, [$($alias:literal),+], $category:ident, $usage:literal, $summary:literal, $run:ident, $scope:ident) => {
+        #[doc = concat!("`", $usage, "`.")]
+        pub const $name: $crate::command::CommandSpec = $crate::command::CommandSpec {
+            names: &[$($alias),+],
+            usage: $usage,
+            summary: $summary,
+            category: $crate::command::Category::$category,
+            scope: $crate::command::Scope::$scope,
+            run: $run,
+        };
+    };
+}
+
+pub mod alerts;
+pub mod automation;
+pub mod ble;
+pub mod build_info;
+pub mod channel_edit;
+pub mod channels;
+pub mod drops;
+pub mod ext;
+pub mod files;
+pub mod firewall;
+pub mod firewall_stats;
+pub(crate) mod format;
+#[cfg(feature = "g3")]
+pub mod g3;
+#[cfg(not(feature = "no-gpio"))]
+pub mod gpio;
+pub mod hardware;
+pub mod help;
+pub mod hop_masks;
+pub mod hopscale;
+#[cfg(any(test, feature = "jencore"))]
+pub mod jencore;
+pub mod limits;
+pub mod lists;
+pub mod messaging;
+pub mod mqtt;
+pub mod node_admin;
+pub mod node_lists;
+pub mod nodes;
+pub mod ota;
+pub mod overview;
+pub mod pping;
+pub mod radio;
+pub mod relay_stats;
+pub mod relay_switches;
+#[cfg(any(test, feature = "rnode"))]
+pub mod rnode;
+pub mod scan;
+pub mod search;
+pub mod security;
+pub mod sigint;
+pub mod signatures;
+#[cfg(any(test, feature = "deep-sleep"))]
+pub mod sleep;
+pub mod stats;
+pub mod storage;
+pub mod system;
+pub mod telemetry;
+pub mod time;
+pub mod trace;
+pub mod traffic_stats;
+pub mod transports;
+pub mod volt;
+pub mod watch;
+pub mod zero_hop;
+
+use crate::command::CommandSpec;
+
+/// Every command implemented by OxiMesh.
+///
+/// Hardware-dependent commands from the C++ surface will be registered here as
+/// explicit stubs once the framework is in place; an unknown name must never be
+/// the answer for a command the oracle supports.
+pub static COMMANDS: &[CommandSpec] = &[
+    help::HELP,
+    system::INFO,
+    system::VERSION,
+    system::SYS,
+    system::UPTIME,
+    system::ROLE,
+    system::HEAP,
+    system::RAM,
+    system::CPU,
+    system::FAULTS,
+    system::FSFORMAT,
+    system::AUTOFORMAT,
+    system::OXIBACKUP,
+    mqtt::MQTT,
+    #[cfg(feature = "g3")]
+    g3::G3,
+    ota::WIFIOTA,
+    ota::OTAMODE,
+    ota::ROLLBACK,
+    relay_switches::CLIENTALWAYS,
+    relay_switches::BASETEXTS,
+    relay_switches::SETREBROADCAST,
+    hop_masks::HOPMASK,
+    hop_masks::CHM,
+    hop_masks::PHM,
+    zero_hop::ZH,
+    build_info::HW,
+    build_info::MCUINFO,
+    build_info::COMPILATION,
+    transports::PHONE,
+    transports::WIFI,
+    time::TIME,
+    time::SETTIME,
+    stats::STATS,
+    sigint::RSSI,
+    sigint::SHORTRSSI,
+    scan::RSSILOG,
+    scan::RSSITEL,
+    scan::SIGSTATS,
+    scan::LCS,
+    scan::NETSCAN,
+    scan::CLIENTSCAN,
+    scan::NOISE,
+    scan::FREQSCAN,
+    channels::CHASH,
+    nodes::NODES,
+    nodes::FNODE,
+    nodes::NODEDB,
+    nodes::DBINFO,
+    nodes::NEIGHBORS,
+    telemetry::POS,
+    telemetry::TELEMETRY,
+    telemetry::UTIL,
+    radio::LORA,
+    radio::TIER,
+    radio::SPLIT,
+    radio::APC,
+    radio::SETFSK,
+    radio::SETADSB,
+    radio::CONVOLUTIONAL,
+    radio::OKTOMQTT,
+    firewall::FIREWALL,
+    drops::DROP,
+    drops::UNDROP,
+    drops::DROPS,
+    drops::HEXDROPS,
+    drops::SETHEX,
+    firewall::OUTDROP,
+    firewall::UNOUTDROP,
+    firewall::OUTDROPS,
+    firewall::HEXOUTDROPS,
+    firewall::SETHEXOUT,
+    lists::PRALLOW,
+    lists::PRBLOCK,
+    lists::RDROP,
+    lists::NIGN,
+    lists::IDR,
+    node_lists::FAV,
+    node_lists::IGNORE,
+    node_lists::DELNODE,
+    node_lists::FAVS,
+    node_lists::IGNORED,
+    node_lists::INFRA,
+    relay_stats::RELAYS,
+    relay_stats::SRY,
+    relay_stats::HOPSTATS,
+    relay_stats::HOPMATRIX,
+    traffic_stats::PACKETSTATS,
+    traffic_stats::SPS,
+    traffic_stats::CHANNELSTATS,
+    traffic_stats::SCHS,
+    traffic_stats::TRANSSTATS,
+    traffic_stats::MQTTSTATS,
+    traffic_stats::CRSTATS,
+    traffic_stats::VERIFYSTATS,
+    traffic_stats::CLRSTATS,
+    search::SEARCHRELAY,
+    search::SEARCHKEY,
+    search::NODECRC,
+    node_admin::REBOOT,
+    node_admin::TX,
+    node_admin::NAME,
+    node_admin::OWNER,
+    node_admin::FIXMYINFO,
+    node_admin::GOODPRACTICES,
+    node_admin::SETCONFIG,
+    node_admin::BSAVE,
+    node_admin::BLOAD,
+    overview::CONFIG,
+    overview::SETTINGS,
+    overview::MODULES,
+    overview::PSRAM,
+    overview::METRICS,
+    overview::ADMINS,
+    overview::NODES28,
+    radio::setters::SETROLE,
+    radio::SETROLESF,
+    radio::CHUTIL,
+    radio::MSF,
+    radio::SETREBROADCASTSF,
+    radio::setters::SETPOWER,
+    radio::setters::GETTXPOWER,
+    radio::setters::IGNOREMQTT,
+    radio::setters::SETPREAMBLE,
+    radio::setters::SETSYNCWORD,
+    radio::setters::SETLORA,
+    radio::setters::PRESET,
+    radio::setters::LORA_STATUS,
+    radio::setters::LNA,
+    radio::setters::SETLNA,
+    channel_edit::ADDCH,
+    channel_edit::DELCH,
+    channel_edit::SETCHNAME,
+    channel_edit::SETCHPSK,
+    channel_edit::SHARE,
+    channel_edit::DU,
+    messaging::TEXT,
+    messaging::TEXTC,
+    messaging::TEXTSF,
+    messaging::TEXTCSF,
+    messaging::DM,
+    messaging::DMTEST,
+    messaging::DMF,
+    messaging::SENDSTATUS,
+    messaging::STATUSPS,
+    messaging::SENDPOS,
+    messaging::SENDNODE,
+    automation::ALIAS,
+    automation::MACRO,
+    automation::GROUP,
+    automation::CRON,
+    alerts::REDIRECT,
+    alerts::TRACE_ALERT,
+    alerts::META_ALERT,
+    alerts::BELL,
+    alerts::PLAY,
+    alerts::STARWARS,
+    trace::TRACE,
+    trace::TRACESF,
+    ble::BLE,
+    pping::PPING,
+    watch::WATCH,
+    security::SECURITY,
+    security::SKEY,
+    security::TRUSTED,
+    security::FEATURES,
+    security::CHECKSIG,
+    hardware::BRIGHTNESS,
+    hardware::ENV,
+    hardware::POWER,
+    hardware::PMGT,
+    #[cfg(any(test, feature = "deep-sleep"))]
+    sleep::SDS,
+    #[cfg(any(test, feature = "deep-sleep"))]
+    sleep::BATSLEEP,
+    #[cfg(any(test, feature = "deep-sleep"))]
+    sleep::WINTER,
+    hardware::INALM,
+    hardware::SENSORS,
+    hardware::TM,
+    hardware::ACC,
+    volt::VOLT,
+    #[cfg(not(feature = "no-gpio"))]
+    gpio::GPIO,
+    ext::EXT,
+    hopscale::HOPSCALE,
+    #[cfg(any(test, feature = "jencore"))]
+    jencore::JENCORE,
+    #[cfg(any(test, feature = "rnode"))]
+    rnode::JRNODE,
+    files::LS,
+    files::FS,
+    files::CAT,
+    files::RM,
+    files::LOAD,
+    files::VAULT,
+    files::VDF,
+    storage::BD,
+    limits::RATELIMIT,
+    limits::RATELIMITSTAT,
+    limits::INVALID,
+    signatures::FSIG,
+    firewall_stats::FIREWALLSTATS,
+    storage::SAVE,
+    storage::FREEZE,
+    storage::DBFLUSH,
+];
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use core::fmt::Write as _;
+
+    use super::COMMANDS;
+    use crate::command::CommandTable;
+    use crate::context::TestContext;
+    use crate::invocation::parse;
+    use crate::response::Response;
+
+    #[test]
+    fn names_and_aliases_are_unique() {
+        for (index, spec) in COMMANDS.iter().enumerate() {
+            for name in spec.names {
+                for other in &COMMANDS[index + 1..] {
+                    assert!(
+                        !other
+                            .names
+                            .iter()
+                            .any(|candidate| candidate.eq_ignore_ascii_case(name)),
+                        "duplicate command name or alias: {name}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Review NX-01: no command may panic on a multi-byte character at any
+    /// byte offset of its arguments, including after a subcommand word from
+    /// its usage line.
+    #[test]
+    fn no_command_panics_on_multibyte_arguments() {
+        extern crate std;
+        use std::string::String as StdString;
+        use std::vec::Vec;
+
+        let mut failures = Vec::new();
+        for spec in COMMANDS {
+            let name = spec.names[0].trim_end_matches('*');
+            let mut prefixes = Vec::from([StdString::new()]);
+            for word in spec
+                .usage
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            {
+                if word.len() > 1
+                    && word
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                {
+                    prefixes.push(std::format!("{word} "));
+                }
+            }
+            for prefix in &prefixes {
+                for wide in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
+                    for n in 0..34 {
+                        let args = std::format!("{prefix}{}{wide} x{wide}y 1", "a".repeat(n));
+                        let line = std::format!("/nexus-local {name} {args}");
+                        let result = std::panic::catch_unwind(|| {
+                            let invocation = parse(&line).unwrap();
+                            let mut context = TestContext::default();
+                            let mut response = Response::new();
+                            let _ = CommandTable::new(COMMANDS).dispatch(
+                                &invocation,
+                                crate::command::Origin::Local,
+                                &mut context,
+                                &mut response,
+                            );
+                        });
+                        if result.is_err() {
+                            failures.push(line);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} panics, first: {:?}",
+            failures.len(),
+            &failures[..failures.len().min(10)]
+        );
+    }
+
+    fn mesh(line: &str, to_us: bool) -> std::string::String {
+        extern crate std;
+        let invocation = parse(line).unwrap();
+        let mut context = TestContext {
+            to_us,
+            ..TestContext::default()
+        };
+        let mut response = Response::new();
+        let _ = CommandTable::new(COMMANDS).dispatch(
+            &invocation,
+            crate::command::Origin::Mesh,
+            &mut context,
+            &mut response,
+        );
+        std::string::String::from(response.reply())
+    }
+
+    /// Jenny 2026-12-05: REBOOT, SDS and FSFORMAT never run from a plain
+    /// mesh broadcast; any target suffix or a DM is fine, TX OFF stays open.
+    #[test]
+    fn reboot_sds_and_fsformat_need_a_target_from_the_mesh() {
+        for command in ["REBOOT", "SDS 60", "FSFORMAT CONFIRM"] {
+            let refused = mesh(&std::format!("/nexus {command}"), false);
+            assert!(
+                refused.contains("not as a broadcast"),
+                "{command}: {refused}"
+            );
+            for line in [
+                std::format!("/nexus-device !00000001 {command}"),
+                std::format!("/nexus-group G {command}"),
+            ] {
+                assert!(!mesh(&line, false).contains("broadcast"), "{line}");
+            }
+            assert!(!mesh(&std::format!("/nexus {command}"), true).contains("broadcast"));
+        }
+        assert!(!mesh("/nexus TX OFF", false).contains("broadcast"));
+    }
+
+    /// Review NX-02: no nesting turns a mesh command into a local one.
+    #[test]
+    fn nested_commands_keep_the_mesh_origin() {
+        assert!(mesh("/nexus FW SETADSB ON", false).contains("unknown section"));
+        let cron = mesh("/nexus CRON ADD PER 60 SETADSB ON", false);
+        assert!(cron.contains("local only"), "{cron}");
+        let cron = mesh("/nexus CRON ADD PER 60 REBOOT", false);
+        assert!(cron.contains("targeted"), "{cron}");
+        let cron = mesh("/nexus-device !00000001 CRON ADD PER 60 REBOOT", false);
+        assert!(
+            !cron.contains("targeted") && !cron.contains("local only"),
+            "{cron}"
+        );
+        let volt = mesh("/nexus VOLT 1 3.3 LOW CMD SETADSB ON", false);
+        assert!(volt.contains("local only"), "{volt}");
+    }
+
+    #[test]
+    fn every_command_has_help_metadata() {
+        for spec in COMMANDS {
+            assert!(!spec.names.is_empty());
+            assert!(!spec.usage.is_empty());
+            assert!(!spec.summary.is_empty());
+        }
+    }
+
+    #[test]
+    fn shortrssi_is_registered() {
+        let table = CommandTable::new(COMMANDS);
+        let mut context = TestContext::default();
+        let invocation = parse("/nexus SR").expect("shortrssi invocation");
+        let mut response = Response::new();
+        table
+            .dispatch(
+                &invocation,
+                crate::command::Origin::Local,
+                &mut context,
+                &mut response,
+            )
+            .unwrap();
+        assert!(response.reply().starts_with("OM SR:"));
+    }
+
+    #[test]
+    fn every_command_resolves_through_help() {
+        let table = CommandTable::new(COMMANDS);
+        let mut context = TestContext::default();
+        for spec in COMMANDS {
+            let mut line = heapless::String::<64>::new();
+            core::write!(&mut line, "/nexus-local HELP {}", spec.name()).unwrap();
+            let invocation = parse(&line).expect("help invocation");
+            let mut response = Response::new();
+            table
+                .dispatch(
+                    &invocation,
+                    crate::command::Origin::Local,
+                    &mut context,
+                    &mut response,
+                )
+                .unwrap();
+            assert!(
+                response.reply().contains(spec.name()),
+                "help did not mention {}",
+                spec.name()
+            );
+        }
+    }
+}

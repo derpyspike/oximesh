@@ -1,0 +1,354 @@
+# Hybrid personas, TIER, firewall and modules
+
+Status: **persona seam implemented; MeshCore and RNode personas are first
+slices**. Last updated: 2026-11-28.
+
+This document fixes the boundaries that let Meshtastic, MeshCore/JenCore,
+Reticulum/RNode, JenWAN and future companion apps share one firmware without a
+later rewrite. It was written before MeshCore or Reticulum support landed, so those
+implementations fill interfaces instead of reshaping the core.
+
+What exists as of 2026-11-28 (9382c26, 3bc60a4, then the firewall, routing
+and MQTT work):
+
+- `oximesh-persona` defines `Persona`, `PersonaSet`, `PersonaAction`
+  (`Transmit(TxFrame)`, `HostData`, `Log`), a bounded `ActionQueue`, the
+  `HostLink` trait, and two personas: `OxiCorePersona` (MeshCore/JenCore) and
+  `OxiRNodePersona` (RNode KISS).
+- Meshtastic is `MeshtasticPersona` inside `oximesh-node::radio_task`. It
+  still queues its replies directly; the other personas return actions that
+  the radio loop applies.
+- `radio_task` classifies each RX frame with `oximesh-hybrid` and dispatches
+  it through a `PersonaSet`.
+
+## 1. Layer stack
+
+```text
+ phone transports        USB / BLE / TCP / Serial
+        |
+        v
+ persona phone layer     Meshtastic PhoneAPI, MeshCore companion, KISS
+        |
+        v
+ protocol personas       Meshtastic, MeshCore/JenCore, RNode/Reticulum, JenWAN
+        |
+        v
+ packet policy           oximesh-firewall (Nexus drop masks, lists, rate limits),
+                         C++ routing rules (oximesh-mesh::relay)
+        |
+        v
+ radio scheduler         oximesh-hybrid TIER table, RX slot selection, TX arbitration
+        |
+        v
+ radio drivers           SX126x, LR2021, future radios
+```
+
+Rules:
+
+1. Only the radio scheduler touches the radio. Today that is the single radio
+   loop in `oximesh-node::radio_task`; there is no separate scheduler task.
+2. A persona never owns a radio; it asks for a TX slot and receives classified
+   RX frames.
+3. The firewall sees a protocol-neutral metadata view before and after protocol
+   decoding.
+4. Phone transports speak to personas through explicit APIs; no transport
+   reaches into radio or NodeDB internals.
+5. Board code wires buses and devices; protocol code never knows GPIOs.
+
+## 2. Protocol-neutral vocabulary
+
+`oximesh-policy` owns the smallest shared vocabulary:
+
+- `Protocol`: Meshtastic, MeshCore, RNode, JenWan, Unknown.
+- `Direction`: ingress or egress.
+- `PacketMeta`: protocol, direction, channel index, port, endpoints, length.
+- `Rule` / `Firewall`: an ordered allow/drop policy. Nothing uses it any
+  more: the Nexus bitmask firewall in `oximesh-firewall` replaced it on
+  2026-11-27 (5bed8c1). It can go when `oximesh-policy` is next touched.
+
+`oximesh-hybrid` owns the radio-table vocabulary:
+
+- `multi_sf`: the C++ TIER table (`MultiSfConfig`, `TierChannels`, presets,
+  `validate`), byte-compatible with the vault (see §7).
+- `Classifier` and `FrameEnvelope`: which protocol a received frame belongs to.
+
+`oximesh-radio` remains the only place that knows modulation registers; the
+TIER table holds SF and syncword bytes, as C++.
+
+## 3. RX and TX flow
+
+RX:
+
+1. Radio scheduler reads the active TIER slot.
+2. It classifies the frame by sync word, modulation and persona probes.
+3. For Meshtastic: the ignore lists, then `oximesh-firewall`'s private rules
+   for frames we cannot decode. A drop ends processing.
+4. The owning persona decodes its frame.
+5. The packet history decides duplicate, better copy or fallback; then the
+   Nexus ingress firewall (drop tags, rate limits, INVALID, FSIG) sees the
+   decoded packet. A drop also cancels a queued relay.
+6. The C++ relay rules decide deliver, relay or drop; a duplicate may cancel
+   our queued relay instead.
+7. Delivery goes to the phone persona and local modules; relay goes back
+   through the scheduler with the updated hop metadata.
+
+TX:
+
+1. A persona/module submits a frame plus metadata.
+2. The firewall checks egress.
+3. The scheduler chooses a TX slot for the protocol (or reuses the active slot).
+4. The radio driver transmits.
+5. Retry/ACK state stays in the persona that needs it, not in the scheduler.
+
+The Meshtastic path follows this shape in `oximesh-node::radio_task`, with
+the Nexus firewall (`oximesh-node::firewall`) on ingress, on undecodable
+packets and on egress. MQTT downlinks enter the same RX path with transport
+MQTT.
+
+## 4. Meshtastic parity
+
+Required before treating parity as complete:
+
+- [x] Secondary channels on RX and TX, including per-channel hashes and keys.
+- [x] ACK proofs, route-health scoring and traceroute relay hop insertion.
+- [x] C++-style TX arbitration: contention window, CAD, airtime/duty cycle and
+  retry policy.
+- [x] Channel utilisation and TX airtime telemetry.
+- [x] NodeDB position and device/environment telemetry persistence.
+- [x] C++ relay rules per role, relay cancelling, ROUTER_LATE window,
+  next-hop use and learning, retries with flood fallback, ACK rules
+  (2026-11-28).
+- [x] Remote telemetry, position and NodeInfo replies with the C++ gates.
+- [x] MQTT uplink/downlink, direct and through the phone proxy.
+- [ ] GPS, battery and environment sensor drivers. *(Partly done: ESP32-S3
+  battery, BME280/BMP280 and INA219/INA260 in `sensor_task`/`battery_task`;
+  Wio L1 battery and GPS in the nRF firmware. Still missing: ESP32-S3 GPS
+  (V4, XIAO) and nRF environment sensors.)*
+- [ ] NodeDB text-history persistence.
+- [ ] Official app and Jentastic end-to-end tests.
+
+The channel table resolves all eight slots. `radio_task` selects a key by the
+incoming header hash and uses the phone packet's channel index for TX; UI
+channel selection and per-channel histories are implemented.
+
+## 5. MeshCore / JenCore persona
+
+Target compatibility from the C++ Nexus notes:
+
+- Sync word `0x12` (`0x1424` on SX126x), same frequency/SF as the hybrid tier.
+- Byte-oriented flood/routed mesh, XEdDSA DMs, AES-128-ECB + truncated
+  HMAC-SHA256 group messages.
+- `JC:` and `MC:` channel names bridged to Meshtastic phone channels.
+- Raw MeshCore tunnel frames delivered to a companion app that runs its own
+  decoder.
+
+Status: `OxiCorePersona` is **raw-frame only**. It parses the MeshCore header
+(`oximesh-meshcore::FrameInfo`), drops control frames, and forwards the raw
+frame as `HostData`; host bytes that parse as MeshCore are transmitted as-is.
+There is no group decryption, DM handling, channel bridge or companion
+protocol yet. The only host link today is the RNode TCP socket (§6), so
+`state::queue_persona_host_data` drops OxiCore host frames instead of mixing
+them into the KISS stream; a MeshCore host link needs its own queue.
+
+Implementation order:
+
+1. Frame envelope and classifier. *(done)*
+2. MeshCore header/path parser with golden vectors from Nexus. *(parser done;
+   golden vectors not captured)*
+3. Group RX/TX and bridge to the phone channel model.
+4. Companion/raw tunnel.
+5. Admin and path commands.
+
+## 6. Reticulum / RNode persona
+
+Target compatibility:
+
+- RNode KISS framing and the 500-byte MTU.
+- RNode sync word `0x12`; hybrid receive shares the MeshCore slot.
+- TCP KISS server on port 7633 when WiFi is enabled.
+- Nordic UART Service BLE persona for Columba/Sideband/NomadNet.
+- Raw Reticulum payload tunnel for a host-side RNS stack.
+
+The persona is a bridge, not a Reticulum router. It must be able to run without
+Meshtastic and without a phone session.
+
+Status: `OxiRNodePersona` wraps RX frames in KISS `CMD_DATA` and transmits
+KISS data frames from the host. On ESP32-S3 the `persona-rnode` feature makes
+the WiFi task serve an RNode KISS host link on TCP 7633 next to the Meshtastic
+phone API (`wifi_task.rs`, 3bc60a4). This is **not verified on hardware** with
+a real RNS host. The NUS BLE persona, the RNode command set (detect, radio
+config) and the raw payload tunnel are not implemented, and the persona does
+not run without the Meshtastic radio loop.
+
+## 7. TIER / Madrid / Catalonia
+
+TIER is the C++ `MultiSFConfig` (`oximesh-hybrid::multi_sf`): one main
+detector and up to three side detectors on the same carrier, each owned by a
+protocol (Meshtastic, RNode, MeshCore, or a shared detector), plus up to 8
+per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
+`TIER` only for LR2021 boards, and so does OxiMesh.
+
+- Stored as C++ does: the vault fields `multi_sf` (v70) and `tier_channels`
+  (v73). `TIER` commands change the vault copy in RAM; `SAVE` or `TIER SAVE`
+  writes `/nexus.bin`. At boot and on `LOAD` the C++ `loadVault` checks run
+  (an enabled table that does not fit the LoRa link is switched off, SPLIT is
+  switched off when TIER is on, bad overrides are dropped).
+- `TIER MADRID`, `CAT` and `EU868` are the C++ presets; `MAIN`, `SIDE`, `TX`
+  and `TXCHANNEL` edit the table; `validate` is C++ `validateMultiSF`.
+- The radio side (a preset's main LoRa link, `APPLY`, clearing the side
+  detectors, turning the RNode/JenCore bridges on) goes through
+  `NexusContext::tier_radio`, a stub until the LR2021 driver exists.
+- The SX1262 has no TIER (one demodulator). Its hybrid sync quirk stays a
+  radio-driver capability and must not leak into personas.
+
+Status (2026-11-28): the table and the command match C++ and persist; nothing
+steers the radio by TIER yet. The SX1262 hybrid sync word (`0x14B4`, so
+MeshCore frames are heard) exists in the driver but has no caller yet.
+
+## 8. Nexus-RS command layer
+
+Nexus commands become a Rust crate/module, not strings scattered through tasks.
+`oximesh-nexus` is a transport-neutral command engine: invocation parsing, a flat
+`CommandSpec` registry, response paging and one small module per domain. The
+firmware implements `NexusContext` and decides where a reply goes.
+
+The phone app is the console. A text starting with `/nexus`, `/jent`,
+`/jentastic`, `/jt` or a `-local` root runs locally and is answered with
+`TEXT_MESSAGE_APP` packets, so replies appear in the app's message view. Every
+reply header starts with `OM`. Long replies are paged as `[i/n]`. A `-local`
+root received over RF is rejected. A broadcast command received on a channel
+named `Nexus` or `Nexus2` is authorized in the same way as the C++ default
+(REQ_SIG off) and answered on that channel.
+
+Settings live in the C++ `/nexus.bin` vault, read and written byte-compatible
+(`oximesh_store::nexus_vault`); commands change the RAM copy and `SAVE` writes
+it, as in C++. OxiMesh-only settings (MQTT RAW so far) live in `/oximesh.bin`,
+written by the same `SAVE`. The full C++ command surface is tracked in
+[`../nexus-port-plan.md`](../nexus-port-plan.md) and the status in
+[`../nexus-coverage.md`](../nexus-coverage.md).
+
+- `Invocation`: root, target suffix, command and arguments.
+- `CommandSpec`: names/aliases, usage, summary, category, scope and `run`.
+- `Response`: bounded text plus phone paging.
+- `NexusContext`: snapshots and explicit mutations; no HAL access.
+- Per-domain modules: `system`, `build_info`, `radio/tier`, `firewall`,
+  `firewall_stats`, `drops`, `lists`, `limits`, `signatures`, `node_lists`,
+  `files`, `channels`, `nodes`, `telemetry`, `transports`, `time`, `stats`,
+  `sigint`, `storage`, `ota`, `mqtt`, `relay_switches`, and later `security`,
+  `personas`, `automation`.
+
+Porting order:
+
+1. Read-only status: system, radio, channels, nodes, firewall, telemetry, stats.
+2. Safety controls: firewall add/remove/clear, channel selection.
+3. Persona controls: RNODE MODE/TCP/BLE/TIER, JENCORE HYBRID/RELAY.
+4. Persistence: the C++ vault is read and written (done; TIER fields not
+   mapped yet).
+5. Everything else, checked against the Nexus command audit.
+
+The command engine must stay usable from the phone, a future admin transport and
+companion clients. It must not depend on the Meshtastic PhoneAPI; only the phone
+adapter does.
+
+## 9. Messaging/module bus
+
+Status: wired. `oximesh-module` defines the contract and `ModuleBus<N>`;
+`radio_task::run_with_modules` feeds it, and the nRF firmware passes its
+module set in. Optional modules are compiled in by the `module-*` features.
+
+Target module contract:
+
+- Each module gets an ingress queue and a send handle.
+- Modules do not call `radio.transmit` directly.
+- Modules declare the ports/protocols they consume.
+- A module can be compiled out per board/feature tier.
+- Position, telemetry, text bridge, firewall and command modules use the same
+  contract.
+
+This is the seam that lets MeshCore/RNode modules coexist with Meshtastic
+modules without sharing internal state.
+
+## 10. Modular I2C
+
+Status: `oximesh-i2c` exists and has host tests, but **no crate uses it**. The
+firmwares share I2C buses through `embedded_hal_bus` (for example
+`CriticalSectionDevice` in the ESP32-S3 `sensor_task`). The rules below are
+the intended design.
+
+`oximesh-i2c` provides:
+
+- `SharedBus<B>`: one async lock around a hardware I2C peripheral.
+- `Device<'bus, B>`: address plus `write`, `read`, `write_read`.
+
+Multiple buses are independent instances; multiple devices on one bus serialize
+through the bus lock. A board can therefore have I2C0 for an OLED and I2C1 for
+sensors, or two OLEDs and a BME280 on one bus, without drivers knowing the
+difference.
+
+Rules:
+
+- Device drivers receive `Device<'static, BusType>`, never raw pins.
+- Bus ownership is declared in board code/manifests.
+- Blocking sensor scans happen in sensor tasks, not the radio task.
+- Address conflicts are a board configuration error, not a runtime retry loop.
+
+Board manifest shape. `[[i2c]]` sections like this already exist in the V3,
+XIAO S3, Wio L1 and ProMicro manifests and are validated by `xtask boards`
+(`I2cBusManifest` in `xtask/src/board.rs`), but the firmware does not read
+them yet:
+
+```toml
+[[i2c]]
+name = "display"
+sda = "P0_06"
+scl = "P0_05"
+frequency_hz = 400000
+
+[[i2c.devices]]
+kind = "ssd1306"
+address = 0x3C
+
+[[i2c]]
+name = "sensors"
+sda = "P1_04"
+scl = "P0_11"
+
+[[i2c.devices]]
+kind = "bme280"
+address = 0x76
+
+[[i2c.devices]]
+kind = "ina219"
+address = 0x40
+```
+
+## 11. Feature and memory policy
+
+- `no_std` core; `alloc` only behind known costs (LittleFS, the NodeDB on the
+  heap; see the ADR 0002 amendments). Heapless and streaming first.
+- Feature gates per persona/transport, never per call site.
+- Every new crate gets host tests and a stated RAM/flash cost.
+- nRF52 internal FS is 28 KiB; a persona that needs large storage must use
+  external flash or a compile-time reduction.
+- Firewall and TIER tables are fixed-capacity and allocation-free.
+
+## 12. Work sequence
+
+1. Firewall: the C++ Nexus firewall (`oximesh-firewall`) with ingress,
+   private and egress hooks (done).
+2. Secondary channels (foundation done; UI/history next).
+3. Shared I2C bus crate (done, not yet used by firmware).
+4. TIER table crate (done).
+5. Hybrid frame envelope/classifier and scheduler interface (classifier done;
+   scheduler still does not steer the radio).
+6. Nexus-RS command layer: 178 commands, mesh and phone paths, C++ vault
+   persistence (done for the current set).
+7. MeshCore/JenCore persona and phone bridge (persona seam and raw-frame
+   persona done; phone bridge not started).
+8. RNode/Reticulum persona and KISS/NUS transports (KISS over TCP 7633 behind
+   `persona-rnode`, unverified on hardware; NUS not started).
+9. LR2021 multi-SF/TRIPLESHARED scheduler capability.
+10. Meshtastic parity completion (routing, replies and MQTT done; HopScaling,
+    TrafficManagement and a few optional modules left).
+
+Each step must keep Meshtastic green and must not add a second radio owner.

@@ -1,0 +1,135 @@
+# Seeed SenseCAP Mesh-Tracker X1: nRF52840 + LR2021 (TCXO 1.6 V, IRQ on
+# DIO8, no DIO RF switch) + GPS + haptic driver, no screen.
+#
+# Pin values come from variants/nrf52840/seeed_mesh_tracker_X1/variant.h,
+# rfswitch.h (empty) and variant.cpp (initVariant).
+
+name = "seeed-mesh-tracker-x1"
+display_name = "Seeed SenseCAP Mesh-Tracker X1"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+hw_model = "MeshTrackerX1"
+cpp_env = "seeed_mesh_tracker_X1"
+ble = "softdevice-s140-v7"
+gps = true
+# BUTTON_ACTIVE_LOW false, BUTTON_SENSE_TYPE pull-down.
+button_active_high = true
+# GPS_BAUDRATE.
+gps_baud = 115200
+psram = false
+# GD25Q64C (8 MB) on QSPI, for Nexus EXT (C++ NEXUS_ENABLE_EXTERNAL_FLASH).
+external_flash = true
+softdevice = "s140-v7"
+# ADC_MULTIPLIER 2.0 (the default).
+battery_multiplier = 2.0
+# C++ -DMAX_NUM_NODES=60 ("trims node + packet-history stores"); without it
+# the table held 100 (22.5 KB of RAM) and the stack was 95% used.
+# 50 on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
+features = ["nodes-50"]
+
+[radio]
+kind = "lr2021"
+cs = "P0_12"
+sck = "P0_11"
+mosi = "P1_09"
+miso = "P1_08"
+reset = "P1_10"
+busy = "P0_07"
+dio1 = "P1_01"
+# IRQ_DIO_NUM.
+irq_dio = 8
+tcxo_voltage_mv = 1600
+# C++ LR2021_REGULATOR_LDO: the module has no SIMO inductor, LDO only.
+dcdc = false
+rx_boost = true
+# LR2021_MAX_POWER (LR20x0Interface.cpp).
+max_power = 22
+
+[pins]
+# One RGB LED (the three mix on one spot), driven by PWM: power, LoRa and
+# faults in colour (Jenny, 2026-11-30; oximesh_node::status_led).
+# Green (C++ LED_POWER).
+led = "P0_24"
+# Red (C++ LED_RED, LED_POWER_CRITICAL).
+led_red = "P0_03"
+# Blue (C++ PIN_LED3).
+led_blue = "P0_28"
+# EXT_PWR_DETECT (high on USB) and EXT_CHRG_DETECT (low while charging):
+# the status LED's charging patterns.
+ext_pwr_detect = "P0_05"
+ext_chrg_detect = "P1_03"
+# BUTTON_PIN, BUTTON_ACTIVE_LOW false with a pull-down.
+button = "P0_06"
+# PIN_BUZZER, PWM (no enable pin; C++ parks it with a pull-down until it
+# plays).
+buzzer = "P0_25"
+battery = "P0_02"
+gps_rx = "P0_14"
+gps_tx = "P0_13"
+# PIN_GPS_EN, GPS_EN_ACTIVE HIGH.
+gps_enable = "P1_11"
+# PIN_GPS_RESET, GPS_RESET_MODE HIGH: held low (released).
+gps_reset = "P0_08"
+# PIN_DRV_EN: power for the DRV2605 vibration motor driver, driven high at
+# boot as C++ main.cpp (HAS_DRV2605).
+drv_enable = "P1_05"
+# The GD25Q64C (PIN_QSPI_*), on a switched 3V3 rail (PIN_QSPI_POWER).
+qspi_sck = "P0_19"
+qspi_csn = "P0_20"
+qspi_io0 = "P0_21"
+qspi_io1 = "P0_22"
+qspi_io2 = "P0_23"
+qspi_io3 = "P1_00"
+qspi_power = "P0_15"
+
+# initVariant: sensor 3V3 (P1.07), battery ADC enable (P1.06), GPS VRTC
+# (P1.13) and SLEEP_INT (P0.30) high; RTC power (P0.09) and GPS RTC_INT
+# (P0.29) low. The haptic driver's power (P1.05) is `drv_enable` above. The
+# red and blue LEDs (low in C++) are the charge and activity LEDs above,
+# which start off.
+[hold]
+high = ["P1_07", "P1_06", "P1_13", "P0_30"]
+low = ["P0_09", "P0_29"]
+
+# PIN_WIRE_SDA/SCL: the sensor bus, at Wire's default 100 kHz (the variant
+# notes this I2C is "a bit finicky").
+[[i2c]]
+name = "sensors"
+sda = "P1_15"
+scl = "P1_14"
+frequency_hz = 100000
+
+# SPA06-003 temperature and barometric pressure (HAS_SPA06); the driver
+# also tries 0x76.
+[[i2c.devices]]
+kind = "spa06"
+name = "SPA06"
+address = 0x77
+
+# DRV2605 vibration motor driver, LRA (HAS_DRV2605, DRV2605_USE_LRA).
+[[i2c.devices]]
+kind = "drv2605"
+name = "DRV2605"
+address = 0x5A
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants.
+[release]
+# OxiCore contacts on the QSPI flash; no Nexus GPIO (Jenny, 2026-12-03:
+# flash for OxiRNode).
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "module-environment-telemetry", "persona-oxicore", "ext-contacts", "no-gpio", "adsb"]
+
+# The MeshCore phone apps over BLE.
+[[release.variant]]
+suffix = "meshcoreapp"
+features = ["meshcore-app"]
+
+# The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
+# caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
+# seeed_mesh_tracker_X1: MAX_SATELLITE_NODES=10, TELEMETRYDB and ENVIRONMENTDB excluded.
+[satellites]
+positions = 10
+telemetry = 0
+environment = 0

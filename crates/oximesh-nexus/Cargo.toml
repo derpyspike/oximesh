@@ -1,0 +1,35 @@
+[package]
+name = "oximesh-nexus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Rust Nexus command layer"
+
+[features]
+# The `JENCORE`/`JC` command (OxiCore).
+jencore = []
+# The `JRNODE` command (OxiRNode).
+rnode = []
+# The `G3`/`FRONTEND` command: Station G3 only, as C++'s `#ifdef STATION_G3`.
+g3 = []
+# Leaves out `GPIO` (and, in the firmware, the pin driver and watch); for
+# tight images (the X1, Jenny 2026-12-03). C++ has it on every board.
+no-gpio = []
+# `SDS`, `BATSLEEP` and `WINTER`: boards that deep sleep (ESP32).
+deep-sleep = []
+
+[dependencies]
+heapless.workspace = true
+oximesh-crypto.workspace = true
+oximesh-firewall.workspace = true
+oximesh-hybrid.workspace = true
+oximesh-policy.workspace = true
+oximesh-meshcore.workspace = true
+oximesh-store.workspace = true
+oximesh-radio.workspace = true
+
+[lints]
+workspace = true
