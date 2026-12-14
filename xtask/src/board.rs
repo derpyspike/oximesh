@@ -43,6 +43,11 @@ pub struct BoardManifest {
     pub name: String,
     /// Human-readable name.
     pub display_name: String,
+    /// Other names for the board (a product name, say): accepted wherever
+    /// a board name is, and release images are copied under each one, with
+    /// the variant suffixes.
+    #[serde(default)]
+    pub aliases: Vec<String>,
     /// MCU family: `esp32s3` or `nrf52840`.
     pub mcu: String,
     /// Rust target triple.
@@ -112,12 +117,15 @@ pub struct ReleaseManifest {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseVariant {
-    /// Appended to the image name (`meshcoreapp` gives
-    /// `oximesh-<board>-meshcoreapp-…`).
+    /// Appended to the image name (`oxicore` gives
+    /// `oximesh-<board>-oxicore-…`).
     pub suffix: String,
     /// Features added to the main image's.
     #[serde(default)]
     pub features: Vec<String>,
+    /// Features of the main image this one leaves out (to fit).
+    #[serde(default)]
+    pub without: Vec<String>,
 }
 
 /// One I2C bus in a board manifest.
@@ -213,7 +221,7 @@ pub fn boards_dir() -> PathBuf {
 pub fn by_name(name: &str) -> Result<BoardManifest, String> {
     load_all()?
         .into_iter()
-        .find(|board| board.name == name)
+        .find(|board| board.name == name || board.aliases.iter().any(|alias| alias == name))
         .ok_or_else(|| format!("unknown board {name:?}; try `cargo xtask boards`"))
 }
 
@@ -277,12 +285,14 @@ pub fn load_all() -> Result<Vec<BoardManifest>, String> {
             .validate(stem)
             .map_err(|error| format!("{}: {error}", path.display()))?;
 
-        if !names.insert(board.name.clone()) {
-            return Err(format!(
-                "{}: duplicate board name {}",
-                path.display(),
-                board.name
-            ));
+        // Names and aliases share one namespace: each resolves to one board.
+        for name in core::iter::once(&board.name).chain(&board.aliases) {
+            if !names.insert(name.clone()) {
+                return Err(format!(
+                    "{}: board name or alias {name:?} is taken",
+                    path.display()
+                ));
+            }
         }
 
         boards.push(board);
@@ -299,9 +309,30 @@ impl BoardManifest {
                 self.name, file_stem
             ));
         }
+        for alias in &self.aliases {
+            let valid = !alias.is_empty()
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !valid {
+                return Err(format!(
+                    "alias {alias:?}: lowercase letters, digits and '-' only"
+                ));
+            }
+        }
 
         if self.display_name.trim().is_empty() {
             return Err("display_name is empty".to_owned());
+        }
+
+        // The Nexus TIER command exists on LR2021 radios only (C++ `#if
+        // USE_LR2021`); a probing board may find one.
+        let lr2021 = matches!(self.radio.kind.as_str(), "lr2021" | "auto");
+        if lr2021 != self.features.iter().any(|feature| feature == "tier") {
+            return Err(format!(
+                "radio {:?}: the \"tier\" feature belongs exactly to lr2021 and auto radios",
+                self.radio.kind
+            ));
         }
 
         match self.mcu.as_str() {
@@ -384,6 +415,13 @@ impl BoardManifest {
             }
             if !suffixes.insert(suffix.clone()) {
                 return Err(format!("duplicate release variant {suffix:?}"));
+            }
+            for feature in &variant.without {
+                if !self.release.features.contains(feature) {
+                    return Err(format!(
+                        "release variant {suffix:?} leaves out {feature:?}, which the main image does not have"
+                    ));
+                }
             }
         }
 
@@ -538,8 +576,13 @@ pub fn describe(manifest: &BoardManifest) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ");
+    let aliases = if manifest.aliases.is_empty() {
+        String::new()
+    } else {
+        format!(", also {}", manifest.aliases.join(", "))
+    };
     format!(
-        "{} ({})\n  target: {}\n  firmware: {}\n  caps: gps={} psram={} external_flash={} ble={} display_detect={} flash_size={:?}\n  radio: {} cs={} sck={} mosi={} miso={} reset={} busy={} dio1={} dio2_rf_switch={} tcxo={}mV dcdc={} rx_boost={}\n  i2c: {}\n  flash: {}\n",
+        "{} ({}{aliases})\n  target: {}\n  firmware: {}\n  caps: gps={} psram={} external_flash={} ble={} display_detect={} flash_size={:?}\n  radio: {} cs={} sck={} mosi={} miso={} reset={} busy={} dio1={} dio2_rf_switch={} tcxo={}mV dcdc={} rx_boost={}\n  i2c: {}\n  flash: {}\n",
         manifest.display_name,
         manifest.name,
         manifest.target,
@@ -569,7 +612,23 @@ pub fn describe(manifest: &BoardManifest) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::load_all;
+    use super::{by_name, load_all};
+
+    #[test]
+    fn an_alias_finds_its_board() {
+        let board = by_name("derpywatt-s3").unwrap();
+        assert_eq!(board.name, "cutretech-esp32s3-lr2021");
+        assert!(by_name("no-such-board").is_err());
+    }
+
+    #[test]
+    fn an_alias_takes_lowercase_digits_and_dashes_only() {
+        let mut board = by_name("heltec-v3").unwrap();
+        board.aliases = vec!["Derpy Watt".to_owned()];
+        assert!(board.validate("heltec-v3").is_err());
+        board.aliases = vec!["derpywatt-s3".to_owned()];
+        assert!(board.validate("heltec-v3").is_ok());
+    }
 
     #[test]
     fn all_manifests_load_and_validate() {

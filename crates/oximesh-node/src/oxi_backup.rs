@@ -304,7 +304,7 @@ mod tests {
         let oxi = [b'O', b'X', b'I', b'V', 1, 0, 0, 0];
         let backup = Backup::from_settings(
             12,
-            0x5858_D79F,
+            0x3D4E_5F9F,
             &owner,
             &config,
             &channels,
@@ -321,7 +321,7 @@ mod tests {
             Status {
                 sequence: 12,
                 bytes: len,
-                node_num: 0x5858_D79F,
+                node_num: 0x3D4E_5F9F,
                 node_matches_key: false,
                 short_name: heapless::String::try_from("Mach").unwrap(),
                 channels: 1,
@@ -365,7 +365,7 @@ mod tests {
             .push(oximesh_proto::meshtastic::Channel::default())
             .unwrap();
         let backup =
-            Backup::from_settings(3, 0x5858_D79F, &owner, &config, &channels, &[], &[], &[])
+            Backup::from_settings(3, 0x3D4E_5F9F, &owner, &config, &channels, &[], &[], &[])
                 .unwrap();
 
         let mut loaded = crate::defaults::default_loaded(
@@ -376,7 +376,7 @@ mod tests {
         loaded.config_invalid = true;
         apply_to_loaded(&backup.settings, &mut loaded);
         assert!(!loaded.config_invalid);
-        assert_eq!(loaded.device.my_node().unwrap().my_node_num, 0x5858_D79F);
+        assert_eq!(loaded.device.my_node().unwrap().my_node_num, 0x3D4E_5F9F);
         assert_eq!(loaded.device.owner.short_name.as_str(), "Gast");
         assert_eq!(loaded.device.owner.public_key.as_slice(), &[7; 32]);
         let security = loaded.config.security().unwrap();

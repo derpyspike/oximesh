@@ -632,12 +632,12 @@ mod tests {
         let mut context = TestContext::default();
         assert_eq!(
             run(&mut context, "/nexus-local ALIAS SET Uxie ux").0,
-            "OM: Alias 'ux' set for !43dcd467"
+            "OM: Alias 'ux' set for !0a1b2c67"
         );
         // The alias now finds the node.
         assert_eq!(
             run(&mut context, "/nexus-local DM ux hi").0,
-            "OM: DM sent to !43dcd467"
+            "OM: DM sent to !0a1b2c67"
         );
         assert_eq!(
             run(&mut context, "/nexus-local ALIAS SET Uxie toolong").0,
@@ -645,7 +645,7 @@ mod tests {
         );
         let (reply, report) = run(&mut context, "/nexus-local ALIAS LIST");
         assert_eq!(reply, "OM: Paging aliases to mesh...");
-        assert_eq!(report, "OM Aliases:\nux -> !43dcd467\n");
+        assert_eq!(report, "OM Aliases:\nux -> !0a1b2c67\n");
         assert_eq!(
             run(&mut context, "/nexus-local ALIAS DEL UX").0,
             "OM: Alias 'UX' deleted"

@@ -60,7 +60,7 @@ led_power = 21
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants.
 [release]
-features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore"]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "xmodem", "module-mesh-beacon", "mcapp-full", "oxicore-repeater-admin", "oxicore-room-server", "persona-rnode"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

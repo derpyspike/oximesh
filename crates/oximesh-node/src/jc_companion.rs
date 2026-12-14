@@ -83,7 +83,7 @@ fn with<R>(f: impl FnOnce(&mut Companion) -> R) -> R {
     let identity = crate::jencore::peek(|repeater| {
         repeater
             .and_then(|repeater| repeater.identity.as_ref())
-            .map(|identity| (identity.seed(), identity.public_key))
+            .map(|identity| (identity.private_key(), identity.public_key))
     });
     let room = (
         crate::ext_contacts::has_room(false),
@@ -92,9 +92,10 @@ fn with<R>(f: impl FnOnce(&mut Companion) -> R) -> R {
     critical_section::with(|cs| {
         let mut live = LIVE.borrow(cs).borrow_mut();
         let companion = live.companion.get_or_insert_with(place_companion);
-        if !companion.has_identity() {
-            if let Some((seed, key)) = identity {
-                companion.set_identity(seed, key);
+        // Installed once, and again after the app imported another key.
+        if let Some((private, key)) = identity {
+            if companion.identity_key() != Some(key) {
+                companion.set_identity(private, key);
             }
         }
         companion.contacts.spill = if companion.auto_add.overwrite_oldest() {
@@ -219,19 +220,26 @@ pub fn load(files: &mut dyn Files) {
     }
 }
 
-/// Writes the contacts file (version 2: with each contact's flags and
-/// last ADVERT; on the heap, it is 3.3 KiB at most).
+/// Writes the contacts file (version 3: with each contact's flags, kind,
+/// learned path and last ADVERT; on the heap, it is 4.4 KiB at most).
 pub fn save(files: &mut dyn Files) -> bool {
     let mut image = alloc::vec![0u8; SAVED_IMAGE_MAX];
-    let len =
-        with(|companion| companion.export_contacts(&mut image, crate::mc_companion::copy_advert));
+    let len = with(|companion| {
+        companion.export_contacts(
+            &mut image,
+            crate::mc_companion::copy_advert,
+            crate::mc_companion::copy_route,
+        )
+    });
     files.write(CONTACTS_FILE, &image[..len])
 }
 
 /// What the contacts file holds, to tell when it needs a write: the
-/// contacts and the kept ADVERTs.
+/// contacts, the kept ADVERTs and the learned paths.
 fn fingerprint() -> u32 {
-    with(|companion| companion.contacts_fingerprint()) ^ crate::mc_companion::adverts_fingerprint()
+    with(|companion| companion.contacts_fingerprint())
+        ^ crate::mc_companion::adverts_fingerprint()
+        ^ crate::mc_companion::routes_fingerprint()
 }
 
 /// Radio-loop tick (C++ `jencoreServiceTick`): restore the contacts once,
@@ -244,6 +252,7 @@ pub fn tick(now: u32) {
     if !has_identity {
         return;
     }
+    crate::mc_companion::tick(now);
     let saved = critical_section::with(|cs| {
         let mut live = LIVE.borrow(cs).borrow_mut();
         if live.loaded {
@@ -261,6 +270,7 @@ pub fn tick(now: u32) {
                     &image,
                     |event| events.push(event),
                     |_, payload| crate::mc_companion::restore_advert(payload),
+                    crate::mc_companion::restore_route,
                 )
             })
         });
@@ -416,7 +426,7 @@ pub fn handle_frame(frame: &[u8], signal: Signal) -> bool {
 
 /// The frame to a raw-tunnel listener (JRAW), as heard.
 #[inline(never)]
-fn forward_raw(frame: &[u8], signal: &Signal) {
+pub(crate) fn forward_raw(frame: &[u8], signal: &Signal) {
     crate::raw_tunnel::forward(
         crate::raw_tunnel::Kind::MeshCore,
         frame,
@@ -457,7 +467,7 @@ fn decode(frame: &[u8]) -> (Option<Decoded>, bool) {
     // app's.
     let app_channels = crate::mc_companion::channel_secrets();
     let path_len = path_len_byte();
-    let (event, for_us) = with(|companion| {
+    let (event, for_us, news) = with(|companion| {
         let event = companion.handle_frame(
             frame,
             channels
@@ -470,8 +480,15 @@ fn decode(frame: &[u8]) -> (Option<Decoded>, bool) {
                 ),
             path_len,
         );
-        (event, companion.addressed_to_us())
+        (
+            event,
+            companion.addressed_to_us(),
+            companion.has_server_news(),
+        )
     });
+    if news {
+        crate::mc_companion::after_frame();
+    }
     let decoded = event.map(|event| {
         let jc_key = match &event {
             Event::GroupText { channel, .. } => channels
@@ -661,12 +678,17 @@ fn apply(event: Event, meta: Option<&Meta>) {
             num,
             name,
             key,
-            repeater,
+            kind,
             position,
             retire: old,
             kept,
             ..
         } => {
+            // Room servers and sensors are the MeshCore app's only.
+            let repeater = kind == oximesh_meshcore::repeater::ADV_TYPE_REPEATER;
+            if kind != oximesh_meshcore::repeater::ADV_TYPE_CHAT && !repeater {
+                return;
+            }
             let role = if repeater {
                 Role::Repeater
             } else {
@@ -755,7 +777,7 @@ fn direct_text(event: Event, meta: Option<&Meta>) {
     ensure_node(from, &name, true, Some(&key), Role::Client);
     direct_text_to_phone(from, &name, &text, hops, meta);
     // After the phone packet's frame is gone: the ACK's crypto is deep.
-    if !crate::jencore::queue_own(&ack) {
+    if ack.is_some_and(|ack| !crate::jencore::queue_own(&ack)) {
         state::log(format_args!("jencore: ACK could not be queued"));
     }
 }

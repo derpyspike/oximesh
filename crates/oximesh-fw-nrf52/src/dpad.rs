@@ -206,7 +206,11 @@ pub async fn run(
             raw |= CENTER;
         }
 
-        if let Some(event) = state.tick(crate::state::now_ms(), raw) {
+        let event = state.tick(crate::state::now_ms(), raw);
+        if event.is_some() && crate::state::screen_dark() {
+            // A press on a dark screen only wakes it.
+            crate::state::request_screen_wake();
+        } else if let Some(event) = event {
             match event {
                 DpadEvent::Up => {
                     crate::state::select_previous_channel();

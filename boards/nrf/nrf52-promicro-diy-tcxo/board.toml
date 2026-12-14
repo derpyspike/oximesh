@@ -22,7 +22,7 @@ softdevice = "s140-v6"
 # VBAT_DIVIDER_COMP.
 battery_multiplier = 1.73
 # 50 nodes on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
-features = ["nodes-50"]
+features = ["nodes-50", "tier"]
 
 [radio]
 kind = "auto"
@@ -77,7 +77,21 @@ led = "P0_15"
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants.
 [release]
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore"]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin"]
+
+# The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
+# the full app (repeater and room-server management); repeater admin of this
+# node is in the plain image already,
+[[release.variant]]
+suffix = "oxicore"
+features = ["meshcore-app", "mcapp-full"]
+
+# and everything that fits, OxiRNode included: not module-mesh-beacon
+# here (flash: 1,104 B were left with it at 789c1fb; Jenny, 2026-12-13).
+[[release.variant]]
+suffix = "oxicore-rnode-all"
+features = ["meshcore-app", "mcapp-full", "persona-rnode"]
+without = ["module-mesh-beacon"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

@@ -357,13 +357,13 @@ mod tests {
     fn nodes_lists_and_filters() {
         let mut context = TestContext::default();
         let text = run(NODES, "/nexus-local NODES", &mut context);
-        assert!(text.contains("!43dcd467 Uxie"));
-        assert!(text.contains("!dead7cf0 Vulp"));
+        assert!(text.contains("!0a1b2c67 Uxie"));
+        assert!(text.contains("!2c3d4ef0 Vulp"));
         assert!(text.contains("2 matched / 2 known"));
 
         let text = run(NODES, "/nexus-local NODES uxie", &mut context);
-        assert!(text.contains("!43dcd467"));
-        assert!(!text.contains("!dead7cf0"));
+        assert!(text.contains("!0a1b2c67"));
+        assert!(!text.contains("!2c3d4ef0"));
     }
 
     #[test]
@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(
             response.report_text(),
             "OM Node Detail:\n\
-             !43dcd467 (CLIENT)\nNames: Uxie Heltec V4 / Uxie\n\
+             !0a1b2c67 (CLIENT)\nNames: Uxie Heltec V4 / Uxie\n\
              HW:43 Lic:0 Key:0102..1f20(KV)\n\
              Pos: 41.3851,2.1734 Alt:12m\n\
              SNR:9.0 Hops:0 via *2d\n\
@@ -391,7 +391,7 @@ mod tests {
         );
 
         // `!id` matches exactly; a node without a detail record pages nothing.
-        let invocation = parse("/nexus-local FNODE !dead7cf0").unwrap();
+        let invocation = parse("/nexus-local FNODE !2c3d4ef0").unwrap();
         let mut response = Response::new();
         (FNODE.run)(&invocation, &mut context, &mut response).unwrap();
         assert_eq!(response.report_text(), "OM Node Detail:\n");
@@ -400,12 +400,12 @@ mod tests {
     #[test]
     fn nodedb_finds_by_id_and_name() {
         let mut context = TestContext::default();
-        let text = run(NODEDB, "/nexus-local NODEDB !43dcd467", &mut context);
-        assert!(text.contains("OM NODEDB !43dcd467:"));
+        let text = run(NODEDB, "/nexus-local NODEDB !0a1b2c67", &mut context);
+        assert!(text.contains("OM NODEDB !0a1b2c67:"));
         assert!(text.contains("Name: Uxie Heltec V4 [Uxie]"));
 
         let text = run(NODEDB, "/nexus-local DB Vulp", &mut context);
-        assert!(text.contains("!dead7cf0"));
+        assert!(text.contains("!2c3d4ef0"));
     }
 
     #[test]
@@ -425,7 +425,7 @@ mod tests {
         // Only the 0-hop node, in the C++ `!id:name(snr) ` form.
         assert_eq!(
             response.report_text(),
-            "OM Neighbors (0-hop):\n!43dcd467:Uxie(9) "
+            "OM Neighbors (0-hop):\n!0a1b2c67:Uxie(9) "
         );
     }
 }

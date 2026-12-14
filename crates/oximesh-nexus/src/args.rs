@@ -64,7 +64,7 @@ impl<'a> Args<'a> {
         parse_hex_u32(token)
     }
 
-    /// Parses a node id (`!9ab8bde4` or `9ab8bde4`).
+    /// Parses a node id (`!1b2c3de4` or `1b2c3de4`).
     pub fn next_node_id(&mut self) -> Result<u32, CommandError> {
         let token = self.next_token().ok_or(CommandError::MissingArgument)?;
         parse_node_id(token)
@@ -335,12 +335,12 @@ mod tests {
 
     #[test]
     fn parses_numbers_and_node_ids() {
-        let mut args = Args::new("42 -7 1.5 0x2a !9ab8bde4");
+        let mut args = Args::new("42 -7 1.5 0x2a !1b2c3de4");
         assert_eq!(args.next_u32().unwrap(), 42);
         assert_eq!(args.next_i32().unwrap(), -7);
         assert_eq!(args.next_f32().unwrap(), 1.5);
         assert_eq!(args.next_hex_u32().unwrap(), 0x2a);
-        assert_eq!(args.next_node_id().unwrap(), 0x9ab8_bde4);
+        assert_eq!(args.next_node_id().unwrap(), 0x1b2c_3de4);
     }
 
     #[test]

@@ -16,6 +16,7 @@ members = [
     "crates/oximesh-module",
     "crates/oximesh-mqtt",
     "crates/oximesh-nexus",
+    "crates/oximesh-ota",
     "crates/oximesh-node",
     "crates/oximesh-phone",
     "crates/oximesh-persona",
@@ -33,7 +34,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.91"
 license = "AGPL-3.0-or-later"
@@ -53,6 +54,7 @@ oximesh-meshcore = { path = "crates/oximesh-meshcore" }
 oximesh-meshcore-companion = { path = "crates/oximesh-meshcore-companion" }
 oximesh-module = { path = "crates/oximesh-module" }
 oximesh-nexus = { path = "crates/oximesh-nexus" }
+oximesh-ota = { path = "crates/oximesh-ota" }
 oximesh-node = { path = "crates/oximesh-node" }
 oximesh-phone = { path = "crates/oximesh-phone" }
 oximesh-persona = { path = "crates/oximesh-persona" }

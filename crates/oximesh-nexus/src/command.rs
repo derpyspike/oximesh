@@ -43,6 +43,8 @@ pub enum Category {
     Personas,
     /// Macros, groups and cron.
     Automation,
+    /// Left out of the help index; `HELP <name>` still answers.
+    Unlisted,
 }
 
 impl Category {
@@ -83,6 +85,7 @@ impl Category {
             Self::Sigint => "SIGINT",
             Self::Personas => "PERSONAS",
             Self::Automation => "AUTOMATION",
+            Self::Unlisted => "UNLISTED",
         }
     }
 }

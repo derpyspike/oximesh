@@ -8,6 +8,10 @@ authors.workspace = true
 publish.workspace = true
 description = "Meshtastic StreamAPI framing and phone protobuf flow"
 
+[features]
+# XModem file transfer and the handshake's file list.
+xmodem = []
+
 [dependencies]
 heapless.workspace = true
 micropb.workspace = true

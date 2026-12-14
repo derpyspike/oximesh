@@ -10,12 +10,11 @@ pub async fn run() {
     let mut temperature = crate::temp::CpuTemperature::new();
 
     loop {
-        let stats = esp_alloc::HEAP.stats();
-        state::set_memory_stats(
-            stats.current_usage,
-            stats.size,
-            stats.size.saturating_sub(stats.current_usage),
-        );
+        // Internal RAM only: the PSRAM spill region is reported apart.
+        let (used, size) = crate::heap::internal();
+        state::set_memory_stats(used, size, size.saturating_sub(used));
+        let (spill_used, spill_size) = crate::heap::spill();
+        state::set_psram_heap(spill_used, spill_size);
         if let Some(tenths) = temperature.read_tenths() {
             state::set_cpu_temp_celsius(tenths);
         }

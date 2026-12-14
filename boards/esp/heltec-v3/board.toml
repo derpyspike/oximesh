@@ -59,7 +59,10 @@ address = 0x3C
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants.
 [release]
-features = ["wifi", "ble", "module-environment-telemetry", "module-neighbor-info", "module-power-telemetry", "module-status-message", "persona-oxicore"]
+# No XModem, MeshBeacon or OxiRNode (measured 2026-12-12 at 1c86a65, `cargo
+# xtask stack`): the stack margin is 7,504 B like this, 3,672 B with XModem
+# and MeshBeacon, and -4,888 B with OxiRNode. No PSRAM on this board.
+features = ["wifi", "ble", "module-environment-telemetry", "sensor-bme280", "module-neighbor-info", "module-power-telemetry", "sensor-ina", "module-status-message", "persona-oxicore", "mcapp-full", "oxicore-repeater-admin"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

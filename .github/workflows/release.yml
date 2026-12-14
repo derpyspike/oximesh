@@ -4,14 +4,15 @@ name: Release
 # in, defaults/spain.toml), and attaches them to a DRAFT GitHub release.
 # Publishing the draft stays a manual step.
 #
-# Everything runs in the repo's Nix shell (flake.nix), with the same command
-# as on a laptop:
+# One job per board (as the C++ Nexus draft release): `plan` lists the
+# boards, `build` runs once per board in parallel, `draft-release` collects
+# the images. A board that fails to build does not block the others.
+#
+# Everything runs in the repo's Nix shell (flake.nix), with the same
+# commands as on a laptop:
 #
 #   nix develop -c esp-toolchain
-#   nix develop -c cargo xtask release --defaults spain --out dist
-#
-# A board that fails to build does not block the others (xtask reports it
-# at the end and the step fails after the images are collected).
+#   nix develop -c cargo xtask release --boards heltec-v3 --defaults spain --out dist
 
 on:
   workflow_dispatch:
@@ -34,9 +35,48 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 30
+    outputs:
+      boards: ${{ steps.plan.outputs.boards }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+
+      - name: Cache rustup and cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: oximesh-plan-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
+          restore-keys: oximesh-plan-${{ runner.os }}-
+
+      - name: List the boards
+        id: plan
+        env:
+          BOARDS: ${{ inputs.boards }}
+        run: |
+          args=(--matrix)
+          [[ -n "$BOARDS" ]] && args+=(--boards "$BOARDS")
+          # The JSON is the last line (the Nix shell may print a hint first).
+          boards=$(nix develop -c cargo xtask release-plan "${args[@]}" | tail -n 1)
+          [[ "$boards" == "["*"]" ]] || { echo "no board list: $boards" >&2; exit 1; }
+          echo "boards=$boards" >> "$GITHUB_OUTPUT"
+          echo "$boards"
+
+  build:
+    needs: plan
+    name: ${{ matrix.board }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.boards) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,18 +84,20 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v16
 
-      - name: Cache rustup, cargo and the build
+      # The toolchains only: a build folder per board would not fit the
+      # repository's cache quota.
+      - name: Cache rustup and cargo
         uses: actions/cache@v4
         with:
           path: |
             ~/.rustup
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: oximesh-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
-          restore-keys: oximesh-${{ runner.os }}-
+          key: oximesh-${{ matrix.mcu }}-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
+          restore-keys: oximesh-${{ matrix.mcu }}-${{ runner.os }}-
 
-      - name: Toolchains
+      - name: Xtensa toolchain
+        if: matrix.mcu == 'esp32s3'
         # espup asks the GitHub API for the Xtensa toolchain; without a token
         # the shared runner IPs hit the anonymous rate limit.
         env:
@@ -64,30 +106,41 @@ jobs:
 
       - name: Build the release images
         env:
-          BOARDS: ${{ inputs.boards }}
+          BOARD: ${{ matrix.board }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          args=(--defaults spain --out dist)
-          [[ -n "$BOARDS" ]] && args+=(--boards "$BOARDS")
-          nix develop -c cargo xtask release "${args[@]}"
+          # A release shows its version number instead of the commit
+          # (2.8.2-Oxi_0.2.0, and Oxi_0.2.0 in the MeshCore app). A run
+          # without a version tag (a branch name) keeps the commit.
+          if [[ "$TAG" =~ ^v?[0-9] ]]; then export OXIMESH_VERSION="$TAG"; fi
+          nix develop -c cargo xtask release --boards "$BOARD" --defaults spain --out dist
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: oximesh-images
+          name: oximesh-images-${{ matrix.board }}
           path: dist/
           if-no-files-found: warn
 
   draft-release:
     needs: build
-    if: always() && needs.build.result != 'cancelled'
+    if: always() && needs.build.result != 'cancelled' && needs.build.result != 'skipped'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: oximesh-images
+          pattern: oximesh-images-*
           path: dist
+          merge-multiple: true
+
+      - name: One SHA256SUMS for all boards
+        run: |
+          cd dist
+          rm -f SHA256SUMS
+          sha256sum oximesh-* > SHA256SUMS
+          wc -l SHA256SUMS
 
       - name: Draft release
         uses: softprops/action-gh-release@v2

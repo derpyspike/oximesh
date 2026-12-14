@@ -7,6 +7,7 @@
 //! [`write_verified`] does the same.
 
 use alloc::vec::Vec;
+use oximesh_proto::Codec;
 
 use heapless::String;
 use littlefs_rust::{BlockDevice, Config, Error, FileType, Filesystem, FilesystemMut};
@@ -272,14 +273,14 @@ pub const MESSAGE_BUFFER: usize = 4096;
 /// The storage code's one 4 KiB encode buffer lives in this frame. Kept out
 /// of line: inlined, every caller reserved its own copy on the stack.
 #[inline(never)]
-pub fn write_message<D: BlockDevice + 'static, M: micropb::MessageEncode>(
+pub fn write_message<D: BlockDevice + 'static, M: Codec>(
     fs: &mut FilesystemMut<D>,
     path: &str,
     message: &M,
 ) -> Result<(), WriteError> {
     let mut buffer = heapless::Vec::<u8, MESSAGE_BUFFER>::new();
     message
-        .encode(&mut micropb::PbEncoder::new(oximesh_proto::BufWriter::new(
+        .encode_buf(&mut micropb::PbEncoder::new(oximesh_proto::BufWriter::new(
             &mut buffer,
         )))
         .map_err(|_| WriteError::Encode)?;
@@ -482,6 +483,15 @@ pub trait Files {
     fn write(&mut self, path: &str, data: &[u8]) -> bool;
     /// Bytes used and in total.
     fn usage(&mut self) -> (u32, u32);
+    /// Reads up to `buf.len()` bytes from `offset` (XModem); the length
+    /// read, 0 at the end, `None` without the file.
+    fn read_at(&mut self, _path: &str, _offset: u32, _buf: &mut [u8]) -> Option<usize> {
+        None
+    }
+    /// Appends `data`; `create` first starts the file empty (XModem).
+    fn append(&mut self, _path: &str, _data: &[u8], _create: bool) -> bool {
+        false
+    }
     /// True on nRF52, where C++ words the FS report differently.
     fn is_nrf52(&self) -> bool;
 }
@@ -522,6 +532,24 @@ impl<D: BlockDevice + 'static> Files for LfsFiles<'_, D> {
         usage(self.fs.as_filesystem()).unwrap_or((0, 0))
     }
 
+    // Only with XModem: through `dyn Files` the vtable links these (and
+    // littlefs's append path, ~5 KB) into every image otherwise.
+    #[cfg(feature = "xmodem")]
+    fn read_at(&mut self, path: &str, offset: u32, buf: &mut [u8]) -> Option<usize> {
+        self.fs
+            .as_filesystem()
+            .read_file_at(path, offset as usize, buf)
+            .ok()
+    }
+
+    #[cfg(feature = "xmodem")]
+    fn append(&mut self, path: &str, data: &[u8], create: bool) -> bool {
+        if create && self.fs.write_file(path, &[]).is_err() {
+            return false;
+        }
+        self.fs.append_file(path, data).is_ok()
+    }
+
     fn is_nrf52(&self) -> bool {
         self.nrf52
     }
@@ -540,6 +568,27 @@ mod tests {
         block_size: 4096,
         block_count: 32,
     };
+
+    #[cfg(feature = "xmodem")]
+    #[test]
+    fn files_append_and_read_at_offsets() {
+        let mut fs = mounted();
+        let mut files = LfsFiles {
+            fs: &mut fs,
+            nrf52: false,
+        };
+        let data: Vec<u8> = (0..300u32).map(|i| i as u8).collect();
+        assert!(files.append("/up.bin", &data[..128], true));
+        assert!(files.append("/up.bin", &data[128..], false));
+        assert_eq!(files.size("/up.bin"), Some(300));
+        let mut chunk = [0u8; 128];
+        assert_eq!(files.read_at("/up.bin", 256, &mut chunk), Some(44));
+        assert_eq!(&chunk[..44], &data[256..]);
+        assert_eq!(files.read_at("/up.bin", 300, &mut chunk), Some(0));
+        // `create` starts over.
+        assert!(files.append("/up.bin", b"new", true));
+        assert_eq!(files.size("/up.bin"), Some(3));
+    }
 
     fn mounted() -> FilesystemMut<MemoryBlockDevice> {
         let mut device = MemoryBlockDevice::new_erased(CONFIG).expect("device");

@@ -6,6 +6,8 @@
 //! second and answer to the phone only (C++ `toPhoneOnly`).
 
 use core::cell::{Cell, RefCell};
+
+use crate::slot::Slot;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use critical_section::Mutex;
@@ -28,7 +30,7 @@ struct Sequence {
     request: Request,
 }
 
-static SEQUENCE: Mutex<RefCell<Option<Sequence>>> = Mutex::new(RefCell::new(None));
+static SEQUENCE: Mutex<RefCell<Slot<Sequence>>> = Mutex::new(RefCell::new(Slot::new()));
 static STEP_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// `cronLastRunMs`: when each job last ran (0: not set since boot).
@@ -62,7 +64,7 @@ pub fn start_sequence(commands: &str) -> bool {
         due_ms: state::now_ms(),
         request,
     };
-    critical_section::with(|cs| *SEQUENCE.borrow(cs).borrow_mut() = Some(sequence));
+    critical_section::with(|cs| SEQUENCE.borrow(cs).borrow_mut().set(sequence));
     true
 }
 
@@ -127,7 +129,7 @@ fn run_sequence_step(now: u32) {
         } else {
             now.wrapping_add(STEP_GAP_MS)
         };
-        critical_section::with(|cs| *SEQUENCE.borrow(cs).borrow_mut() = Some(sequence));
+        critical_section::with(|cs| SEQUENCE.borrow(cs).borrow_mut().set(sequence));
     }
 }
 

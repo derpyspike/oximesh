@@ -88,19 +88,21 @@ digital_map = [
 # image's features and its subvariants.
 [release]
 # OxiCore contacts also on the QSPI flash.
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "ext-contacts"]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "ext-contacts", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
 
-# The MeshCore phone apps over BLE.
+# The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
+# the full app (repeater and room-server management) and repeater admin of
+# this node,
 [[release.variant]]
-suffix = "meshcoreapp"
-features = ["meshcore-app"]
+suffix = "oxicore"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
 
-# OxiRNode next to OxiCore without the MeshCore app (Jenny, 2026-12-03): with
-# the app as well it is 2.2 KB over the app region (3 KB over the Wio
-# bootloader's 0xE9D00 limit); this one leaves about 13 KB.
+# and everything that fits, OxiRNode included: not module-mesh-beacon
+# here (flash; measured 2026-12-12).
 [[release.variant]]
-suffix = "rnode"
-features = ["persona-rnode"]
+suffix = "oxicore-rnode-all"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
+without = ["module-mesh-beacon"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

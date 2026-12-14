@@ -360,7 +360,8 @@ static STACK_TOP: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32:
 #[cfg(feature = "firmware")]
 static STACK_PAINT_END: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// Paints the unused part of the stack and records the RAM partitioning.
+/// Paints the unused part of the stack, arms the MPU stack guard at its low
+/// end and records the RAM partitioning.
 ///
 /// The region between `__sheap` and `_stack_start` is not a linker-allocated
 /// stack object; it is free RAM that the downward-growing stack may use. We
@@ -387,18 +388,76 @@ pub fn init_stack_guard() {
             }
             address += 4;
         }
-        STACK_BASE.store(start as u32, Ordering::Relaxed);
+        // The guard is painted with the rest; from here on it is read-only.
+        let usable = arm_stack_guard(start, end).unwrap_or(start);
+        STACK_BASE.store(usable as u32, Ordering::Relaxed);
         STACK_TOP.store(top as u32, Ordering::Relaxed);
         STACK_PAINT_END.store(end as u32, Ordering::Relaxed);
     });
 
-    let stack_total = top.saturating_sub(base);
+    // The stack the firmware can use: above the guard.
+    let stack_total = top.saturating_sub(STACK_BASE.load(Ordering::Relaxed) as usize);
     let heap_total = heap_stats().1;
     let static_used = base.saturating_sub(sdata).saturating_sub(heap_total);
     let s140_reserved = sdata.saturating_sub(0x2000_0000);
     let app_total = top.saturating_sub(sdata);
     state::set_ram_layout(static_used, stack_total, s140_reserved, app_total);
     state::set_stack_stats(0, stack_total);
+}
+
+/// The stack guard's size. `scripts/stack-depth.py` (`MPU_GUARD`) leaves
+/// the same out of the stack it checks against.
+#[cfg(feature = "firmware")]
+const STACK_GUARD_SIZE: usize = 256;
+
+/// Makes the lowest [`STACK_GUARD_SIZE`] bytes of the stack read-only with
+/// the MPU (region 0), so an overflow faults at once instead of writing
+/// over the statics below the stack. Returns where the usable stack starts,
+/// or `None` if the guard does not fit below `paint_end`.
+///
+/// The write that reaches the guard is a MemManage fault. MemManage is not
+/// enabled, so it escalates to HardFault, which `crash-capture` records
+/// (PC and LR) before resetting. The MPU is off in the HardFault handler
+/// (HFNMIENA clear), so the handler can push its frame into the guard. If
+/// even that fails the core locks up, and the nRF52 resets with the reason
+/// `LOCKUP`. Either way the node restarts instead of running on with
+/// corrupted statics.
+///
+/// A single frame larger than the guard can jump over it; `cargo xtask
+/// stack` lists the largest frames. The S140 keeps its own RAM safe with
+/// the MWU and leaves the MPU to the application (Nordic's nRF5 SDK stack
+/// guard uses it the same way).
+#[cfg(feature = "firmware")]
+fn arm_stack_guard(start: usize, paint_end: usize) -> Option<usize> {
+    // The region's base must be aligned to its size.
+    let guard = (start + STACK_GUARD_SIZE - 1) & !(STACK_GUARD_SIZE - 1);
+    let usable = guard + STACK_GUARD_SIZE;
+    if usable > paint_end {
+        return None;
+    }
+    // RASR: execute never, read-only (AP 0b110), normal shareable cached
+    // SRAM (TEX 0, S 1, C 1, B 0), size 2^(SIZE+1) bytes, enabled.
+    const SIZE: u32 = STACK_GUARD_SIZE.trailing_zeros() - 1;
+    const RASR: u32 = 1 << 28 | 0b110 << 24 | 1 << 18 | 1 << 17 | SIZE << 1 | 1;
+    // CTRL: ENABLE and PRIVDEFENA (the default map everywhere else);
+    // HFNMIENA clear (MPU off in HardFault and NMI).
+    const CTRL: u32 = 1 | 1 << 2;
+    // SAFETY: the MPU's own registers. Region 0 only covers the guard, the
+    // stack's lowest bytes, at least 2 KB below the stack pointer now and
+    // used by nothing; every other address keeps the default map.
+    unsafe {
+        let mpu = &*cortex_m::peripheral::MPU::PTR;
+        if (mpu._type.read() >> 8) & 0xff == 0 {
+            return None;
+        }
+        mpu.rnr.write(0);
+        mpu.rbar.write(guard as u32);
+        mpu.rasr.write(RASR);
+        mpu.ctrl.write(CTRL);
+    }
+    cortex_m::asm::dsb();
+    cortex_m::asm::isb();
+    Some(usable)
 }
 
 /// Returns the deepest stack use observed since [`init_stack_guard`].
@@ -437,8 +496,8 @@ pub async fn stack_task() {
         let high = stack_high_water();
         state::set_stack_stats(high, total);
         // Each new depth in the log, and a fault once the stack is nearly
-        // full: an overflow runs into the statics and crashes far from its
-        // cause (the T1000-E, 2026-11-30: 49.7 of 51.7 KB).
+        // full (the T1000-E, 2026-11-30: 49.7 of 51.7 KB). An overflow
+        // itself faults at the MPU guard and resets the node.
         if high >= logged + 512 {
             logged = high;
             state::log(format_args!("stack: high water {high} of {total} bytes"));

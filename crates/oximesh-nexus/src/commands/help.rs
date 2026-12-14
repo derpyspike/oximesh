@@ -77,7 +77,7 @@ fn help(
 #[cfg(test)]
 mod tests {
     use super::HELP;
-    use crate::command::CommandTable;
+    use crate::command::{Category, CommandTable};
     use crate::commands::COMMANDS;
     use crate::context::TestContext;
     use crate::invocation::parse;
@@ -103,7 +103,8 @@ mod tests {
         let report = response.report_text();
         assert!(report.starts_with("OM Global Help:\n"));
         for spec in COMMANDS {
-            assert!(report.contains(spec.name()), "{} missing", spec.name());
+            let listed = spec.category != Category::Unlisted;
+            assert_eq!(report.contains(spec.name()), listed, "{}", spec.name());
         }
     }
 

@@ -249,7 +249,7 @@ mod tests {
 
     fn busy() -> TestContext {
         let mut context = TestContext::default();
-        // Test NodeDB: Uxie !43dcd467, Vulp !dead7cf0.
+        // Test NodeDB: Uxie !0a1b2c67, Vulp !2c3d4ef0.
         context.traffic.relays[0x67] = RelayCounter {
             direct: 5,
             relayed: 1,

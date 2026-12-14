@@ -3,7 +3,7 @@
 RAK3401 (nRF52840) + RAK13302 1 W LoRa module (SX1262 + PA) on SPI1 · no
 screen. C++ env `rak3401-1watt`.
 
-Status: builds; not yet run on hardware.
+Status: runs on Jenny's RAK3401 1W (2026-12-11, image `d8e1fb5`).
 
 ## Quirks
 

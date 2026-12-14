@@ -2,6 +2,8 @@
 //! `TraceRouteModule::startTraceRoute` with `onNexusTraceResult`.
 
 use core::cell::RefCell;
+
+use crate::slot::Slot;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -30,7 +32,7 @@ struct Job {
     request: Request,
 }
 
-static JOB: Mutex<RefCell<Option<Job>>> = Mutex::new(RefCell::new(None));
+static JOB: Mutex<RefCell<Slot<Job>>> = Mutex::new(RefCell::new(Slot::new()));
 /// When the last trace started (0: never).
 static LAST_START_MS: AtomicU32 = AtomicU32::new(0);
 
@@ -80,7 +82,7 @@ pub fn start(target: u32, pin: Option<crate::split_tx::Pin>) -> TraceStart {
     }
     LAST_START_MS.store(now.max(1), Ordering::Relaxed);
     critical_section::with(|cs| {
-        *JOB.borrow(cs).borrow_mut() = Some(Job {
+        JOB.borrow(cs).borrow_mut().set(Job {
             target,
             start_ms: now,
             request,

@@ -37,6 +37,12 @@ ble = [
 module-neighbor-info = ["oximesh-node/module-neighbor-info"]
 module-environment-telemetry = ["oximesh-node/module-environment-telemetry"]
 module-power-telemetry = ["oximesh-node/module-power-telemetry"]
+# Sensors on the board's sensor bus, each only where the board can have one
+# (the X1's SPA06 is soldered on; its bus is not reachable for others):
+# SPA06, BME280/BMP280 (environment), INA219/INA226/INA3221 (power).
+sensor-spa06 = ["module-environment-telemetry"]
+sensor-bme280 = ["module-environment-telemetry", "dep:bme280"]
+sensor-ina = ["module-power-telemetry"]
 module-detection-sensor = ["oximesh-node/module-detection-sensor"]
 module-canned-message = ["oximesh-node/module-canned-message"]
 module-external-notification = ["oximesh-node/module-external-notification"]
@@ -44,6 +50,9 @@ module-serial = ["oximesh-node/module-serial"]
 module-remote-hardware = ["oximesh-node/module-remote-hardware"]
 module-status-message = ["oximesh-node/module-status-message"]
 module-mesh-beacon = ["oximesh-node/module-mesh-beacon"]
+# OxiCore repeater admin: logins to this node, as to a MeshCore repeater
+# (docs/oxicore-repeater-admin.md).
+oxicore-repeater-admin = ["persona-oxicore", "oximesh-node/oxicore-repeater-admin"]
 module-key-verification = ["oximesh-node/module-key-verification"]
 module-tak = ["oximesh-node/module-tak"]
 module-store-forward = ["oximesh-node/module-store-forward"]
@@ -51,8 +60,8 @@ module-traffic-management = ["oximesh-node/module-traffic-management"]
 module-hop-scaling = ["oximesh-node/module-hop-scaling"]
 persona-oxicore = ["oximesh-node/persona-oxicore"]
 # The MeshCore app over BLE (Nordic UART next to Meshtastic), on top of
-# OxiCore: about 15 KB of flash (docs/meshcore-app.md). Built as its own
-# image variant ("-meshcoreapp"); the release sets keep it off.
+# OxiCore: about 21 KB of flash (docs/meshcore-app.md). In the "-oxicore…"
+# image variants; the plain images keep it off.
 meshcore-app = ["persona-oxicore", "ble-s140", "nordic-uart"]
 # OxiRNode: an RNode for Reticulum hosts over BLE (docs/rnode/), on the
 # Nordic UART shared with the MeshCore app.
@@ -62,8 +71,15 @@ nordic-uart = ["dep:embassy-sync"]
 # OxiCore contacts beyond the 32 in RAM on the QSPI flash's `sec` partition
 # (boards with external flash).
 ext-contacts = ["persona-oxicore", "oximesh-node/ext-contacts", "dep:embassy-sync"]
+# The full MeshCore app: its repeater and room-server commands too (about
+# 8 KB of nRF flash; docs/meshcore-app.md).
+mcapp-full = ["meshcore-app", "oximesh-node/mcapp-full"]
 # No Nexus `GPIO`, pin driver or GPIO watch (tight images: the X1).
 no-gpio = ["oximesh-node/no-gpio"]
+# The Nexus `TIER` command (LR2021 boards; set in their board.toml).
+tier = ["oximesh-node/tier"]
+# XModem file transfer with the phone app (C++ `xmodem.cpp`).
+xmodem = ["oximesh-node/xmodem"]
 # OxiCore/OxiRNode-only builds: see oximesh-node.
 no-meshtastic = ["oximesh-node/no-meshtastic"]
 # Nexus `SETADSB`: ADS-B receive on an LR2021 (X1, NiceRF ProMicro).
@@ -109,6 +125,7 @@ firmware = [
     "dep:embassy-usb",
     "dep:embedded-graphics",
     "dep:display-interface",
+    "dep:embedded-hal",
     "dep:embedded-hal-async",
     "dep:embedded-hal-bus",
     "dep:embedded-storage",
@@ -151,6 +168,8 @@ embassy-usb = { version = "0.6", default-features = false, features = ["defmt"],
 embedded-graphics = { workspace = true, optional = true }
 display-interface = { version = "0.5", optional = true }
 embedded-hal-async = { workspace = true, optional = true }
+embedded-hal = { workspace = true, optional = true }
+bme280 = { version = "0.5.1", default-features = false, features = ["sync"], optional = true }
 embedded-hal-bus = { version = "0.3", features = ["async"], optional = true }
 embedded-storage = { version = "0.3", optional = true }
 heapless = { workspace = true, optional = true }
@@ -159,7 +178,7 @@ littlefs2-rust = { workspace = true, optional = true }
 micropb = { workspace = true, optional = true }
 oximesh-mesh = { workspace = true, optional = true }
 oximesh-module.workspace = true
-oximesh-node = { workspace = true, optional = true }
+oximesh-node = { workspace = true, optional = true, features = ["no-metric-satellites"] }
 oximesh-rnode = { workspace = true, optional = true }
 oximesh-phone = { workspace = true, optional = true }
 oximesh-proto = { workspace = true, optional = true }

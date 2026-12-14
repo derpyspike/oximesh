@@ -83,7 +83,19 @@ low = ["P0_15"]
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants.
 [release]
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore"]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
+
+# The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
+# the full app (repeater and room-server management) and repeater admin of
+# this node,
+[[release.variant]]
+suffix = "oxicore"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
+
+# and everything that fits, OxiRNode included.
+[[release.variant]]
+suffix = "oxicore-rnode-all"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

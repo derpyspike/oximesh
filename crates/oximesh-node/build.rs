@@ -1,4 +1,5 @@
-//! The commit for the firmware version the phone sees (`FIRMWARE_VERSION`).
+//! The commit, and a release's version number, for the firmware version
+//! (`FIRMWARE_VERSION`, `MESHCORE_VERSION`).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -23,6 +24,27 @@ fn main() {
         .take(7)
         .collect();
     println!("cargo:rustc-env=OT_GIT_HASH={hash}");
+    // The build number of `ota_update`: the commit time, so a later commit
+    // is a higher build whoever builds it.
+    let build = git(&["log", "-1", "--format=%ct"]).unwrap_or_default();
+    let build: u32 = build.trim().parse().unwrap_or(0);
+    println!("cargo:rustc-env=OT_BUILD_NUMBER={build}");
+    // A release names itself by its version number instead: the release
+    // workflow sets `OXIMESH_VERSION` to the tag (`v0.2.0` or `0.2.0`).
+    println!("cargo:rerun-if-env-changed=OXIMESH_VERSION");
+    let version = std::env::var("OXIMESH_VERSION").unwrap_or_default();
+    let version = version.trim().trim_start_matches('v');
+    let id = if version.is_empty() {
+        hash.as_str()
+    } else {
+        version
+    };
+    // Seven characters at most, as the commit (see above).
+    assert!(
+        id.len() <= 7 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'),
+        "OXIMESH_VERSION `{id}`: at most 7 characters after the `v`, digits, letters and dots"
+    );
+    println!("cargo:rustc-env=OT_VERSION_ID={id}");
 
     hardcoded_defaults::generate();
 }

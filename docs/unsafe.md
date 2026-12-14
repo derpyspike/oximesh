@@ -26,7 +26,7 @@ every site carries a `// SAFETY:` comment saying why it is sound.
 |---|---|
 | Calls into closed firmware | SoftDevice `sd_flash_*`, `sd_ble_gap_*`, `sd_temp_get`, `sd_power_*`; ESP ROM `rom_i2c_*` (temperature) |
 | Memory that survives a reset | crash record, boot phase, breadcrumbs, ESP hibernate/format/restore flags (`.uninit`) |
-| Registers by address | FICR/UICR (MCU facts), NVIC enable for the watchdog, TEMP, ESP forced download boot, stack painting, PSRAM self-test |
+| Registers by address | FICR/UICR (MCU facts), NVIC enable for the watchdog, TEMP, ESP forced download boot, stack painting, the nRF MPU stack guard, PSRAM self-test |
 | Node table over raw memory | `node_db::slots_in` / `from_raw`, `Send for NodeTable`, `place_for_good` in PSRAM, the zeroed NodeDB |
 | One-thread sharing | `Send for ThreadOnly` (`ext_flash.rs`): the external storage behind a `ThreadModeRawMutex`, so the radio and BLE tasks can read contacts from it (`ext-contacts`) |
 | Runtime glue | `HardFault`, the watchdog capture, the nRF critical section, interrupt markers |

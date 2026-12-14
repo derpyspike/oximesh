@@ -12,12 +12,13 @@
 use core::cell::RefCell;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use oximesh_proto::Codec;
 
 use critical_section::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use heapless::{Deque, String, Vec};
-use micropb::{MessageDecode, MessageEncode, PbEncoder};
+use micropb::PbEncoder;
 use oximesh_mesh::PacketHeader;
 use oximesh_proto::meshtastic::ModuleConfig_::MQTTConfig;
 use oximesh_proto::meshtastic::{
@@ -86,9 +87,31 @@ pub fn wanted() -> bool {
         && (config.map_reporting_enabled || any_channel(|s| s.uplink_enabled || s.downlink_enabled))
 }
 
-/// The direct client should be connected.
+/// The direct client should be connected. Never with `tls_enabled`:
+/// OxiMesh has no TLS, and a plain connection must not stand in for one.
 pub fn wants_direct_link() -> bool {
-    wanted() && !proxy()
+    wanted() && !proxy() && !config().tls_enabled
+}
+
+/// C++ `MQTT::isValidConfig`, without its test connection: the reason a
+/// config from the phone is refused, as C++'s error text.
+pub fn validate(config: &MQTTConfig) -> Result<(), &'static str> {
+    if config.enabled && !config.proxy_to_client_enabled {
+        if !cfg!(feature = "wifi") {
+            return Err("Invalid MQTT config: proxy_to_client_enabled must be enabled on nodes that do not have a network");
+        }
+        if config.tls_enabled {
+            // C++ on a board without TLS (OxiMesh has none).
+            return Err("Invalid MQTT config: tls_enabled unsupported on this node");
+        }
+    }
+    let default_port = if config.tls_enabled { 8883 } else { 1883 };
+    let (host, port) = split_host_port(&config.address, default_port);
+    let default_server = host.is_empty() || host == DEFAULT_SERVER;
+    if default_server && port != 1883 && port != 8883 {
+        return Err("Invalid MQTT config: default server address must not have a port specified");
+    }
+    Ok(())
 }
 
 fn any_channel(test: impl Fn(&oximesh_proto::meshtastic::ChannelSettings) -> bool) -> bool {
@@ -567,7 +590,7 @@ fn envelope(topic: String<64>, packet: MeshPacket, channel_id: &str) -> Option<P
     envelope.gateway_id = String::try_from(node_id(state::our_num()).as_str()).ok()?;
     let mut payload = Vec::new();
     envelope
-        .encode(&mut PbEncoder::new(oximesh_proto::BufWriter::new(
+        .encode_buf(&mut PbEncoder::new(oximesh_proto::BufWriter::new(
             &mut payload,
         )))
         .ok()?;
@@ -583,7 +606,7 @@ pub fn downlink(payload: &[u8]) -> Option<Vec<u8, 255>> {
         return None;
     }
     let mut envelope = ServiceEnvelope::default();
-    if envelope.decode_from_bytes(payload).is_err() || envelope.packet().is_none() {
+    if envelope.decode_slice(payload).is_err() || envelope.packet().is_none() {
         return None;
     }
     let channel_id = envelope.channel_id.as_str();
@@ -754,7 +777,7 @@ pub fn tick_map_report(now_ms: u32) {
         ..Data::default()
     };
     if report
-        .encode(&mut PbEncoder::new(oximesh_proto::BufWriter::new(
+        .encode_buf(&mut PbEncoder::new(oximesh_proto::BufWriter::new(
             &mut data.payload,
         )))
         .is_err()
@@ -779,6 +802,42 @@ pub fn tick_map_report(now_ms: u32) {
 mod tests {
     use super::*;
 
+    fn mqtt(address: &str, tls: bool, proxy: bool) -> MQTTConfig {
+        MQTTConfig {
+            enabled: true,
+            address: String::try_from(address).unwrap(),
+            tls_enabled: tls,
+            proxy_to_client_enabled: proxy,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn configs_are_refused_as_cpp_is_valid_config() {
+        // Through the phone (proxy) nothing about the network matters.
+        assert_eq!(validate(&mqtt("", true, true)), Ok(()));
+        // Direct: needs a network; TLS is never accepted (no TLS here).
+        let direct_tls = validate(&mqtt("broker.lan", true, false));
+        let direct_plain = validate(&mqtt("broker.lan", false, false));
+        if cfg!(feature = "wifi") {
+            assert!(direct_tls.unwrap_err().contains("tls_enabled unsupported"));
+            assert_eq!(direct_plain, Ok(()));
+        } else {
+            assert!(direct_plain
+                .unwrap_err()
+                .contains("proxy_to_client_enabled"));
+        }
+        // The default server only on its own ports.
+        assert!(validate(&mqtt("mqtt.meshtastic.org:1999", false, true))
+            .unwrap_err()
+            .contains("default server"));
+        assert_eq!(
+            validate(&mqtt("mqtt.meshtastic.org:8883", false, true)),
+            Ok(())
+        );
+        assert_eq!(validate(&mqtt("broker.lan:1999", false, true)), Ok(()));
+    }
+
     #[test]
     fn host_port_and_private_ranges_follow_cpp() {
         assert_eq!(split_host_port("pixie", 1883), ("pixie", 1883));
@@ -791,6 +850,6 @@ mod tests {
         assert!(!is_private([172, 32, 0, 1]));
         assert!(!is_private([127, 0, 0, 2]));
         assert!(!is_private([8, 8, 8, 8]));
-        assert_eq!(node_id(0x9ab8_bde4).as_str(), "!9ab8bde4");
+        assert_eq!(node_id(0x1b2c_3de4).as_str(), "!1b2c3de4");
     }
 }

@@ -22,7 +22,6 @@ use embedded_storage::nor_flash::NorFlash;
 use littlefs_rust::{
     BlockDevice, Config as LfsConfig, Error as LfsError, Filesystem, FilesystemMut,
 };
-use micropb::MessageEncode;
 #[cfg(feature = "ble-s140")]
 use nrf_softdevice::raw;
 use oximesh_node::admin_state;
@@ -983,7 +982,7 @@ impl Storage {
         self.read_bounded(paths::NEXUS_VAULT, buf)
     }
 
-    fn write_message<M: MessageEncode>(
+    fn write_message<M: oximesh_proto::Codec>(
         &mut self,
         path: &str,
         message: &M,
@@ -1010,7 +1009,7 @@ fn load_or_default<M, D, F>(
     created_defaults: &mut bool,
 ) -> Result<(M, bool), StorageError>
 where
-    M: Default + MessageEncode,
+    M: Default + oximesh_proto::Codec,
     D: Fn(&[u8], &mut M) -> Result<(), prefs::PrefsDecodeError>,
     F: Fn() -> M,
 {
@@ -1046,6 +1045,7 @@ pub async fn storage_task(mut storage: Storage) {
     oximesh_node::jencore::load(&mut storage.files());
     oximesh_node::jc_companion::load(&mut storage.files());
     oximesh_node::mc_companion::load(&mut storage.files());
+    state::note_storage_usage(&mut storage.files());
     loop {
         oximesh_node::breadcrumb::mark(oximesh_node::breadcrumb::Spot::StorageDone);
         let request = SAVE_REQUESTS.receive().await;
@@ -1112,6 +1112,13 @@ pub async fn storage_task(mut storage: Storage) {
                 }
                 Ok(())
             }
+            #[cfg(feature = "oxicore-repeater-admin")]
+            SaveRequest::JenCoreAdmin => {
+                if !oximesh_node::jc_admin::save(&mut storage.files()) {
+                    logln!("storage: remote admin passwords save failed");
+                }
+                Ok(())
+            }
             SaveRequest::MeshCoreAppChannels => {
                 if !oximesh_node::mc_companion::save(&mut storage.files()) {
                     logln!("storage: MeshCore app channels save failed");
@@ -1126,6 +1133,11 @@ pub async fn storage_task(mut storage: Storage) {
                 oximesh_node::nexus::deferred::run_file_jobs(&mut storage.files());
                 Ok(())
             }
+            #[cfg(feature = "xmodem")]
+            SaveRequest::Xmodem => {
+                state::run_xmodem(&mut storage.files());
+                Ok(())
+            }
             #[cfg(any(feature = "ble", feature = "ble-s140"))]
             SaveRequest::BleBonds => storage.save_ble_bonds(&state::ble_bonds()),
             SaveRequest::OxiBackup => write_oxi_backup(),
@@ -1138,6 +1150,7 @@ pub async fn storage_task(mut storage: Storage) {
                     "storage: saved {request:?} in {} ms",
                     started.elapsed().as_millis()
                 );
+                state::note_storage_usage(&mut storage.files());
                 // Saving works again.
                 oximesh_node::faults::clear(oximesh_node::faults::Subsystem::Saves);
             }

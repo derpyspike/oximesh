@@ -32,11 +32,38 @@ pub const SYNC_WORD: u16 = 0x1424;
 /// The SX126x hybrid receive word: hears 0x12 and 0x2B frames.
 pub const HYBRID_SYNC_WORD: u16 = 0x14B4;
 
+/// Our MeshCore secret as `/prefs/jencore_identity.bin` holds it: a 32-byte
+/// seed (C++ JenCore's format) or, after the MeshCore app imported one, a
+/// 64-byte private key, which C++ cannot read (Jenny, 2026-12-11).
+#[derive(Clone, Copy)]
+enum Secret {
+    Seed([u8; 32]),
+    Key([u8; 64]),
+}
+
+impl Secret {
+    fn identity(&self) -> Option<Identity> {
+        match self {
+            Secret::Seed(seed) => Identity::from_seed(seed),
+            Secret::Key(key) => Identity::from_private_key(key),
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Secret::Seed(seed) => seed,
+            Secret::Key(key) => key,
+        }
+    }
+}
+
 struct Live {
     /// Created on first use, never freed: in PSRAM on boards that have it.
     repeater: Option<&'static mut Repeater>,
     policy: Policy,
-    seed: Option<[u8; 32]>,
+    secret: Option<Secret>,
+    /// An imported key still to be written to the identity file.
+    secret_unsaved: bool,
     identity_requested: bool,
     /// C++ `hybridSyncEnabled`: on by default, not saved.
     hybrid: bool,
@@ -57,7 +84,8 @@ static LIVE: Mutex<RefCell<Live>> = Mutex::new(RefCell::new(Live {
         burners: [[0; policy::BURNER_LEN]; policy::BURNER_SLOTS],
         fake_fixed: [[0; policy::BURNER_LEN]; policy::BURNER_SLOTS],
     },
-    seed: None,
+    secret: None,
+    secret_unsaved: false,
     identity_requested: false,
     hybrid: true,
     next_local_advert: 0,
@@ -102,7 +130,7 @@ pub fn with<R>(f: impl FnOnce(&mut Repeater) -> R) -> R {
         repeater.regions = regions;
         repeater.policy = live.policy;
         if repeater.identity.is_none() {
-            repeater.identity = live.seed.as_ref().and_then(Identity::from_seed);
+            repeater.identity = live.secret.as_ref().and_then(Secret::identity);
         }
         f(repeater)
     })
@@ -170,10 +198,14 @@ pub fn load(files: &mut dyn Files) {
     if !BUILT {
         return;
     }
-    let mut seed = [0u8; 32];
-    let found = [IDENTITY_FILE, LEGACY_IDENTITY_FILE]
+    let mut buffer = [0u8; 64];
+    let secret = [IDENTITY_FILE, LEGACY_IDENTITY_FILE]
         .iter()
-        .any(|path| files.read(path, &mut seed) == Some(32));
+        .find_map(|path| match files.read(path, &mut buffer) {
+            Some(32) => Some(Secret::Seed(buffer[..32].try_into().ok()?)),
+            Some(64) => Some(Secret::Key(buffer)),
+            _ => None,
+        });
     let mut file = [0u8; POLICY_FILE_LEN];
     let policy = match files.read(POLICY_FILE, &mut file) {
         Some(POLICY_FILE_LEN) => decode_policy(&file),
@@ -185,13 +217,17 @@ pub fn load(files: &mut dyn Files) {
     };
     critical_section::with(|cs| {
         let mut live = LIVE.borrow(cs).borrow_mut();
-        if found {
-            live.seed = Some(seed);
+        if secret.is_some() {
+            live.secret = secret;
         }
         if let Some(policy) = policy {
             live.policy = policy;
         }
     });
+    #[cfg(feature = "oxicore-repeater-admin")]
+    crate::jc_admin::load(files);
+    #[cfg(feature = "oxicore-room-server")]
+    crate::jc_room::load(files);
 }
 
 fn decode_policy(file: &[u8; POLICY_FILE_LEN]) -> Option<Policy> {
@@ -231,12 +267,19 @@ pub fn ensure_identity(files: &mut dyn Files) {
     if !BUILT {
         return;
     }
-    let have = critical_section::with(|cs| {
-        LIVE.borrow(cs)
-            .borrow()
-            .seed
-            .is_some_and(|seed| Identity::from_seed(&seed).is_some())
+    let (have, unsaved) = critical_section::with(|cs| {
+        let live = LIVE.borrow(cs).borrow();
+        let have = live.secret.as_ref().and_then(Secret::identity).is_some();
+        (have, live.secret.filter(|_| live.secret_unsaved))
     });
+    if let Some(secret) = unsaved {
+        // An imported key (`IMPORT_PRIVATE_KEY`).
+        if files.write(IDENTITY_FILE, secret.bytes()) {
+            critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().secret_unsaved = false);
+        } else {
+            state::log(format_args!("jencore: could not save the imported key"));
+        }
+    }
     if have {
         return;
     }
@@ -255,10 +298,29 @@ pub fn ensure_identity(files: &mut dyn Files) {
                 "jencore: could not save {IDENTITY_FILE}, the key will change on reboot"
             ));
         }
-        critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().seed = Some(seed));
+        critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().secret = Some(Secret::Seed(seed)));
         state::log(format_args!("jencore: identity created"));
         return;
     }
+}
+
+/// Upstream `CMD_IMPORT_PRIVATE_KEY`: `key` (MeshCore's 64-byte form)
+/// becomes our identity at once and is saved; false when upstream's
+/// `validatePrivateKey` refuses it.
+pub fn import_key(key: &[u8; 64]) -> bool {
+    let Some(identity) = Identity::from_private_key(key) else {
+        return false;
+    };
+    critical_section::with(|cs| {
+        let mut live = LIVE.borrow(cs).borrow_mut();
+        live.secret = Some(Secret::Key(*key));
+        live.secret_unsaved = true;
+        if let Some(repeater) = live.repeater.as_deref_mut() {
+            repeater.identity = Some(identity);
+        }
+    });
+    state::request_save(state::SaveRequest::JenCoreIdentity);
+    true
 }
 
 /// C++ `refreshJenCoreAdvertSchedule`: the next automatic ADVERTs, one
@@ -482,6 +544,7 @@ pub fn handle_frame(
     crate::mc_companion::log_rx(frame, heard.snr, heard.rssi);
     // Regions gate forwarding only (the repeater checks them), as upstream:
     // our companion still sees a frame scoped to a region we don't repeat.
+    #[cfg(not(feature = "oxicore-repeater-admin"))]
     let for_us = crate::jc_companion::handle_frame(
         frame,
         crate::jc_companion::Signal {
@@ -491,10 +554,13 @@ pub fn handle_frame(
             coding_rate: heard.coding_rate.unwrap_or(0),
         },
     );
+    #[cfg(feature = "oxicore-repeater-admin")]
+    let for_us = admin_then_companion(frame, &info, heard);
     if info.payload_type == oximesh_meshcore::PayloadType::Trace {
         crate::nexus::jctrace::observe(frame, &info, heard);
         crate::mc_companion::trace_heard(frame, &info, heard.snr);
     }
+    crate::mc_companion::data_heard(frame, &info, heard.snr, heard.rssi);
     let now = state::now_ms();
     // Upstream's do-not-retransmit: a frame we decrypted as addressed to us
     // is not relayed.
@@ -515,15 +581,61 @@ pub fn handle_frame(
     true
 }
 
+/// Remote admin first (a login, a request, a client's path, an admin's
+/// command line), then the companion, which sees every frame but a command
+/// line: that is no chat text. True when the frame was for us.
+#[cfg(feature = "oxicore-repeater-admin")]
+#[inline(never)]
+fn admin_then_companion(
+    frame: &[u8],
+    info: &oximesh_meshcore::FrameInfo,
+    heard: &crate::nexus::jctrace::Heard,
+) -> bool {
+    let signal = crate::jc_companion::Signal {
+        snr: heard.snr,
+        rssi: heard.rssi,
+        frequency_error: heard.frequency_error,
+        coding_rate: heard.coding_rate.unwrap_or(0),
+    };
+    // The room has its own key: a frame for it is nobody else's.
+    #[cfg(feature = "oxicore-room-server")]
+    if crate::jc_room::handle_frame(frame, info, heard.snr, heard.rssi) {
+        return true;
+    }
+    let admin = crate::jc_admin::handle_frame(frame, info, heard.snr, heard.rssi);
+    if admin && info.payload_type == oximesh_meshcore::PayloadType::TextMessage {
+        crate::jc_companion::forward_raw(frame, &signal);
+        true
+    } else {
+        crate::jc_companion::handle_frame(frame, signal) || admin
+    }
+}
+
 /// C++ `queueJenCoreFrame`: one of our frames (discovery, trace, companion
 /// text), when JenCore is on and we may transmit. A used-up duty cycle does
 /// not refuse it: it waits in the queue, as upstream (review RT-09).
 pub fn queue_own(frame: &[u8]) -> bool {
+    queue_own_scoped(frame, repeater::OwnScope::Home)
+}
+
+/// [`queue_own`] for the MeshCore app's floods, with the scope it set.
+pub fn queue_own_scoped(frame: &[u8], scope: repeater::OwnScope) -> bool {
+    // What the node's app sends its own room never needs the radio.
+    #[cfg(feature = "oxicore-room-server")]
+    if enabled() && crate::jc_room::take_local(frame) {
+        return true;
+    }
+    queue_radio(frame, scope)
+}
+
+/// [`queue_own_scoped`] straight to the radio queue (the room's own frames
+/// come this way).
+pub(crate) fn queue_radio(frame: &[u8], scope: repeater::OwnScope) -> bool {
     if !enabled() || !state::tx_enabled() {
         return false;
     }
     let now = state::now_ms();
-    with(|repeater| repeater.queue_own_frame(frame, 0, now))
+    with(|repeater| repeater.queue_own_scoped(frame, scope, 0, now))
 }
 
 /// A companion contact whose key starts with `hash`.

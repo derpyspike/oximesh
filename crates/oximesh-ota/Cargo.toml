@@ -1,0 +1,16 @@
+[package]
+name = "oximesh-ota"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Signed firmware updates in checked blocks, over any transport (docs/ota-plan.md)"
+
+[dependencies]
+oximesh-crypto.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

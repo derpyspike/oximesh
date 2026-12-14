@@ -15,6 +15,9 @@ default = []
 log = []
 ble = []
 wifi = []
+# No board of the build keeps the telemetry or environment satellite NodeDB
+# (`[satellites]` 0 in board.toml): their load and save code is left out.
+no-metric-satellites = []
 # Node limits below the default 100.
 nodes-50 = ["oximesh-mesh/nodes-50"]
 nodes-60 = ["oximesh-mesh/nodes-60"]
@@ -34,11 +37,14 @@ module-environment-telemetry = []
 module-power-telemetry = []
 module-detection-sensor = []
 module-canned-message = []
-module-external-notification = []
+module-external-notification = ["dep:static_cell"]
 module-serial = []
 module-remote-hardware = []
 module-status-message = []
 module-mesh-beacon = []
+# Updates in checked blocks over the radio and the phone API
+# (`docs/ota-plan.md`). Needs A/B app slots: ESP32-S3 only.
+radio-ota = ["dep:oximesh-ota", "oximesh-nexus/radio-ota"]
 module-key-verification = []
 module-tak = []
 module-store-forward = []
@@ -54,11 +60,26 @@ persona-oxicore = ["oximesh-nexus/jencore"]
 # OxiCore contacts beyond the 32 in RAM, on the external flash's `sec`
 # partition (boards with QSPI flash: X1, Wio L1, XIAO kit).
 ext-contacts = ["persona-oxicore"]
+# The full MeshCore app: its repeater and room-server commands too (logging
+# in to other nodes, their status, telemetry and command line; about 8 KB
+# of nRF flash; docs/meshcore-app.md).
+mcapp-full = ["persona-oxicore"]
+# OxiCore repeater admin: people log in to this node as to a MeshCore
+# repeater (admin and guest logins, requests and a command line;
+# docs/oxicore-repeater-admin.md).
+oxicore-repeater-admin = ["persona-oxicore", "oximesh-nexus/jencore-admin"]
+# OxiCore room server: a MeshCore room on this node with an identity of
+# its own (docs/oxicore-room-server.md). Boards with PSRAM only.
+oxicore-room-server = ["oxicore-repeater-admin", "oximesh-nexus/jencore-room"]
 # OxiRNode: an RNode for Reticulum hosts (docs/rnode/). The firmware brings
 # the host link (BLE on nRF, TCP on ESP32).
 persona-rnode = ["oximesh-nexus/rnode"]
 # Nexus `G3` (Station G3) and leaving out `GPIO`: see oximesh-nexus.
 g3 = ["oximesh-nexus/g3"]
+tier = ["oximesh-nexus/tier"]
+# XModem file transfer with the phone app and the file list in the
+# handshake (C++ `xmodem.cpp`, `STATE_SEND_FILEMANIFEST`).
+xmodem = ["oximesh-store/xmodem", "oximesh-phone/xmodem"]
 # Super deep sleep commands and winter mode (ESP32).
 deep-sleep = ["oximesh-nexus/deep-sleep"]
 no-gpio = ["oximesh-nexus/no-gpio"]
@@ -85,12 +106,14 @@ oximesh-module.workspace = true
 oximesh-nexus.workspace = true
 oximesh-phone.workspace = true
 oximesh-persona.workspace = true
+oximesh-ota = { workspace = true, optional = true }
 oximesh-rnode.workspace = true
 oximesh-policy.workspace = true
 oximesh-proto.workspace = true
 oximesh-radio.workspace = true
 oximesh-store.workspace = true
 oximesh-time.workspace = true
+static_cell = { workspace = true, optional = true }
 
 [dev-dependencies]
 critical-section = { workspace = true, features = ["std"] }

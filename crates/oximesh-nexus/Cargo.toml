@@ -9,8 +9,14 @@ publish.workspace = true
 description = "Rust Nexus command layer"
 
 [features]
+# The `OTA` command (updates in checked blocks).
+radio-ota = []
 # The `JENCORE`/`JC` command (OxiCore).
 jencore = []
+# `JC ADMIN` / `JC GUEST`: OxiCore repeater admin (logins to this node).
+jencore-admin = ["jencore"]
+# `JC ROOM`: the OxiCore room server.
+jencore-room = ["jencore"]
 # The `JRNODE` command (OxiRNode).
 rnode = []
 # The `G3`/`FRONTEND` command: Station G3 only, as C++'s `#ifdef STATION_G3`.
@@ -20,6 +26,9 @@ g3 = []
 no-gpio = []
 # `SDS`, `BATSLEEP` and `WINTER`: boards that deep sleep (ESP32).
 deep-sleep = []
+# The `TIER` command: LR2021 boards only, as C++ `#if USE_LR2021` (about
+# 3 KB on the others, where it is an unknown command anyway).
+tier = []
 
 [dependencies]
 heapless.workspace = true

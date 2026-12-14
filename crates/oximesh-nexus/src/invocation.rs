@@ -196,15 +196,15 @@ mod tests {
 
         // C++ roots carry the slash; chat starting with a root word is no
         // command (review NX-06), and a suffix must follow the root directly.
-        assert!(parse("jentastic-device !9ab8bde4 FIREWALL").is_none());
+        assert!(parse("jentastic-device !1b2c3de4 FIREWALL").is_none());
         assert!(parse("nexus is down again").is_none());
         let spaced = parse("/nexus -local SETADSB ON").unwrap();
         assert_eq!(spaced.target, Target::Broadcast);
         assert_eq!(spaced.command, "-local");
 
-        let invocation = parse("/jentastic-device !9ab8bde4 FIREWALL").unwrap();
+        let invocation = parse("/jentastic-device !1b2c3de4 FIREWALL").unwrap();
         assert_eq!(invocation.root, Root::Jentastic);
-        assert_eq!(invocation.target, Target::Device(0x9ab8_bde4));
+        assert_eq!(invocation.target, Target::Device(0x1b2c_3de4));
         assert_eq!(invocation.command, "FIREWALL");
 
         let invocation = parse("/nexus-node JNT1 INFO").unwrap();

@@ -474,19 +474,19 @@ mod tests {
     fn nign_keeps_the_cpp_count_and_list() {
         let mut context = TestContext::default();
         assert_eq!(
-            run(NIGN, "/nexus-local NIGN ADD !43dcd467", &mut context).reply(),
-            "OM: !43dcd467 ADDED to ignores"
+            run(NIGN, "/nexus-local NIGN ADD !0a1b2c67", &mut context).reply(),
+            "OM: !0a1b2c67 ADDED to ignores"
         );
         assert_eq!(context.vault.u16(fields::NEXUS_IGNORE_COUNT), 1);
         let response = run(NIGN, "/nexus-local NIGN", &mut context);
         assert_eq!(response.reply(), "OM: Paging ignore list (1 nodes)...\n");
         assert_eq!(
             response.report_text(),
-            "OM OM Ignores:\n[0] !43dcd467 (Uxie)\n"
+            "OM OM Ignores:\n[0] !0a1b2c67 (Uxie)\n"
         );
         assert_eq!(
-            run(NIGN, "/nexus-local NIGN REM 43dcd467", &mut context).reply(),
-            "OM: !43dcd467 REMOVED"
+            run(NIGN, "/nexus-local NIGN REM 0a1b2c67", &mut context).reply(),
+            "OM: !0a1b2c67 REMOVED"
         );
         assert_eq!(context.vault.u16(fields::NEXUS_IGNORE_COUNT), 0);
         assert_eq!(strtoul("010", 0), 8);

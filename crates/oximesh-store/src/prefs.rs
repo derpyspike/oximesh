@@ -9,8 +9,9 @@
 //! path must be able to place them in a caller-owned buffer.
 
 use core::convert::Infallible;
+use oximesh_proto::Codec;
 
-use micropb::{DecodeError, MessageDecode, MessageEncode, PbEncoder, PbWrite};
+use micropb::{DecodeError, MessageEncode, PbEncoder, PbWrite};
 use oximesh_proto::meshtastic::{
     CannedMessageModuleConfig, ChannelFile, DeviceState, DeviceUIConfig, LocalConfig,
     LocalModuleConfig, NodeDatabase, RTTTLConfig,
@@ -22,14 +23,11 @@ use oximesh_proto::meshtastic::{
 /// [`Infallible`].
 pub type PrefsDecodeError = DecodeError<Infallible>;
 
-fn decode_into<M: MessageDecode + Default>(
-    bytes: &[u8],
-    out: &mut M,
-) -> Result<(), PrefsDecodeError> {
+fn decode_into<M: Codec + Default>(bytes: &[u8], out: &mut M) -> Result<(), PrefsDecodeError> {
     // Reset first: micropb merges into the target, and reusing a buffer after
     // a failed decode must not preserve fields from the previous attempt.
     *out = M::default();
-    out.decode_from_bytes(bytes)
+    out.decode_slice(bytes)
 }
 
 fn encode_into<M: MessageEncode, W: PbWrite>(value: &M, writer: W) -> Result<W, W::Error> {

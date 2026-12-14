@@ -14,10 +14,16 @@ agreed with Jenny on 2026-12-01.
   - BLE on ESP32 boards with `ble` and `persona-oxicore` (`ble_task.rs`):
     the Nordic UART service next to the Meshtastic one, same pairing, PIN
     and bond. One BLE connection at a time, so one app at a time.
-  - BLE on nRF52 (`ble_s140.rs`) only with the `meshcore-app` feature,
-    which is not in the release sets: with them the image is 912 bytes over
-    the 0x27000..0xEA000 app region (the command handling, about 9 KB, was
-    left out by the linker while nothing called it on nRF).
+  - BLE on nRF52 (`ble_s140.rs`) only with the `meshcore-app` feature. It
+    is not in the plain nRF images but in the `-oxicore` and
+    `-oxicore-rnode-all` ones of every nRF board (`[release.variant]` in
+    each `board.toml`). A plain release image does not advertise the
+    Nordic UART service, so MeshCore apps do not list the node at all
+    (Sniv, an X1 on the plain image, 2026-12-10). An image with OxiRNode
+    and no MeshCore app serves it to RNode hosts only, and only while
+    RNode BLE is on. It costs 19 to 21 KB of flash (measured at `1c86a65`
+    on the Wio and the ProMicro NiceRF LR2021); what each image has left
+    is in [`feature-support.md`](feature-support.md).
 - Test client: `tools/meshcore_app_probe.py <node-ip>` (standard library
   only).
 
@@ -89,7 +95,7 @@ Done:
 | 5, 6 | `GET`/`SET_DEVICE_TIME` | set only forward, as upstream |
 | 4, 30 | `GET_CONTACTS`, `GET_CONTACT_BY_KEY` | `since` filter on `lastmod` |
 | 9, 15 | `ADD_UPDATE_CONTACT`, `REMOVE_CONTACT` | the contact flags are kept (bit 0: favourite, the app's own, not Meshtastic's); a full list never evicts a favourite while another can go |
-| 13 | `RESET_PATH` | OK: OxiCore floods every message, no route is stored |
+| 13 | `RESET_PATH` | forgets the contact's learned path: the app's requests to it flood until it sends a path again |
 | 2 | `SEND_TXT_MSG` | plain text; the app's timestamp and attempt, so `SENT` and `SEND_CONFIRMED` carry upstream's ACK |
 | 3 | `SEND_CHANNEL_TXT_MSG` | on the app's channels, as `"<advert name>: text"` |
 | 10 | `SYNC_NEXT_MESSAGE` | |
@@ -103,11 +109,18 @@ Done:
 | 61 | `SET_PATH_HASH_MODE` | JenCore's path hash size (mode + 1 bytes, as `JC PATHSIZE`), saved with the vault |
 | 21, 43 | `SET`/`GET_TUNING_PARAMS` | `ERR_CODE_UNSUPPORTED_CMD` on purpose: the relay timing is ZephCore's adaptive one, not configurable yet (logged) |
 | 23 | `EXPORT_PRIVATE_KEY` | |
+| 24 | `IMPORT_PRIVATE_KEY` | upstream's `validatePrivateKey` (public key not 0x00/0xFF, a key exchange with upstream's test pair agrees and is not zero), else `ILLEGAL_ARG`; live at once (relay and contacts' secrets), saved as a 64-byte `/prefs/jencore_identity.bin`, which C++ JenCore cannot read (it reads the 32-byte seed) |
+| 25 | `SEND_RAW_DATA` | `RAW_CUSTOM` along the app's path (4 bytes at least); a flood path is `UNSUPPORTED_CMD`, as upstream |
+| 55 | `SEND_CONTROL_DATA` | first byte with bit 7 set: `CONTROL`, zero hop |
+| 54 | `SET_FLOOD_SCOPE_KEY` | as upstream, in RAM until reboot: mode 0 with a 16-byte key scopes the app's own floods (texts, channel texts) with that key; a shorter frame or an all-zero key goes back to the default scope (OxiCore's home region); mode 1 sends them unscoped. OxiCore's own floods and the Meshtastic bridge's keep the home region (Jenny, 2026-12-11) |
+| 65 | `SEND_RAW_PACKET` | a packet that parses goes out as it is; the priority byte is not used (OxiCore's queue has none per frame) |
+| 62 | `SEND_CHANNEL_DATA` | `GRP_DATA` on one of the app's channels, flooded (path length 0xFF) or along a path; `NOT_FOUND`, or `ILLEGAL_ARG` for data type 0, a bad path or more than 165 bytes |
+| 66 | `RUN_CLI_COMMAND` | a Nexus command line, run locally; the reply as upstream's CLI reply |
 | 19 | `REBOOT` | |
-| 20 | `GET_BATT_AND_STORAGE` | storage is reported as 0/0 kB (not measured yet) |
+| 20 | `GET_BATT_AND_STORAGE` | storage: the settings filesystem's kB used and total, measured by the storage task at boot and after each save |
 | 31, 32 | `GET`/`SET_CHANNEL` | 128-bit secrets, as upstream |
 | 40 | `GET_CUSTOM_VARS` | none (no sensor settings) |
-| 58, 59 | `SET`/`GET_AUTOADD_CONFIG` | kept in `/prefs/meshcore_app_settings.bin`; default what OxiCore always did (`0x03`, 0: chat nodes, oldest out when full, any hops). Applied: overwrite-oldest, the chat bit (with manual add), the hop limit. Repeater, room and sensor bits are kept but change nothing (OxiCore keeps chat contacts only) |
+| 58, 59 | `SET`/`GET_AUTOADD_CONFIG` | kept in `/prefs/meshcore_app_settings.bin`; default what OxiCore always did (`0x03`, 0: chat nodes, oldest out when full, any hops). Applied as upstream (2026-12-11): without manual add every kind of node is added; with it, only the kinds whose bit is set (0x02 chat, 0x04 repeater, 0x08 room server, 0x10 sensor); overwrite-oldest; the hop limit |
 | 38 | `SET_OTHER_PARAMS` | same file, reported in `SELF_INFO`. Applied: manual add (upstream: off adds every type, on only the auto-add types) and the advert location (shares only the `SET_ADVERT_LATLON` position, never GPS). Kept, not applied: telemetry modes (OxiCore answers no telemetry request) and multi ACKs (one ACK) |
 | 60 | `GET_ALLOWED_REPEAT_FREQ` | upstream's default table |
 | 64 | `GET_DEFAULT_FLOOD_SCOPE` | OxiCore's home region and its key (same derivation, `sha256("#name")[..16]`; our floods carry its code); none without regions |
@@ -116,7 +129,7 @@ Done:
 | 33–35 | `SIGN_START`, `SIGN_DATA`, `SIGN_FINISH` | up to 8 KiB, Ed25519 with OxiCore's key; the buffer is on the heap only between start and finish |
 | 36 | `SEND_TRACE_PATH` | a direct TRACE along the app's hashes; `SENT` with upstream's direct timeout |
 | 42 | `GET_ADVERT_PATH` | the last 16 ADVERTs' paths, in RAM (upstream's table) |
-| 56 | `GET_STATS` | core, radio, packets: OxiCore's MeshCore traffic; noise floor and receive errors are the whole radio's; error flags 0 |
+| 56 | `GET_STATS` | core, radio, packets: OxiCore's MeshCore traffic; noise floor and receive errors are the whole radio's; error flags as upstream: `ERR_EVENT_FULL` (the TX queue dropped a frame), `ERR_EVENT_STARTRX_TIMEOUT` (RX could not be armed), never cleared; `ERR_EVENT_CAD_TIMEOUT` never (OxiMesh retries channel access instead of giving up) |
 
 Pushes: `MSG_WAITING`, `SEND_CONFIRMED`, `ADVERT`/`NEW_ADVERT` (also for a
 node the auto-add rules left out, so the app can add it; on the Meshtastic
@@ -140,18 +153,53 @@ attempt 4 on, which rides at the tail) is answered `ERR_CODE_TABLE_FULL`,
 never cut. The app's own channel text is remembered, so a repeater's echo
 does not come back as incoming. `SELF_INFO` rounds the frequency to kHz.
 
-Not yet (answer `ERR_CODE_UNSUPPORTED_CMD`): `SEND_LOGIN`, `LOGOUT`,
-`HAS_CONNECTION`, `SEND_STATUS_REQ`, `SEND_TELEMETRY_REQ`,
-`SEND_BINARY_REQ`, `SEND_ANON_REQ`, `SEND_PATH_DISCOVERY_REQ`,
-`SEND_RAW_DATA`, `SEND_RAW_PACKET`, `SEND_CONTROL_DATA`,
-`SEND_CHANNEL_DATA`,
-`IMPORT_PRIVATE_KEY` (OxiCore keeps a seed, upstream a
-64-byte key),
-`SET_CUSTOM_VAR`, `SET_FLOOD_SCOPE_KEY`,
-`FACTORY_RESET`.
+Repeaters and room servers, as upstream (`BaseChatMesh`, Jenny's
+choices of 2026-12-11):
 
-Also not yet: repeaters and room servers as contacts (OxiCore's list holds
-chat contacts only), stored routes (direct sends). Location in our ADVERTs
+| Code | Command | What OxiMesh does |
+|---|---|---|
+| 26 | `SEND_LOGIN` | our time (a room server's: also its `sync_since`) and the password (15 bytes) as an `ANON_REQ`; `SENT` shows the server's key prefix. The answer: `LOGIN_SUCCESS` (permissions, and for new servers their time, ACL and firmware level) or `LOGIN_FAIL`; a keep-alive interval starts a session |
+| 28, 29 | `HAS_CONNECTION`, `LOGOUT` | the sessions (8 at once; upstream 16): a keep-alive `REQ` along the learned path every interval, the session gone after 2.5 intervals without the server (its ACK, a text or an answer); no keep-alive without a path |
+| 27 | `SEND_STATUS_REQ` | `REQ` get-status; `STATUS_RESPONSE`, matched by the key prefix as upstream |
+| 39 | `SEND_TELEMETRY_REQ` | a contact: `REQ` get-telemetry, `TELEMETRY_RESPONSE`; ourselves (no key): our battery voltage, Cayenne LPP |
+| 50 | `SEND_BINARY_REQ` | the app's request after the tag; `BINARY_RESPONSE` with the tag. Answers nobody waits for also come as `BINARY_RESPONSE` |
+| 57 | `SEND_ANON_REQ` | an `ANON_REQ`; a node that is no contact becomes one (no name, kind none, zero hop) |
+| 52 | `SEND_PATH_DISCOVERY_REQ` | a flooded telemetry request for base data; the answer (in a PATH) as `PATH_DISCOVERY_RESPONSE` with both paths. That path is not kept for the contact (upstream) |
+| 2 | `SEND_TXT_MSG` CLI data/command | the command line as a text datagram, no ACK expected (`SENT` with 0) |
+
+Requests go along the contact's learned path, else flood with the app's
+scope; text messages (and CLI command lines) always flood. Only the newest
+request's answer is matched, as upstream. Received: a room server's signed
+posts (with their author's key prefix, ACKed with our key; the contact's
+`sync_since` follows them, in RAM) and CLI replies, both to the MeshCore
+app only.
+
+These server commands are the feature `mcapp-full` (6.4 to 7.8 KB of nRF
+flash, measured 2026-12-12). It is in every ESP32-S3 image and in the nRF
+`-oxicore` and `-oxicore-rnode-all` images; an image built with
+`meshcore-app` alone answers them with `ERR_CODE_UNSUPPORTED_CMD`. Learned
+paths stay either way.
+
+Not yet (answer `ERR_CODE_UNSUPPORTED_CMD`): `SET_CUSTOM_VAR`,
+`FACTORY_RESET`. OxiCore does not answer other nodes' requests (status,
+telemetry) as a companion does; as a repeater does, it can: see
+[`oxicore-repeater-admin.md`](oxicore-repeater-admin.md).
+
+Received raw kinds, as upstream: a `RAW_CUSTOM` packet that reached us at
+the end of its direct path is pushed as `RAW_DATA` (once; SNR, RSSI, path
+byte `0xFF`), a zero-hop `CONTROL` packet with bit 7 set as `CONTROL_DATA`,
+both only while an app is connected.
+
+Contact kinds and paths (Jenny, 2026-12-11): every contact has its
+`ADV_TYPE_*` (chat, repeater, room server, sensor) from its ADVERT or from
+the app. Only chat contacts take texts from the Meshtastic side; repeaters
+still show there as before, room servers and sensors are the MeshCore
+app's only. A PATH a contact sends teaches its route (upstream
+`onContactPathRecv`): kept in RAM (64 paths) and in the contacts file,
+`PATH_UPDATED` pushed, shown in the app's contact record. It is used for
+the app's requests to that contact only; texts keep flooding.
+
+Not yet: `CHANNEL_DATA_RECV`. Location in our ADVERTs
 is done (`SET_ADVERT_LATLON` with `SET_OTHER_PARAMS`, above).
 
 ## Receiving, as upstream (review 2026-12-06)
@@ -180,12 +228,15 @@ was hidden from the companion too (C++ JenCore).
 ## Contacts file
 
 `/prefs/jencore_contacts.bin`, written at most once a day (and before a
-graceful reboot) when something changed. Version 2 (OxiMesh, 2026-12-02):
+graceful reboot) when something changed. Version 3 (OxiMesh, 2026-12-11):
 `MCC`, version, count, then per contact the 32-byte key, the 40-byte name,
-the app's contact flags, the ADVERT length and the ADVERT payload. 16
-contacts: favourites first, then the most recently used. C++'s version 1
-(key and name) still loads; C++ does not read version 2 (back up before
-going back to Nexus, as the README says).
+the app's contact flags, its `ADV_TYPE_*`, the learned path's length byte
+(`0xFF` for none) and its hashes, the ADVERT length and the ADVERT payload.
+16 contacts: favourites first, then the most recently used. Versions 2
+(no kind or path: chat, path unknown) and C++'s 1 (key and name) still
+load; C++ reads only version 1 (back up before going back to Nexus, as the
+README says). Contacts on external flash keep their kind (a spare byte of
+the record) but not their path.
 
 ## Contacts on external flash (`ext-contacts`)
 

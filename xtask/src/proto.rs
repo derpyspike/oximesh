@@ -74,6 +74,7 @@ pub fn generate() -> Result<(), Box<dyn Error>> {
 
     generator.compile_protos(&protos, &output)?;
 
+    outline_codecs(&output)?;
     prepend_generated_header(&output)?;
 
     println!(
@@ -188,11 +189,14 @@ const SKIPPED_UNUSED: &[&str] = &[
     ".meshtastic.Telemetry.host_metrics",
     ".meshtastic.Telemetry.traffic_management_stats",
     ".meshtastic.Telemetry.soil_water_metrics",
-    // Phone messages OxiMesh never sends.
+    // Phone messages OxiMesh never sends (it sends `clientNotification`
+    // warnings, but only plain, duplicated-key and low-entropy ones; and
+    // `fileInfo` in images with XModem).
     ".meshtastic.FromRadio.rebooted",
-    ".meshtastic.FromRadio.fileInfo",
-    ".meshtastic.FromRadio.clientNotification",
     ".meshtastic.FromRadio.lockdown_status",
+    ".meshtastic.ClientNotification.key_verification_number_inform",
+    ".meshtastic.ClientNotification.key_verification_number_request",
+    ".meshtastic.ClientNotification.key_verification_final",
 ];
 
 fn skip_unused(generator: &mut Generator) {
@@ -447,6 +451,69 @@ fn parse_int_size(value: &str, file: &Path, line: usize) -> Result<IntSize, Box<
         )
         .into()),
     }
+}
+
+/// Marks every message's `encode` and `decode` `#[inline(never)]`.
+///
+/// Without it LLVM inlines a sub-message's codec into every parent that
+/// holds it: LoRaConfig's decoder sat in both `Config` (admin) and
+/// `LocalConfig` (storage), every module config's in both `ModuleConfig`
+/// and `LocalModuleConfig`. One copy each: 10.7 KB on the X1 (2026-12-11);
+/// the extra call per message costs nothing measurable.
+fn outline_codecs(path: &Path) -> Result<(), Box<dyn Error>> {
+    let body = fs::read_to_string(path)?;
+    let mut out = String::with_capacity(body.len() + 64 * 1024);
+    // After an `impl` header, the next `fn decode<` / `fn encode<` line.
+    let mut pending: Option<&str> = None;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some(name) = trimmed
+            .strip_prefix("impl ::micropb::MessageDecode for ")
+            .and_then(|rest| rest.strip_suffix(" {\n"))
+        {
+            let indent = &line[..line.len() - trimmed.len()];
+            out.push_str(&codec_impl(indent, name));
+            pending = Some("fn decode<");
+        } else if trimmed.starts_with("impl ::micropb::MessageEncode for ") {
+            pending = Some("fn encode<");
+        } else if let Some(function) = pending {
+            if trimmed.starts_with(function) {
+                let indent = &line[..line.len() - trimmed.len()];
+                out.push_str(indent);
+                out.push_str("#[inline(never)]\n");
+                pending = None;
+            }
+        }
+        out.push_str(line);
+    }
+    fs::write(path, out)?;
+    Ok(())
+}
+
+/// `oximesh_proto::Codec` for one message: its codec compiled once, in
+/// oximesh-proto, whichever crate calls it.
+fn codec_impl(indent: &str, name: &str) -> String {
+    [
+        format!("impl crate::Codec for {name} {{"),
+        "    #[inline(never)]".to_owned(),
+        "    fn decode_slice(".to_owned(),
+        "        &mut self,".to_owned(),
+        "        bytes: &[u8],".to_owned(),
+        "    ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {".to_owned(),
+        "        ::micropb::MessageDecode::decode_from_bytes(self, bytes)".to_owned(),
+        "    }".to_owned(),
+        "    #[inline(never)]".to_owned(),
+        "    fn encode_buf(".to_owned(),
+        "        &self,".to_owned(),
+        "        encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,".to_owned(),
+        "    ) -> Result<(), ()> {".to_owned(),
+        "        ::micropb::MessageEncode::encode(self, encoder)".to_owned(),
+        "    }".to_owned(),
+        "}".to_owned(),
+    ]
+    .iter()
+    .map(|line| format!("{indent}{line}\n"))
+    .collect()
 }
 
 fn prepend_generated_header(path: &Path) -> Result<(), Box<dyn Error>> {

@@ -117,10 +117,24 @@ which lets host tests reproduce a wrap or a deadline exactly.
 - Both firmwares provide a heap: ESP32-S3 via `esp-alloc` (storage, Wi-Fi,
   BLE; it peaks at 121 of 136 KiB with Wi-Fi, so it cannot shrink), nRF52 via
   a 64 KiB `linked_list_allocator` heap (`oximesh-fw-nrf52/src/lib.rs`).
+  On ESP32-S3 boards with PSRAM the heap has a last, PSRAM region (an
+  eighth of the free PSRAM, at most 256 KiB; `oximesh-fw-esp32s3/src/heap.rs`):
+  esp-alloc serves the internal regions first, so PSRAM only takes a block
+  the fragmented internal heap cannot (Cherubi's `memory allocation of
+  2560 bytes failed` panics at the hourly NodeDB save, 2026-12-09). `RAM`
+  shows the internal heap and `MB:` its largest free block (now, and the
+  lowest seen). Atomics do not work in S3 PSRAM; nothing on the heap uses
+  them.
 - On the ESP32-S3 the main stack is whatever `.data`/`.bss` leave, so every
   static costs stack. `/nexus RAM` shows the stack high-water mark; the
   budget, the measurements and the patterns that wasted stack are in
   `docs/hardware-bringup.md` ("RAM and stack budget").
+- An overflow of the main stack faults instead of writing over the statics
+  below it: esp-hal's watchpoint on a guard word on the ESP32-S3, an MPU
+  region making the stack's lowest 256 bytes read-only on the nRF52
+  (`arm_stack_guard`). Only one frame larger than the guard can jump past
+  it. `cargo xtask stack --board <b>` gives the worst-case chain and the
+  margin.
 
 ## 5. Board abstraction
 

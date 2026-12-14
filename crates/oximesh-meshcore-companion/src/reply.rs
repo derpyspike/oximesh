@@ -250,6 +250,7 @@ pub fn contact_message(
     from_prefix: &[u8; 6],
     txt_type: u8,
     received: Received,
+    extra: &[u8],
     text: &[u8],
 ) -> Frame {
     let mut frame = if app_version >= 3 {
@@ -262,6 +263,8 @@ pub fn contact_message(
     put(&mut frame, from_prefix);
     put(&mut frame, &[received.path_len, txt_type]);
     put(&mut frame, &received.timestamp.to_le_bytes());
+    // A room server's post: its author's key prefix.
+    put(&mut frame, extra);
     put(&mut frame, text);
     frame
 }
@@ -354,6 +357,20 @@ pub fn push_log_rx(snr_q4: i8, rssi: i8, raw: &[u8]) -> Option<Frame> {
     let mut frame = frame(code::PUSH_CODE_LOG_RX_DATA);
     put(&mut frame, &[snr_q4 as u8, rssi as u8]);
     put(&mut frame, raw);
+    Some(frame)
+}
+
+/// Upstream `onRawDataRecv` (`RAW_DATA`) and `onControlDataRecv`
+/// (`CONTROL_DATA`): a received payload with its SNR (quarter dB), RSSI and
+/// a path byte (`0xFF` for raw data); `None` when it would not fit a frame
+/// (upstream drops it then).
+pub fn push_data(code: u8, snr_q4: i8, rssi: i8, path_len: u8, payload: &[u8]) -> Option<Frame> {
+    if payload.len() + 4 > MAX_FRAME_SIZE {
+        return None;
+    }
+    let mut frame = frame(code);
+    put(&mut frame, &[snr_q4 as u8, rssi as u8, path_len]);
+    put(&mut frame, payload);
     Some(frame)
 }
 
@@ -491,6 +508,51 @@ pub fn push_send_confirmed(ack: u32, round_trip_ms: u32) -> Frame {
     frame
 }
 
+/// A server's answer pushed to the app: `code`, a reserved 0, `head` (key
+/// prefix or tag), then the answer, cut to fit a frame.
+pub fn push_answer(code: u8, head: &[u8], answer: &[u8]) -> Frame {
+    let mut frame = frame(code);
+    put(&mut frame, &[0]);
+    put(&mut frame, head);
+    put(&mut frame, answer);
+    frame
+}
+
+/// `LOGIN_SUCCESS` (upstream `onContactResponse`): the permissions byte,
+/// the server's key prefix, and for a new-style answer its timestamp, ACL
+/// permissions and firmware level.
+pub fn push_login_success(permissions: u8, key: &[u8], newer: Option<(u32, u8, u8)>) -> Frame {
+    let mut frame = frame(code::PUSH_CODE_LOGIN_SUCCESS);
+    put(&mut frame, &[permissions]);
+    put(&mut frame, &key[..6]);
+    if let Some((tag, acl, firmware)) = newer {
+        put(&mut frame, &tag.to_le_bytes());
+        put(&mut frame, &[acl, firmware]);
+    }
+    frame
+}
+
+/// `PATH_DISCOVERY_RESPONSE`: the contact's route to it and the path the
+/// answer came along, each as a length byte and hashes.
+pub fn push_path_discovery(key: &[u8], out_path: (u8, &[u8]), in_path: (u8, &[u8])) -> Frame {
+    let mut frame = frame(code::PUSH_CODE_PATH_DISCOVERY_RESPONSE);
+    put(&mut frame, &[0]);
+    put(&mut frame, &key[..6]);
+    put(&mut frame, &[out_path.0]);
+    put(&mut frame, out_path.1);
+    put(&mut frame, &[in_path.0]);
+    put(&mut frame, in_path.1);
+    frame
+}
+
+/// `PATH_UPDATED`: a contact's route changed (upstream
+/// `onContactPathUpdated`).
+pub fn push_path_updated(key: &[u8; PUB_KEY_SIZE]) -> Frame {
+    let mut frame = frame(code::PUSH_CODE_PATH_UPDATED);
+    put(&mut frame, key);
+    frame
+}
+
 /// `PUSH_CODE_ADVERT`: a known contact advertised again.
 pub fn push_advert(key: &[u8; PUB_KEY_SIZE]) -> Frame {
     let mut frame = frame(code::PUSH_CODE_ADVERT);
@@ -615,12 +677,12 @@ mod tests {
             path_len: 2,
             timestamp: 1000,
         };
-        let v3 = contact_message(3, &[1, 2, 3, 4, 5, 6], 0, received, b"hi");
+        let v3 = contact_message(3, &[1, 2, 3, 4, 5, 6], 0, received, &[], b"hi");
         assert_eq!(
             v3.as_slice(),
             &[16, 0xF6, 0, 0, 1, 2, 3, 4, 5, 6, 2, 0, 0xE8, 3, 0, 0, b'h', b'i']
         );
-        let old = contact_message(2, &[1, 2, 3, 4, 5, 6], 0, received, b"hi");
+        let old = contact_message(2, &[1, 2, 3, 4, 5, 6], 0, received, &[], b"hi");
         assert_eq!(old[0], 7);
         assert_eq!(old.len(), v3.len() - 3);
         let channel = channel_message(3, 1, received, b"Eevee: hi");

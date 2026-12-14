@@ -10,9 +10,10 @@
 
 use core::convert::Infallible;
 use oximesh_proto::BufWriter;
+use oximesh_proto::Codec;
 
 use heapless::Vec;
-use micropb::{DecodeError, MessageDecode, MessageEncode, PbEncoder};
+use micropb::{DecodeError, PbEncoder};
 use oximesh_crypto::{ChannelKey, CryptoError, PkiIdentity, PKI_OVERHEAD};
 use oximesh_proto::meshtastic::Data;
 
@@ -60,7 +61,8 @@ pub fn encode_frame(
 ) -> Result<usize, FrameError> {
     let mut buffer = Vec::<u8, MAX_RADIO_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
-    data.encode(&mut encoder).map_err(|_| FrameError::Encode)?;
+    data.encode_buf(&mut encoder)
+        .map_err(|_| FrameError::Encode)?;
     let mut encrypted = buffer;
 
     let total = HEADER_LEN + encrypted.len();
@@ -95,7 +97,8 @@ pub fn encode_frame_pki(
 ) -> Result<usize, FrameError> {
     let mut buffer = Vec::<u8, MAX_RADIO_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
-    data.encode(&mut encoder).map_err(|_| FrameError::Encode)?;
+    data.encode_buf(&mut encoder)
+        .map_err(|_| FrameError::Encode)?;
     let plain = buffer;
 
     let total = HEADER_LEN + plain.len() + PKI_OVERHEAD;
@@ -146,7 +149,7 @@ pub fn decode_frame_pki(
     )?;
 
     let mut data = Data::default();
-    data.decode_from_bytes(&plain[..plain_len])
+    data.decode_slice(&plain[..plain_len])
         .map_err(FrameError::Decode)?;
 
     Ok((header, data))
@@ -198,7 +201,7 @@ pub fn decode_frame(frame: &[u8], key: &ChannelKey) -> Result<(PacketHeader, Dat
     );
 
     let mut data = Data::default();
-    data.decode_from_bytes(&plain[..payload_len])
+    data.decode_slice(&plain[..payload_len])
         .map_err(FrameError::Decode)?;
 
     Ok((header, data))

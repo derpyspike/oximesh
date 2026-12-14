@@ -65,10 +65,20 @@ const fn spare(len: usize) -> usize {
 /// Meshtastic TCP phone API port.
 pub const PHONE_API_PORT: u16 = 4403;
 
-/// Sockets: DHCP, DNS, phone API (two, see [`TakeOver`]), OTA, MQTT, (with
-/// the RNode persona) two for KISS and (with OxiCore) two for the MeshCore
-/// app.
-static RESOURCES: StaticCell<StackResources<10>> = StaticCell::new();
+/// Sockets: DHCP, DNS, NTP, phone API (two, see [`TakeOver`]), OTA, MQTT,
+/// (with the RNode persona) two for KISS and (with OxiCore) two for the
+/// MeshCore app. A slot is internal RAM, so a build has only its own.
+const SOCKETS: usize =
+    7 + if cfg!(feature = "persona-rnode") {
+        2
+    } else {
+        0
+    } + if cfg!(feature = "persona-oxicore") {
+        2
+    } else {
+        0
+    };
+static RESOURCES: StaticCell<StackResources<SOCKETS>> = StaticCell::new();
 
 /// Two sockets on one port, so a client that connects while another is
 /// served takes its place, as upstream MeshCore's `SerialWifiInterface`
@@ -395,9 +405,90 @@ async fn server_after_dhcp(stack: Stack<'static>) {
     #[cfg(not(feature = "persona-rnode"))]
     let services = join3(phone_server(stack), ota_server(stack), mqtt_client(stack));
     #[cfg(feature = "persona-oxicore")]
-    let _ = join(services, meshcore_app_server(stack)).await;
+    let _ = join3(services, ntp_client(stack), meshcore_app_server(stack)).await;
     #[cfg(not(feature = "persona-oxicore"))]
-    let _ = services.await;
+    let _ = join(services, ntp_client(stack)).await;
+}
+
+/// C++ asks the NTP server again 12 hours after an answer.
+const NTP_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// C++ looks every 5 minutes until it has an answer.
+const NTP_RETRY: Duration = Duration::from_secs(5 * 60);
+
+/// One try: the name lookup, the request and the wait for the answer.
+const NTP_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Sets the clock from the configured NTP server (C++ `reconnectWiFi`):
+/// once the network is up, then every 12 hours. Without it a node that
+/// reboots with only Wi-Fi has no time until a phone connects. No server
+/// name in the config means no NTP.
+async fn ntp_client(stack: Stack<'static>) -> ! {
+    loop {
+        let server = state::config()
+            .network()
+            .map(|network| network.ntp_server.clone())
+            .unwrap_or_default();
+        let answer = if server.is_empty() {
+            None
+        } else {
+            with_timeout(NTP_TIMEOUT, ntp_time(stack, server.as_str()))
+                .await
+                .ok()
+                .flatten()
+        };
+        let wait = match answer {
+            Some(epoch) => {
+                state::set_epoch_seconds(epoch);
+                crate::logln!("ntp: clock set from {} ({epoch})", server.as_str());
+                NTP_INTERVAL
+            }
+            None => {
+                if !server.is_empty() {
+                    crate::logln!("ntp: no answer from {}", server.as_str());
+                }
+                NTP_RETRY
+            }
+        };
+        Timer::after(wait).await;
+    }
+}
+
+/// Asks `server` once and waits for its answer. `None` when the name does
+/// not resolve or the request cannot go out.
+async fn ntp_time(stack: Stack<'static>, server: &str) -> Option<u32> {
+    use embassy_net::udp::{PacketMetadata, UdpSocket};
+    use oximesh_node::ntp;
+
+    let address = *stack
+        .dns_query(server, embassy_net::dns::DnsQueryType::A)
+        .await
+        .ok()?
+        .first()?;
+    let mut rx_meta = [PacketMetadata::EMPTY; 1];
+    let mut tx_meta = [PacketMetadata::EMPTY; 1];
+    // An answer with extension fields still fits; a longer one is dropped.
+    let mut rx = [0u8; 2 * ntp::PACKET_LEN];
+    let mut tx = [0u8; ntp::PACKET_LEN];
+    let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx, &mut tx_meta, &mut tx);
+    socket.bind(0).ok()?;
+
+    let mut nonce = [0u8; 8];
+    state::random_bytes(&mut nonce);
+    let nonce = u64::from_le_bytes(nonce);
+    socket
+        .send_to(&ntp::request(nonce), (address, ntp::PORT))
+        .await
+        .ok()?;
+    loop {
+        // Anything else that arrives on the port is not the answer: wait on.
+        let epoch = socket
+            .recv_from_with(|answer, _| ntp::epoch_seconds(answer, nonce))
+            .await;
+        if epoch.is_some() {
+            return epoch;
+        }
+    }
 }
 
 /// The MeshCore companion port (upstream `TCP_PORT`).
@@ -989,6 +1080,17 @@ async fn serve_session(socket: &mut TcpSocket<'_>) -> Result<(), ()> {
             }
             Either::Second(PhoneEvent::Log(text)) => {
                 if session.push_log(text.as_str()) {
+                    drain(&mut session, socket).await?;
+                }
+            }
+            Either::Second(PhoneEvent::Notice(notice)) => {
+                if session.push_notification(notice) {
+                    drain(&mut session, socket).await?;
+                }
+            }
+            #[cfg(feature = "xmodem")]
+            Either::Second(PhoneEvent::Xmodem(packet)) => {
+                if session.push_xmodem(packet) {
                     drain(&mut session, socket).await?;
                 }
             }

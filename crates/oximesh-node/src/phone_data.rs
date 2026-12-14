@@ -245,6 +245,16 @@ impl PhoneDataSource for FirmwareData {
 
     fn fill_region_presets(&mut self, _out: &mut LoRaRegionPresetMap) {}
 
+    #[cfg(feature = "xmodem")]
+    fn file_info(&mut self, index: usize, out: &mut oximesh_proto::meshtastic::FileInfo) -> bool {
+        let Some((name, size)) = state::manifest_entry(index) else {
+            return false;
+        };
+        out.file_name = heapless::String::try_from(name.as_str()).unwrap_or_default();
+        out.size_bytes = size;
+        true
+    }
+
     fn mqtt_proxy_message(&mut self) -> Option<oximesh_proto::meshtastic::MqttClientProxyMessage> {
         crate::mqtt::take_proxy_message()
     }

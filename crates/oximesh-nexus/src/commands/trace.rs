@@ -156,10 +156,10 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TR Uxie"),
-            "OM: Starting trace to !43dcd467..."
+            "OM: Starting trace to !0a1b2c67..."
         );
         assert_eq!(
-            run(&mut context, "/nexus-local TRACE !43dcd467"),
+            run(&mut context, "/nexus-local TRACE !0a1b2c67"),
             "OM: Trace busy. Try again."
         );
         context.tracing = false;
@@ -187,7 +187,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TRACESF 9 Uxie"),
-            "OM: Starting trace to !43dcd467 on SF9..."
+            "OM: Starting trace to !0a1b2c67 on SF9..."
         );
         // Without TIER: the main syncword and the configured power.
         assert_eq!(

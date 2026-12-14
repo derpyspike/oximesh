@@ -32,7 +32,7 @@ checked against source, not docs. [`TODO.md`](../TODO.md) stays the fine-grained
   and command output (OM text layout), not the C++ code structure.
 - **Out of scope unless decided otherwise:** the private-build commands that
   exist only on Nexus HEAD (`NexusModule_private.*`: ROLEMASK, BAROSPOOF,
-  TRACESPOOF, BURNER, SNRO, TIMING, INJECT, FAKEPOS, RELAYSPOOF, FAKEHW). The
+  TRACESPOOF, BURNER, SNRO, TIMING, INJECT, FAKEPOS, RELAYSPOOF). The
   133 commits on HEAD past `v2.8.202` are otherwise the unsquashed history of
   the same features, so they add nothing else to scope.
 
@@ -64,7 +64,7 @@ Sizes are rough relative effort: **S** about a day, **M** a few days,
 | Nexus console | 178 commands / 281 names (2026-11-28), about 171 of the 177 C++ primary commands; framework (roots, `-local`, OM paging, signed jittered replies) HW |
 | JenCore/OxiCore | Relay (flood/direct, regions, discovery, TRACE/PING, signed ADVERTs), hybrid receive, companion (`JC:` channel texts and DMs, contacts, delivery reports, `jc_*` phone fields) and the `JC` commands; checked on air against C++ on the V3 (2026-11-29). Not yet run on an nRF52; with TIER the MeshCore tier's frames come and go on its side SF (2026-12-01, not on air yet). Raw tunnel (JRAW) both ways since `40f3386` (2026-12-02). Sending needs a valid time, as C++ |
 | Storage | ESP `/prefs` and `/nexus.bin` drop-in both ways (HW); nRF converts the C++ LittleFS v1 image one-way (HW on the Wio); `/oximesh.bin` for OxiMesh-only settings; JenCore files not used yet; backups and BLE bonds in OxiMesh formats (below) |
-| Hybrid/TIER | The C++ `MultiSFConfig` table and the full `TIER` command, stored in the vault as C++ (2026-11-28); classifier exists; no LR2021 driver, so nothing steers the radio yet |
+| Hybrid/TIER | The C++ `MultiSFConfig` table and the full `TIER` command, stored in the vault as C++ (2026-11-28); the LR2021 driver with side detectors steers the radio (2026-12-01, row below); RX/TX and `TIER MADRID` on hardware on Delcatty, a CutreTech LR2021 (b66a6fd, 2026-12-07). Hybrid RX `0x14B4` on SX1262 is on whenever OxiCore is built in |
 | Boards | V3 and Wio HW (both with a 50-node NodeDB, as their Nexus builds); V4, XIAO S3, ProMicro build only |
 
 ## Phase 0: groundwork
@@ -112,7 +112,7 @@ on nRF the conversion is one-way.
 | HopScaling, Zero-Hop auto masks, TrafficManagement | M | Zero-Hop is complete (manual and auto masks, 2026-11-28); HopScaling and TrafficManagement are not built. |
 | Encrypted packet forwarding to the phone (`radio_task.rs:1736` "not implemented yet") | M | Also needed by Nexus FEATURES `FORWARD_OPAQUE_TO_PHONE`. |
 | Traceroute: append our hop when relaying PKI traceroutes; test a C++-started traceroute | S | |
-| Remote admin: verify against a node that trusts our key; lockdown; admin-key rotation | M | Code exists with host tests only. |
+| Meshtastic remote admin: verify against a node that trusts our key; lockdown; admin-key rotation | M | Code exists with host tests only. |
 | Telemetry: environment and power on nRF; check BME280/INA219 values on V3 | M | Device telemetry broadcast is HW. Remote requests (device, LocalStats, environment, power) are answered since 2026-11-28, with the C++ multi-hop broadcast gate. |
 | Position: ESP32 GPS (V4, XIAO); smart-position movement thresholds | M | nRF GPS is HW. |
 | NeighborInfo: receive side, graph, phone exposure | M | TX is done. |
@@ -120,7 +120,7 @@ on nRF the conversion is one-way.
 | KeyVerification: the full interactive flow | M | Only the NodeDB flag today. |
 | StoreForward, Waypoint, CannedMessage (input/UI), Serial module, DetectionSensor, RemoteHardware | M each | Decide per module later: implement or no-op (see below). |
 | MQTT (with Nexus override modes 0/1/2) | done | 2026-11-28: C++ `MQTT.cpp` behaviour (this fork has no JSON), direct client over ESP32 Wi-Fi and the phone client proxy on every board, map reports, plus the OxiMesh RAW gateway. HW: proxy end to end; direct connects to Pixie. Open: confirm direct uplink on Pixie, TLS, traceroute re-encrypt before uplink. The HTTP web server is out (no-op). |
-| Screen timeout on nRF; sleep/power management; VOLT hibernate/wake | M | ESP has the opt-in timeout; VOLT belongs with Phase 3 automation. |
+| Sleep/power management on nRF; VOLT hibernate/wake | M | The screen timeout is on both platforms; VOLT belongs with Phase 3 automation. |
 | RX_ALL noise airtime (background RSSI, CAD busy time) | M | |
 
 ### Explicit no-ops
@@ -184,9 +184,9 @@ deferred.
 | Item | Size | Notes |
 |---|---|---|
 | **TIER config and command (all boards):** the full C++ surface (`STATUS`, `MAIN`, `SIDE`, `TX`, `TXCHANNEL`, `APPLY`, `MADRID`, `CAT`, `EU868`, `OFF`), `validateMultiSF`, stored as `multiSFConfig` + `tier_channels` in `/nexus.bin` (vault v73) | M | **Done 2026-11-28** (radio actions wait for the LR2021 driver). On a board without an LR2021, C++ does not compile `TIER` at all (`#if USE_LR2021`) and answers `JT: Unknown command 'TIER STATUS'` (seen on the C++ V3); we do the same but keep the stored config. |
-| **LR2021 driver and multi-SF RX** (main + 3 side detectors, frame tier from the detector, raw TX on the right SF/syncword) | XL | **Done 2026-12-01, not yet on hardware** (Jenny: the whole TIER system at once). Radio: the LR2021 kind in our `lora-phy` takes up to 3 side detectors with RadioLib's checks (0x0224/0x0225) and writes them after every SetRx as Nexus `startReceive` does (parked while the main SF is at or above a side SF); GetLoraPacketStatus names the detector. While TIER is on: the main detector listens with the table's main sync word (`effectiveMainSyncword`); a frame's detector picks its protocol (Meshtastic, RNode persona, JenCore/MeshCore; shared tiers by content, DOUBLESHARED drops Meshtastic); `rx_sf_tier` carries the detector as the tier; Meshtastic (our frames and relays) goes out on the channel's tier (TXCHANNEL, TX slot, first Meshtastic side) with its sync word and power; replies to a request (want_response/ACK to us, or `/nexus`) go back on its tier; JenCore and persona frames on the tier carrying their protocol; RX and TX air time at the real SF, per SF for `CHUTIL`; `TEXTSF`/`TEXTCSF`; a MADRID-style preset with bridges turns JenCore on. Not ported: the RNode engine's BRIDGE mode (OxiMesh's RNode is a persona without modes, and not in the X1 build). C++'s 301 CAD-handoff re-arm is not needed: the radio loop re-arms RX on every pass. Bench: Seeed SenseCAP Mesh-Tracker-X1 (ADR 0005). |
+| **LR2021 driver and multi-SF RX** (main + 3 side detectors, frame tier from the detector, raw TX on the right SF/syncword) | XL | **Done 2026-12-01; on hardware since 2026-12-07** (Delcatty, CutreTech LR2021: RX/TX and `TIER MADRID`; Jenny: the whole TIER system at once). Radio: the LR2021 kind in our `lora-phy` takes up to 3 side detectors with RadioLib's checks (0x0224/0x0225) and writes them after every SetRx as Nexus `startReceive` does (parked while the main SF is at or above a side SF); GetLoraPacketStatus names the detector. While TIER is on: the main detector listens with the table's main sync word (`effectiveMainSyncword`); a frame's detector picks its protocol (Meshtastic, RNode persona, JenCore/MeshCore; shared tiers by content, DOUBLESHARED drops Meshtastic); `rx_sf_tier` carries the detector as the tier; Meshtastic (our frames and relays) goes out on the channel's tier (TXCHANNEL, TX slot, first Meshtastic side) with its sync word and power; replies to a request (want_response/ACK to us, or `/nexus`) go back on its tier; JenCore and persona frames on the tier carrying their protocol; RX and TX air time at the real SF, per SF for `CHUTIL`; `TEXTSF`/`TEXTCSF`; a MADRID-style preset with bridges turns JenCore on. Not ported: the RNode engine's BRIDGE mode (OxiMesh's RNode is a persona without modes, and not in the X1 build). C++'s 301 CAD-handoff re-arm is not needed: the radio loop re-arms RX on every pass. Bench: Seeed SenseCAP Mesh-Tracker-X1 (ADR 0005). |
 | Drop the SX1262 slot rotation idea | S | C++ has no TIER on SX1262, and a single demodulator rotating SF would miss frames. SX1262 keeps what C++ has instead: per-protocol TX syncword (done: persona frames carry their own link) and the hybrid RX syncword `0x14B4`. Done: `HybridScheduler`/`TierTable` (and `next_rx`) were removed when TIER moved to the vault (2026-11-28). |
-| **Hybrid RX `0x14B4` on SX1262** | S | **In scope.** `MeshtasticRadio::set_hybrid_sync` (`oximesh-radio-sx126x`) exists but has no caller, so RX stays on `0x24B4` and MeshCore frames are not heard. C++ keeps hybrid RX on whenever JenCore or RNode hybrid sync is compiled in (`hybridSyncEnabled = true`). Turn it on when the OxiCore or RNode persona is active, and test reception of both protocols on V3. |
+| **Hybrid RX `0x14B4` on SX1262** | S | **Done.** With OxiCore built in the radio listens on `0x14B4` (`jencore::rx_link`, `JC HYBRID ON/OFF`, on by default), as C++ `hybridSyncEnabled`. Measured on the Wio (2026-12-04): it decodes RNode at SF5 and SF8 and MeshCore at SF8 as well as the exact `0x1424`. A build without OxiCore stays on `0x24B4`. |
 | **OxiRNode completion:** modes OFF/BRIDGE/STANDALONE, BLE NUS on ESP and nRF (second peripheral link on nRF), host backpressure, hardware test on TCP 7633 | L | **In scope.** |
 | microReticulum transport node (ESP32-S3 + PSRAM) | XL | Deferred. No LXMF in C++ either. |
 | JenWAN LoRaWAN Class A (OTAA/ABP, 8 regions, CayenneLPP, `/jenwan.bin`) | XL | Deferred. Phase 1 still keeps `/jenwan.bin` untouched. |

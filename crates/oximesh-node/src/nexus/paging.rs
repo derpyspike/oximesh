@@ -8,6 +8,8 @@
 
 use core::cell::RefCell;
 
+use crate::slot::Slot;
+
 use critical_section::Mutex;
 use heapless::String;
 use oximesh_nexus::{commands, CommandTable, Origin, Response};
@@ -33,7 +35,7 @@ struct Continuation {
     due_ms: u32,
 }
 
-static PAGING: Mutex<RefCell<Option<Continuation>>> = Mutex::new(RefCell::new(None));
+static PAGING: Mutex<RefCell<Slot<Continuation>>> = Mutex::new(RefCell::new(Slot::new()));
 
 /// After a response was sent: when its report did not fit, remembers how
 /// to send the rest. `sent_after_ms` is when the last page of this window
@@ -62,7 +64,7 @@ pub fn start(text: &str, origin: Origin, route: Route, response: &Response, sent
         page: 0,
         due_ms: state::now_ms().wrapping_add(sent_after_ms + jitter_ms + PAGE_GAP_MS),
     };
-    critical_section::with(|cs| *PAGING.borrow(cs).borrow_mut() = Some(continuation));
+    critical_section::with(|cs| PAGING.borrow(cs).borrow_mut().set(continuation));
 }
 
 /// After the phone session queued the first `sent` pages of a local
@@ -99,7 +101,7 @@ pub fn start_phone(
         page: sent,
         due_ms: state::now_ms().wrapping_add(PHONE_PAGE_GAP_MS),
     };
-    critical_section::with(|cs| *PAGING.borrow(cs).borrow_mut() = Some(continuation));
+    critical_section::with(|cs| PAGING.borrow(cs).borrow_mut().set(continuation));
 }
 
 /// When the next window of a long report is due, renders and sends it.
@@ -153,7 +155,7 @@ pub fn tick(now: u32) {
                     let mut next = next;
                     next.page += 1;
                     next.due_ms = now.wrapping_add(PHONE_PAGE_GAP_MS);
-                    critical_section::with(|cs| *PAGING.borrow(cs).borrow_mut() = Some(next));
+                    critical_section::with(|cs| PAGING.borrow(cs).borrow_mut().set(next));
                 }
                 // This window is out: on to the next one, if any.
                 None => start(&next.text, next.origin, next.route, &response, 0),

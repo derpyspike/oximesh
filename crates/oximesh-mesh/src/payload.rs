@@ -7,9 +7,10 @@
 
 use core::convert::Infallible;
 use oximesh_proto::BufWriter;
+use oximesh_proto::Codec;
 
 use heapless::Vec;
-use micropb::{MessageDecode, MessageEncode, PbEncoder};
+use micropb::PbEncoder;
 use oximesh_crypto::{xeddsa_sign, xeddsa_verify, PkiIdentity, XEDDSA_SIGNATURE_LEN};
 use oximesh_proto::meshtastic::{
     AdminMessage, Data, NeighborInfo, PortNum, Position, RouteDiscovery, Routing, Routing_,
@@ -97,7 +98,7 @@ pub fn signed_data_fits(data: &Data) -> bool {
     unsigned.mut_xeddsa_signature().clear();
     let mut buffer = Vec::<u8, { crate::frame::MAX_RADIO_PAYLOAD }>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
-    unsigned.encode(&mut encoder).is_ok()
+    unsigned.encode_buf(&mut encoder).is_ok()
         && buffer.len() + SIGNATURE_FIELD <= crate::frame::MAX_RADIO_PAYLOAD
 }
 
@@ -164,7 +165,7 @@ pub enum PayloadError {
 pub fn encode_user(user: &User, out: &mut Data) -> Result<(), PayloadError> {
     let mut buffer = Vec::<u8, MAX_DATA_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
-    user.encode(&mut encoder)
+    user.encode_buf(&mut encoder)
         .map_err(|_| PayloadError::Encode)?;
     let bytes = buffer;
 
@@ -182,7 +183,7 @@ pub fn decode_user(data: &Data) -> Result<User, PayloadError> {
     }
 
     let mut user = User::default();
-    user.decode_from_bytes(data.payload.as_slice())
+    user.decode_slice(data.payload.as_slice())
         .map_err(|_: micropb::DecodeError<Infallible>| PayloadError::Decode)?;
     Ok(user)
 }
@@ -205,7 +206,7 @@ pub fn encode_routing(routing: &Routing, out: &mut Data) -> Result<(), PayloadEr
     let mut buffer = Vec::<u8, MAX_DATA_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
     routing
-        .encode(&mut encoder)
+        .encode_buf(&mut encoder)
         .map_err(|_| PayloadError::Encode)?;
     let bytes = buffer;
 
@@ -224,7 +225,7 @@ pub fn decode_routing(data: &Data) -> Result<Routing, PayloadError> {
 
     let mut routing = Routing::default();
     routing
-        .decode_from_bytes(data.payload.as_slice())
+        .decode_slice(data.payload.as_slice())
         .map_err(|_: micropb::DecodeError<Infallible>| PayloadError::Decode)?;
     Ok(routing)
 }
@@ -234,7 +235,7 @@ pub fn encode_admin(message: &AdminMessage, out: &mut Data) -> Result<(), Payloa
     let mut buffer = Vec::<u8, MAX_DATA_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
     message
-        .encode(&mut encoder)
+        .encode_buf(&mut encoder)
         .map_err(|_| PayloadError::Encode)?;
     let bytes = buffer;
 
@@ -253,7 +254,7 @@ pub fn decode_admin(data: &Data) -> Result<AdminMessage, PayloadError> {
 
     let mut message = AdminMessage::default();
     message
-        .decode_from_bytes(data.payload.as_slice())
+        .decode_slice(data.payload.as_slice())
         .map_err(|_: micropb::DecodeError<Infallible>| PayloadError::Decode)?;
     Ok(message)
 }
@@ -266,7 +267,7 @@ pub fn decode_route_discovery(data: &Data) -> Result<RouteDiscovery, PayloadErro
 
     let mut route = RouteDiscovery::default();
     route
-        .decode_from_bytes(data.payload.as_slice())
+        .decode_slice(data.payload.as_slice())
         .map_err(|_: micropb::DecodeError<Infallible>| PayloadError::Decode)?;
     Ok(route)
 }
@@ -276,7 +277,7 @@ pub fn encode_route_discovery(route: &RouteDiscovery, out: &mut Data) -> Result<
     let mut buffer = Vec::<u8, MAX_DATA_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
     route
-        .encode(&mut encoder)
+        .encode_buf(&mut encoder)
         .map_err(|_| PayloadError::Encode)?;
     let bytes = buffer;
 
@@ -360,7 +361,22 @@ pub fn decode_status_message(data: &Data) -> Result<StatusMessage, PayloadError>
     decode_module(PortNum::NodeStatusApp, data)
 }
 
-fn encode_module<M: MessageEncode>(
+/// Encodes a `MESH_BEACON_APP` payload.
+pub fn encode_mesh_beacon(
+    beacon: &oximesh_proto::meshtastic::MeshBeacon,
+    out: &mut Data,
+) -> Result<(), PayloadError> {
+    encode_module(PortNum::MeshBeaconApp, beacon, out)
+}
+
+/// Decodes a `MESH_BEACON_APP` payload.
+pub fn decode_mesh_beacon(
+    data: &Data,
+) -> Result<oximesh_proto::meshtastic::MeshBeacon, PayloadError> {
+    decode_module(PortNum::MeshBeaconApp, data)
+}
+
+fn encode_module<M: Codec>(
     portnum: PortNum,
     message: &M,
     out: &mut Data,
@@ -368,7 +384,7 @@ fn encode_module<M: MessageEncode>(
     let mut buffer = Vec::<u8, MAX_DATA_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
     message
-        .encode(&mut encoder)
+        .encode_buf(&mut encoder)
         .map_err(|_| PayloadError::Encode)?;
     let bytes = buffer;
 
@@ -379,17 +395,14 @@ fn encode_module<M: MessageEncode>(
         .map_err(|_| PayloadError::TooLarge)
 }
 
-fn decode_module<M: MessageDecode + Default>(
-    portnum: PortNum,
-    data: &Data,
-) -> Result<M, PayloadError> {
+fn decode_module<M: Codec + Default>(portnum: PortNum, data: &Data) -> Result<M, PayloadError> {
     if data.portnum != portnum {
         return Err(PayloadError::WrongPort);
     }
 
     let mut message = M::default();
     message
-        .decode_from_bytes(data.payload.as_slice())
+        .decode_slice(data.payload.as_slice())
         .map_err(|_: micropb::DecodeError<Infallible>| PayloadError::Decode)?;
     Ok(message)
 }

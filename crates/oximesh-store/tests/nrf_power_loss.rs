@@ -313,7 +313,7 @@ fn a_reset_at_any_step_never_loses_both_the_store_and_the_backup() {
     fn backup_page(sequence: u32) -> Vec<u8> {
         let backup = Backup::from_settings(
             sequence,
-            0x5858_D79F,
+            0x3D4E_5F9F,
             &User::default(),
             &LocalConfig::default(),
             &ChannelFile::default(),

@@ -11,9 +11,11 @@
 #![forbid(unsafe_code)]
 #![no_std]
 
+pub mod admin;
 pub mod companion;
 pub mod policy;
 pub mod repeater;
+pub mod room;
 
 /// Maximum path bytes accepted by MeshCore.
 pub const MAX_PATH_BYTES: usize = 64;

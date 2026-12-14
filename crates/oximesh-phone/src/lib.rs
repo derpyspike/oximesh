@@ -20,9 +20,9 @@
 pub mod api;
 
 pub use api::{
-    encode_from_radio, encode_from_radio_raw, PhoneApi, PhoneDataSource, PhoneError, ToRadioEvent,
-    PHONE_CHANNELS, PHONE_CONFIGS, PHONE_MODULE_CONFIGS, PHONE_PACKET_QUEUE,
-    SPECIAL_NONCE_ONLY_CONFIG, SPECIAL_NONCE_ONLY_NODES,
+    encode_from_radio, encode_from_radio_raw, Notification, NotificationKind, PhoneApi,
+    PhoneDataSource, PhoneError, ToRadioEvent, PHONE_CHANNELS, PHONE_CONFIGS, PHONE_MODULE_CONFIGS,
+    PHONE_PACKET_QUEUE, SPECIAL_NONCE_ONLY_CONFIG, SPECIAL_NONCE_ONLY_NODES,
 };
 
 use oximesh_proto::MAX_PHONE_MESSAGE;

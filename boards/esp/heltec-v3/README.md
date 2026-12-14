@@ -5,7 +5,7 @@ SSD1306 128×64 OLED · Wi-Fi and BLE (NimBLE).
 
 - **Pins from:** Nexus `variants/esp32s3/heltec_v3/variant.h`.
 - **Status:** main development board; built by default and tested on
-  hardware (Jenny's "Machop🐱", `!9ab8bde4`).
+  hardware (Jenny's "Machop🐱", `!1b2c3de4`).
 - **Build:** `./build-oximesh.sh jenny --targets heltec-v3`.
 - **Flash:** `espflash write-bin 0x10000 <app.bin>` over USB, or Wi-Fi OTA
   through the unified OTA loader (see `docs/`).

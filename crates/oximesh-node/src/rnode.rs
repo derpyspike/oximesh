@@ -17,6 +17,9 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(feature = "persona-rnode")]
 use critical_section::Mutex;
+
+#[cfg(feature = "persona-rnode")]
+use crate::slot::Slot;
 #[cfg(feature = "persona-rnode")]
 use embassy_futures::select::{select, Either};
 #[cfg(feature = "persona-rnode")]
@@ -149,7 +152,7 @@ impl HostOutput {
 pub static OUTPUT: HostOutput = HostOutput::new();
 
 #[cfg(feature = "persona-rnode")]
-static HOST: Mutex<RefCell<Option<Host>>> = Mutex::new(RefCell::new(None));
+static HOST: Mutex<RefCell<Slot<Host>>> = Mutex::new(RefCell::new(Slot::new()));
 #[cfg(feature = "persona-rnode")]
 static CONNECTED: AtomicBool = AtomicBool::new(false);
 /// STANDALONE in force: the radio runs on the host's settings.
@@ -308,7 +311,7 @@ pub fn retry_reload() {
 /// Sets what the device answers about itself. Called once at boot.
 #[cfg(feature = "persona-rnode")]
 pub fn init(device: Device) {
-    critical_section::with(|cs| *HOST.borrow(cs).borrow_mut() = Some(Host::new(device)));
+    critical_section::with(|cs| HOST.borrow(cs).borrow_mut().set(Host::new(device)));
 }
 
 /// A host connected: the parser starts clean, the radio is off for it.

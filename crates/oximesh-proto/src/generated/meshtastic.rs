@@ -292,7 +292,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ChannelSettings {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ChannelSettings {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -494,6 +511,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -707,7 +725,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ModuleSettings {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ModuleSettings {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -778,6 +813,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -931,7 +967,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Channel {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Channel {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -1027,6 +1080,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -1736,7 +1790,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DeviceUIConfig {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DeviceUIConfig {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -2197,6 +2268,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -2790,7 +2862,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeFilter {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeFilter {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -2973,6 +3062,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -3207,7 +3297,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeHighlight {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeHighlight {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -3344,6 +3451,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -3502,7 +3610,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for GeoPoint {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for GeoPoint {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -3596,6 +3721,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -3755,7 +3881,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Map {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Map {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -3845,6 +3988,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -4834,7 +4978,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for FieldMetadata {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for FieldMetadata {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -5111,6 +5272,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -5578,7 +5740,24 @@ pub mod r#meshtastic {
         pub r#payload_variant: ::core::option::Option<Config_::PayloadVariant>,
     }
     impl Config {}
+    impl crate::Codec for Config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -5924,6 +6103,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -6402,7 +6582,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for DeviceConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for DeviceConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -6709,6 +6906,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -7468,7 +7666,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for PositionConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for PositionConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -7796,6 +8011,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -8352,7 +8568,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for PowerConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for PowerConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -8584,6 +8817,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -9033,7 +9267,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for NetworkConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for NetworkConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -9278,6 +9529,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -9538,7 +9790,24 @@ pub mod r#meshtastic {
                     self
                 }
             }
+            impl crate::Codec for IpV4Config {
+                #[inline(never)]
+                fn decode_slice(
+                    &mut self,
+                    bytes: &[u8],
+                ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                    ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+                }
+                #[inline(never)]
+                fn encode_buf(
+                    &self,
+                    encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+                ) -> Result<(), ()> {
+                    ::micropb::MessageEncode::encode(self, encoder)
+                }
+            }
             impl ::micropb::MessageDecode for IpV4Config {
+                #[inline(never)]
                 fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                     &mut self,
                     decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -9655,6 +9924,7 @@ pub mod r#meshtastic {
                     }
                     ::core::result::Result::Ok(max_size)
                 };
+                #[inline(never)]
                 fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                     &self,
                     encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -10219,7 +10489,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for DisplayConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for DisplayConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -10583,6 +10870,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -11567,7 +11855,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for LoRaConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for LoRaConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -12072,6 +12377,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -12790,7 +13096,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for BluetoothConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for BluetoothConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -12887,6 +13210,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -13184,7 +13508,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for SecurityConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for SecurityConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -13395,6 +13736,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -13572,7 +13914,24 @@ pub mod r#meshtastic {
         #[derive(Debug, Default, PartialEq, Clone, Copy)]
         pub struct SessionkeyConfig {}
         impl SessionkeyConfig {}
+        impl crate::Codec for SessionkeyConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for SessionkeyConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -13597,6 +13956,7 @@ pub mod r#meshtastic {
                 let mut max_size = 0;
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -13826,7 +14186,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DeviceConnectionStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DeviceConnectionStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -13939,6 +14316,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -14233,7 +14611,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for WifiConnectionStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for WifiConnectionStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -14323,6 +14718,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -14477,7 +14873,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for EthernetConnectionStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for EthernetConnectionStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -14524,6 +14937,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -14695,7 +15109,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NetworkConnectionStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NetworkConnectionStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -14812,6 +15243,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -14959,7 +15391,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for BluetoothConnectionStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for BluetoothConnectionStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -15053,6 +15502,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -15162,7 +15612,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SerialConnectionStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SerialConnectionStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -15233,6 +15700,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -15449,7 +15917,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for TAKPacket {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for TAKPacket {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -15664,6 +16149,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -16223,7 +16709,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for GeoChat {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for GeoChat {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -16419,6 +16922,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -16768,7 +17272,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Group {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Group {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -16841,6 +17362,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -16913,7 +17435,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Status {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Status {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -16961,6 +17500,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -17051,7 +17591,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Contact {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Contact {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -17116,6 +17673,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -17289,7 +17847,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for PLI {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for PLI {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -17429,6 +18004,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -17740,7 +18316,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for AircraftTrack {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for AircraftTrack {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -17954,6 +18547,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -18159,7 +18753,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for CotGeoPoint {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for CotGeoPoint {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -18230,6 +18841,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -18706,7 +19318,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DrawnShape {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DrawnShape {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -19170,6 +19799,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -19805,7 +20435,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Marker {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Marker {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -20005,6 +20652,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -20431,7 +21079,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for RangeAndBearing {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for RangeAndBearing {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -20613,6 +21278,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -20895,7 +21561,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Route {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Route {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -21066,6 +21749,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -21300,7 +21984,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for Link {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for Link {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -21410,6 +22111,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -22480,7 +23182,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for CasevacReport {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for CasevacReport {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -23236,6 +23955,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -23973,7 +24693,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ZMistEntry {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ZMistEntry {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -24118,6 +24855,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -24306,7 +25044,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for EmergencyAlert {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for EmergencyAlert {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -24397,6 +25152,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -24663,7 +25419,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for TaskRequest {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for TaskRequest {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -24820,6 +25593,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -25098,7 +25872,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for TAKEnvironment {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for TAKEnvironment {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -25192,6 +25983,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -25503,7 +26295,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SensorFov {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SensorFov {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -25710,6 +26519,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -26040,7 +26850,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for TakTalkMessage {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for TakTalkMessage {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -26148,6 +26975,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -26316,7 +27144,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for TakTalkRoomData {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for TakTalkRoomData {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -26428,6 +27273,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -26516,7 +27362,24 @@ pub mod r#meshtastic {
         pub r#dest_callsign: ::heapless::Vec<::heapless::String<32>, 16>,
     }
     impl Marti {}
+    impl crate::Codec for Marti {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Marti {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -26568,6 +27431,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -27403,7 +28267,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for TAKPacketV2 {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for TAKPacketV2 {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -28401,6 +29282,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -29824,7 +30706,24 @@ pub mod r#meshtastic {
         pub r#payload_variant: ::core::option::Option<ModuleConfig_::PayloadVariant>,
     }
     impl ModuleConfig {}
+    impl crate::Codec for ModuleConfig {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ModuleConfig {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -30405,6 +31304,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -30992,7 +31892,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for MQTTConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for MQTTConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -31257,6 +32174,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -31547,7 +32465,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for MapReportSettings {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for MapReportSettings {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -31641,6 +32576,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -31753,7 +32689,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for RemoteHardwareConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for RemoteHardwareConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -31853,6 +32806,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -31991,7 +32945,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for NeighborInfoConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for NeighborInfoConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -32085,6 +33056,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -32362,7 +33334,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for DetectionSensorConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for DetectionSensorConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -32571,6 +33560,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -32926,7 +33916,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for AudioConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for AudioConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -33115,6 +34122,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -33385,7 +34393,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for PaxcounterConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for PaxcounterConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -33502,6 +34527,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -33714,7 +34740,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for TrafficManagementConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for TrafficManagementConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -33854,6 +34897,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -34144,7 +35188,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for SerialConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for SerialConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -34359,6 +35420,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -34997,7 +36059,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for ExternalNotificationConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for ExternalNotificationConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -35367,6 +36446,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -35732,7 +36812,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for StoreForwardConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for StoreForwardConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -35895,6 +36992,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -36095,7 +37193,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for RangeTestConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for RangeTestConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -36212,6 +37327,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -36671,7 +37787,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for TelemetryConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for TelemetryConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -37041,6 +38174,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -37569,7 +38703,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for CannedMessageConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for CannedMessageConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -37853,6 +39004,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -38208,7 +39360,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for AmbientLightingConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for AmbientLightingConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -38348,6 +39517,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -38461,7 +39631,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for StatusMessageConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for StatusMessageConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -38506,6 +39693,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -38879,7 +40067,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for MeshBeaconConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for MeshBeaconConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -39092,6 +40297,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -39439,7 +40645,24 @@ pub mod r#meshtastic {
                     self
                 }
             }
+            impl crate::Codec for BroadcastTarget {
+                #[inline(never)]
+                fn decode_slice(
+                    &mut self,
+                    bytes: &[u8],
+                ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                    ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+                }
+                #[inline(never)]
+                fn encode_buf(
+                    &self,
+                    encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+                ) -> Result<(), ()> {
+                    ::micropb::MessageEncode::encode(self, encoder)
+                }
+            }
             impl ::micropb::MessageDecode for BroadcastTarget {
+                #[inline(never)]
                 fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                     &mut self,
                     decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -39560,6 +40783,7 @@ pub mod r#meshtastic {
                     }
                     ::core::result::Result::Ok(max_size)
                 };
+                #[inline(never)]
                 fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                     &self,
                     encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -39920,7 +41144,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for TAKConfig {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for TAKConfig {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -39997,6 +41238,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -40175,7 +41417,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for RemoteHardwarePin {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for RemoteHardwarePin {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -40269,6 +41528,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -40882,7 +42142,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DeviceMetrics {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DeviceMetrics {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -41012,6 +42289,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -43111,7 +44389,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for EnvironmentMetrics {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for EnvironmentMetrics {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -44010,6 +45305,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -46255,7 +47551,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SoilWaterMetrics {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SoilWaterMetrics {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -46595,6 +47908,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -47912,7 +49226,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for PowerMetrics {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for PowerMetrics {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -48273,6 +49604,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -50060,7 +51392,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for AirQualityMetrics {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for AirQualityMetrics {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -50631,6 +51980,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -51993,7 +53343,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LocalStats {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LocalStats {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -52363,6 +53730,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -52753,7 +54121,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for TrafficManagementStats {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for TrafficManagementStats {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -52939,6 +54324,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -53190,7 +54576,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for HealthMetrics {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for HealthMetrics {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -53278,6 +54681,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -53723,7 +55127,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for HostMetrics {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for HostMetrics {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -53949,6 +55370,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -54194,7 +55616,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Telemetry {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Telemetry {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -54377,6 +55816,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -54538,7 +55978,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Nau7802Config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Nau7802Config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -54609,6 +56066,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -54681,7 +56139,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for AS3935State {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for AS3935State {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -54729,6 +56204,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -54983,7 +56459,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SEN5XState {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SEN5XState {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -55140,6 +56633,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -55541,7 +57035,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SEN6XState {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SEN6XState {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -55698,6 +57209,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -56226,7 +57738,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for XModem {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for XModem {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -56343,6 +57872,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -57229,7 +58759,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Position {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Position {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -57775,6 +59322,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -58662,7 +60210,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for User {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for User {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -58883,6 +60448,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -59067,7 +60633,24 @@ pub mod r#meshtastic {
         pub r#snr_back: ::heapless::Vec<i8, 8>,
     }
     impl RouteDiscovery {}
+    impl crate::Codec for RouteDiscovery {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for RouteDiscovery {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -59220,6 +60803,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -59385,7 +60969,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Routing {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Routing {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -59536,6 +61137,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -60042,7 +61644,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Data {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Data {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -60289,6 +61908,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -60551,7 +62171,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for KeyVerification {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for KeyVerification {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -60639,6 +62276,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -60956,7 +62594,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for StoreForwardPlusPlus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for StoreForwardPlusPlus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -61202,6 +62857,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -61664,7 +63320,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for RemoteShell {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for RemoteShell {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -61919,6 +63592,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -62235,7 +63909,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for BoundingBox {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for BoundingBox {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -62352,6 +64043,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -62836,7 +64528,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Waypoint {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Waypoint {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -63149,6 +64858,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -63445,7 +65155,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for StatusMessage {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for StatusMessage {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -63490,6 +65217,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -63578,7 +65306,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for MqttClientProxyMessage {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for MqttClientProxyMessage {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -63719,6 +65464,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -64659,7 +66405,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for MeshPacket {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for MeshPacket {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -65404,6 +67167,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -66732,7 +68496,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeInfo {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeInfo {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -67096,6 +68877,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -67603,7 +69385,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for MyNodeInfo {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for MyNodeInfo {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -67786,6 +69585,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -68001,7 +69801,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LogRecord {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LogRecord {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -68115,6 +69932,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -68341,7 +70159,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for QueueStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for QueueStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -68458,6 +70293,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -68562,7 +70398,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for FromRadio {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for FromRadio {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -68796,6 +70649,42 @@ pub mod r#meshtastic {
                         };
                         decoder.decode_submessage_delimited(mut_ref)?;
                     }
+                    15u32 => {
+                        let mut_ref = loop {
+                            if let ::core::option::Option::Some(variant) = &mut self
+                                .r#payload_variant
+                            {
+                                if let FromRadio_::PayloadVariant::FileInfo(variant) = &mut *variant {
+                                    break &mut *variant;
+                                }
+                            }
+                            self.r#payload_variant = ::core::option::Option::Some(
+                                FromRadio_::PayloadVariant::FileInfo(
+                                    ::core::default::Default::default(),
+                                ),
+                            );
+                        };
+                        decoder.decode_submessage_delimited(mut_ref)?;
+                    }
+                    16u32 => {
+                        let mut_ref = loop {
+                            if let ::core::option::Option::Some(variant) = &mut self
+                                .r#payload_variant
+                            {
+                                if let FromRadio_::PayloadVariant::ClientNotification(
+                                    variant,
+                                ) = &mut *variant {
+                                    break &mut *variant;
+                                }
+                            }
+                            self.r#payload_variant = ::core::option::Option::Some(
+                                FromRadio_::PayloadVariant::ClientNotification(
+                                    ::core::default::Default::default(),
+                                ),
+                            );
+                        };
+                        decoder.decode_submessage_delimited(mut_ref)?;
+                    }
                     17u32 => {
                         let mut_ref = loop {
                             if let ::core::option::Option::Some(variant) = &mut self
@@ -69022,6 +70911,34 @@ pub mod r#meshtastic {
                     }
                 }
                 match ::micropb::const_map!(
+                    ::micropb::const_map!(< FileInfo as ::micropb::MessageEncode >
+                    ::MAX_SIZE, | size | ::micropb::size::sizeof_len_record(size)), |
+                    size | size + 1usize
+                ) {
+                    ::core::result::Result::Ok(size) => {
+                        if size > max_size {
+                            max_size = size;
+                        }
+                    }
+                    ::core::result::Result::Err(err) => {
+                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
+                    }
+                }
+                match ::micropb::const_map!(
+                    ::micropb::const_map!(< ClientNotification as
+                    ::micropb::MessageEncode > ::MAX_SIZE, | size |
+                    ::micropb::size::sizeof_len_record(size)), | size | size + 2usize
+                ) {
+                    ::core::result::Result::Ok(size) => {
+                        if size > max_size {
+                            max_size = size;
+                        }
+                    }
+                    ::core::result::Result::Err(err) => {
+                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
+                    }
+                }
+                match ::micropb::const_map!(
                     ::micropb::const_map!(< DeviceUIConfig as ::micropb::MessageEncode >
                     ::MAX_SIZE, | size | ::micropb::size::sizeof_len_record(size)), |
                     size | size + 2usize
@@ -69060,6 +70977,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -69132,6 +71050,16 @@ pub mod r#meshtastic {
                     FromRadio_::PayloadVariant::MqttClientProxyMessage(val_ref) => {
                         let val_ref = &*val_ref;
                         encoder.encode_varint32(114u32)?;
+                        val_ref.encode_len_delimited(encoder)?;
+                    }
+                    FromRadio_::PayloadVariant::FileInfo(val_ref) => {
+                        let val_ref = &*val_ref;
+                        encoder.encode_varint32(122u32)?;
+                        val_ref.encode_len_delimited(encoder)?;
+                    }
+                    FromRadio_::PayloadVariant::ClientNotification(val_ref) => {
+                        let val_ref = &*val_ref;
+                        encoder.encode_varint32(130u32)?;
                         val_ref.encode_len_delimited(encoder)?;
                     }
                     FromRadio_::PayloadVariant::DeviceuiConfig(val_ref) => {
@@ -69251,6 +71179,22 @@ pub mod r#meshtastic {
                                     val_ref.compute_size(),
                                 );
                     }
+                    FromRadio_::PayloadVariant::FileInfo(val_ref) => {
+                        let val_ref = &*val_ref;
+                        size
+                            += 1usize
+                                + ::micropb::size::sizeof_len_record(
+                                    val_ref.compute_size(),
+                                );
+                    }
+                    FromRadio_::PayloadVariant::ClientNotification(val_ref) => {
+                        let val_ref = &*val_ref;
+                        size
+                            += 2usize
+                                + ::micropb::size::sizeof_len_record(
+                                    val_ref.compute_size(),
+                                );
+                    }
                     FromRadio_::PayloadVariant::DeviceuiConfig(val_ref) => {
                         let val_ref = &*val_ref;
                         size
@@ -69319,6 +71263,12 @@ pub mod r#meshtastic {
             ///
             /// MQTT Client Proxy Message (device sending to client / phone for publishing to MQTT)
             MqttClientProxyMessage(super::MqttClientProxyMessage),
+            ///
+            /// File system manifest messages
+            FileInfo(super::FileInfo),
+            ///
+            /// Notification message to the client
+            ClientNotification(super::ClientNotification),
             ///
             /// Persistent data for device-ui
             DeviceuiConfig(super::DeviceUIConfig),
@@ -69480,7 +71430,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LockdownStatus {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LockdownStatus {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -69620,6 +71587,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -69907,7 +71875,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ClientNotification {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ClientNotification {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -69967,63 +71952,6 @@ pub mod r#meshtastic {
                             decoder
                                 .decode_string(mut_ref, ::micropb::Presence::Implicit)?;
                         };
-                    }
-                    11u32 => {
-                        let mut_ref = loop {
-                            if let ::core::option::Option::Some(variant) = &mut self
-                                .r#payload_variant
-                            {
-                                if let ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
-                                    variant,
-                                ) = &mut *variant {
-                                    break &mut *variant;
-                                }
-                            }
-                            self.r#payload_variant = ::core::option::Option::Some(
-                                ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
-                                    ::core::default::Default::default(),
-                                ),
-                            );
-                        };
-                        decoder.decode_submessage_delimited(mut_ref)?;
-                    }
-                    12u32 => {
-                        let mut_ref = loop {
-                            if let ::core::option::Option::Some(variant) = &mut self
-                                .r#payload_variant
-                            {
-                                if let ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
-                                    variant,
-                                ) = &mut *variant {
-                                    break &mut *variant;
-                                }
-                            }
-                            self.r#payload_variant = ::core::option::Option::Some(
-                                ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
-                                    ::core::default::Default::default(),
-                                ),
-                            );
-                        };
-                        decoder.decode_submessage_delimited(mut_ref)?;
-                    }
-                    13u32 => {
-                        let mut_ref = loop {
-                            if let ::core::option::Option::Some(variant) = &mut self
-                                .r#payload_variant
-                            {
-                                if let ClientNotification_::PayloadVariant::KeyVerificationFinal(
-                                    variant,
-                                ) = &mut *variant {
-                                    break &mut *variant;
-                                }
-                            }
-                            self.r#payload_variant = ::core::option::Option::Some(
-                                ClientNotification_::PayloadVariant::KeyVerificationFinal(
-                                    ::core::default::Default::default(),
-                                ),
-                            );
-                        };
-                        decoder.decode_submessage_delimited(mut_ref)?;
                     }
                     14u32 => {
                         let mut_ref = loop {
@@ -70118,48 +72046,6 @@ pub mod r#meshtastic {
             match 'oneof: {
                 let mut max_size = 0;
                 match ::micropb::const_map!(
-                    ::micropb::const_map!(< KeyVerificationNumberInform as
-                    ::micropb::MessageEncode > ::MAX_SIZE, | size |
-                    ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
-                ) {
-                    ::core::result::Result::Ok(size) => {
-                        if size > max_size {
-                            max_size = size;
-                        }
-                    }
-                    ::core::result::Result::Err(err) => {
-                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
-                    }
-                }
-                match ::micropb::const_map!(
-                    ::micropb::const_map!(< KeyVerificationNumberRequest as
-                    ::micropb::MessageEncode > ::MAX_SIZE, | size |
-                    ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
-                ) {
-                    ::core::result::Result::Ok(size) => {
-                        if size > max_size {
-                            max_size = size;
-                        }
-                    }
-                    ::core::result::Result::Err(err) => {
-                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
-                    }
-                }
-                match ::micropb::const_map!(
-                    ::micropb::const_map!(< KeyVerificationFinal as
-                    ::micropb::MessageEncode > ::MAX_SIZE, | size |
-                    ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
-                ) {
-                    ::core::result::Result::Ok(size) => {
-                        if size > max_size {
-                            max_size = size;
-                        }
-                    }
-                    ::core::result::Result::Err(err) => {
-                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
-                    }
-                }
-                match ::micropb::const_map!(
                     ::micropb::const_map!(< DuplicatedPublicKey as
                     ::micropb::MessageEncode > ::MAX_SIZE, | size |
                     ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
@@ -70198,6 +72084,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -70232,27 +72119,6 @@ pub mod r#meshtastic {
             }
             if let Some(oneof) = &self.r#payload_variant {
                 match &*oneof {
-                    ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
-                        val_ref,
-                    ) => {
-                        let val_ref = &*val_ref;
-                        encoder.encode_varint32(90u32)?;
-                        val_ref.encode_len_delimited(encoder)?;
-                    }
-                    ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
-                        val_ref,
-                    ) => {
-                        let val_ref = &*val_ref;
-                        encoder.encode_varint32(98u32)?;
-                        val_ref.encode_len_delimited(encoder)?;
-                    }
-                    ClientNotification_::PayloadVariant::KeyVerificationFinal(
-                        val_ref,
-                    ) => {
-                        let val_ref = &*val_ref;
-                        encoder.encode_varint32(106u32)?;
-                        val_ref.encode_len_delimited(encoder)?;
-                    }
                     ClientNotification_::PayloadVariant::DuplicatedPublicKey(
                         val_ref,
                     ) => {
@@ -70297,36 +72163,6 @@ pub mod r#meshtastic {
             }
             if let Some(oneof) = &self.r#payload_variant {
                 match &*oneof {
-                    ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
-                        val_ref,
-                    ) => {
-                        let val_ref = &*val_ref;
-                        size
-                            += 1usize
-                                + ::micropb::size::sizeof_len_record(
-                                    val_ref.compute_size(),
-                                );
-                    }
-                    ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
-                        val_ref,
-                    ) => {
-                        let val_ref = &*val_ref;
-                        size
-                            += 1usize
-                                + ::micropb::size::sizeof_len_record(
-                                    val_ref.compute_size(),
-                                );
-                    }
-                    ClientNotification_::PayloadVariant::KeyVerificationFinal(
-                        val_ref,
-                    ) => {
-                        let val_ref = &*val_ref;
-                        size
-                            += 1usize
-                                + ::micropb::size::sizeof_len_record(
-                                    val_ref.compute_size(),
-                                );
-                    }
                     ClientNotification_::PayloadVariant::DuplicatedPublicKey(
                         val_ref,
                     ) => {
@@ -70354,9 +72190,6 @@ pub mod r#meshtastic {
     pub mod ClientNotification_ {
         #[derive(Debug, PartialEq, Clone)]
         pub enum PayloadVariant {
-            KeyVerificationNumberInform(super::KeyVerificationNumberInform),
-            KeyVerificationNumberRequest(super::KeyVerificationNumberRequest),
-            KeyVerificationFinal(super::KeyVerificationFinal),
             DuplicatedPublicKey(super::DuplicatedPublicKey),
             LowEntropyKey(super::LowEntropyKey),
         }
@@ -70473,7 +72306,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for KeyVerificationNumberInform {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for KeyVerificationNumberInform {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -70564,6 +72414,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -70670,7 +72521,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for KeyVerificationNumberRequest {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for KeyVerificationNumberRequest {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -70738,6 +72606,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -70883,7 +72752,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for KeyVerificationFinal {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for KeyVerificationFinal {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -70994,6 +72880,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -71062,7 +72949,24 @@ pub mod r#meshtastic {
     #[derive(Debug, Default, PartialEq, Clone, Copy)]
     pub struct DuplicatedPublicKey {}
     impl DuplicatedPublicKey {}
+    impl crate::Codec for DuplicatedPublicKey {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DuplicatedPublicKey {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -71087,6 +72991,7 @@ pub mod r#meshtastic {
             let mut max_size = 0;
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -71103,7 +73008,24 @@ pub mod r#meshtastic {
     #[derive(Debug, Default, PartialEq, Clone, Copy)]
     pub struct LowEntropyKey {}
     impl LowEntropyKey {}
+    impl crate::Codec for LowEntropyKey {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LowEntropyKey {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -71128,6 +73050,7 @@ pub mod r#meshtastic {
             let mut max_size = 0;
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -71198,7 +73121,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for FileInfo {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for FileInfo {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -71266,6 +73206,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -71315,7 +73256,24 @@ pub mod r#meshtastic {
         pub r#payload_variant: ::core::option::Option<ToRadio_::PayloadVariant>,
     }
     impl ToRadio {}
+    impl crate::Codec for ToRadio {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ToRadio {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -71537,6 +73495,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -71718,7 +73677,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Compressed {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Compressed {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -71786,6 +73762,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -71910,7 +73887,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NeighborInfo {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NeighborInfo {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -72032,6 +74026,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -72206,7 +74201,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Neighbor {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Neighbor {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -72323,6 +74335,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -72725,7 +74738,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DeviceMetadata {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DeviceMetadata {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -73052,6 +75082,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -73307,7 +75338,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LoRaPresetGroup {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LoRaPresetGroup {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -73424,6 +75472,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -73551,7 +75600,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LoRaRegionPresets {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LoRaRegionPresets {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -73625,6 +75691,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -73686,7 +75753,24 @@ pub mod r#meshtastic {
         pub r#region_groups: ::heapless::Vec<LoRaRegionPresets, 38>,
     }
     impl LoRaRegionPresetMap {}
+    impl crate::Codec for LoRaRegionPresetMap {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LoRaRegionPresetMap {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -73767,6 +75851,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -73839,7 +75924,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Heartbeat {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Heartbeat {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -73887,6 +75989,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -73996,7 +76099,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeRemoteHardwarePin {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeRemoteHardwarePin {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -74066,6 +76186,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -74251,7 +76372,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ChunkedPayload {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ChunkedPayload {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -74365,6 +76503,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -74437,7 +76576,24 @@ pub mod r#meshtastic {
         pub r#chunks: ::heapless::Vec<u32, 16>,
     }
     impl r#resend_chunks {}
+    impl crate::Codec for r#resend_chunks {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for r#resend_chunks {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -74494,6 +76650,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -74569,7 +76726,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ChunkedPayloadResponse {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ChunkedPayloadResponse {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -74725,6 +76899,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -75926,7 +78101,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for AdminMessage {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for AdminMessage {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -77694,6 +79886,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -78428,7 +80621,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for InputEvent {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for InputEvent {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -78545,6 +80755,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -78669,7 +80880,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for OTAEvent {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for OTAEvent {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -78740,6 +80968,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -79417,7 +81646,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LockdownAuth {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LockdownAuth {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -79577,6 +81823,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -79803,7 +82050,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for HamParameters {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for HamParameters {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -79934,6 +82198,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -80021,7 +82286,24 @@ pub mod r#meshtastic {
         pub r#node_remote_hardware_pins: ::heapless::Vec<NodeRemoteHardwarePin, 16>,
     }
     impl NodeRemoteHardwarePinsResponse {}
+    impl crate::Codec for NodeRemoteHardwarePinsResponse {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeRemoteHardwarePinsResponse {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -80074,6 +82356,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -80233,7 +82516,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SharedContact {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SharedContact {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -80348,6 +82648,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -80593,7 +82894,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for KeyVerificationAdmin {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for KeyVerificationAdmin {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -80711,6 +83029,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -81194,7 +83513,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SensorConfig {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SensorConfig {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -81373,6 +83709,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -81995,7 +84332,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SCD4X_config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SCD4X_config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -82167,6 +84521,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -82601,7 +84956,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SEN5X_config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SEN5X_config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -82689,6 +85061,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -83204,7 +85577,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SEN6X_config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SEN6X_config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -83397,6 +85787,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -84016,7 +86407,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SCD30_config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SCD30_config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -84167,6 +86575,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -84475,7 +86884,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SHTXX_config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SHTXX_config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -84521,6 +86947,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -84649,7 +87076,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DS248X_config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DS248X_config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -84695,6 +87139,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -84820,7 +87265,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for AS3935_config {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for AS3935_config {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -84866,6 +87328,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -85040,7 +87503,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ChannelSet {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ChannelSet {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -85115,6 +87595,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -85224,7 +87705,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for CannedMessageModuleConfig {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for CannedMessageModuleConfig {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -85269,6 +87767,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -85714,7 +88213,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LocalConfig {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LocalConfig {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -85938,6 +88454,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -87244,7 +89761,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for LocalModuleConfig {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LocalModuleConfig {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -87666,6 +90200,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -88858,7 +91393,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DeviceProfile {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DeviceProfile {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -89096,6 +91648,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -89650,7 +92203,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for PositionLite {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for PositionLite {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -89816,6 +92386,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -90154,7 +92725,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for UserLite {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for UserLite {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -90355,6 +92943,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -90891,7 +93480,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeInfoLite {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeInfoLite {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -91210,6 +93816,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -91723,7 +94330,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DeviceState {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DeviceState {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -91960,6 +94584,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -92282,7 +94907,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodePositionEntry {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodePositionEntry {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -92352,6 +94994,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -92510,7 +95153,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeTelemetryEntry {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeTelemetryEntry {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -92580,6 +95240,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -92745,7 +95406,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeEnvironmentEntry {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeEnvironmentEntry {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -92815,6 +95493,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -92975,7 +95654,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeStatusEntry {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeStatusEntry {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -93045,6 +95741,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -93163,7 +95860,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeDatabase {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeDatabase {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -93351,6 +96065,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -93479,7 +96194,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ChannelFile {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ChannelFile {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -93555,6 +96287,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -93842,7 +96575,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for BackupPreferences {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for BackupPreferences {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -94000,6 +96750,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -94609,7 +97360,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeInfoLite_Legacy {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeInfoLite_Legacy {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -94928,6 +97696,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -95253,7 +98022,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for NodeDatabase_Legacy {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for NodeDatabase_Legacy {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -95329,6 +98115,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -95568,7 +98355,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for FileTransfer {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for FileTransfer {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -95773,6 +98577,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -96022,7 +98827,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for DirectoryListing {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for DirectoryListing {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -96185,6 +99007,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -96356,7 +99179,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for I2CTransaction {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for I2CTransaction {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -96447,6 +99287,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -96725,7 +99566,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SdCardInfo {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SdCardInfo {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -96963,6 +99821,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -97223,7 +100082,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for I2CResult {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for I2CResult {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -97294,6 +100170,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -97408,7 +100285,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for InterdeviceMessage {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for InterdeviceMessage {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -97899,6 +100793,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -98287,7 +101182,24 @@ pub mod r#meshtastic {
         pub r#variant: ::core::option::Option<LoRaWANBridge_::Variant>,
     }
     impl LoRaWANBridge {}
+    impl crate::Codec for LoRaWANBridge {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for LoRaWANBridge {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -98447,6 +101359,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -98762,7 +101675,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for Uplink {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for Uplink {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -98991,6 +101921,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -99432,7 +102363,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for Downlink {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for Downlink {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -99730,6 +102678,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -99990,7 +102939,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for PayloadChunk {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for PayloadChunk {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -100081,6 +103047,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -100218,7 +103185,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for TxResult {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for TxResult {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -100315,6 +103299,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -100667,7 +103652,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for MeshBeacon {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for MeshBeacon {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -100805,6 +103807,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -101085,7 +104088,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for ServiceEnvelope {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for ServiceEnvelope {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -101172,6 +104192,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -101634,7 +104655,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for MapReport {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for MapReport {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -101984,6 +105022,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -102261,7 +105300,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for Paxcount {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for Paxcount {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -102355,6 +105411,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -102412,7 +105469,24 @@ pub mod r#meshtastic {
     #[derive(Debug, Default, PartialEq, Clone, Copy)]
     pub struct PowerMon {}
     impl PowerMon {}
+    impl crate::Codec for PowerMon {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for PowerMon {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -102437,6 +105511,7 @@ pub mod r#meshtastic {
             let mut max_size = 0;
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -102575,7 +105650,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for PowerStressMessage {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for PowerStressMessage {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -102649,6 +105741,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -102874,7 +105967,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for HardwareMessage {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for HardwareMessage {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -102971,6 +106081,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -103113,7 +106224,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for RTTTLConfig {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for RTTTLConfig {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -103158,6 +106286,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -103329,7 +106458,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SerialHalCommand {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SerialHalCommand {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -103492,6 +106638,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -103757,7 +106904,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for SerialHalResponse {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for SerialHalResponse {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -103894,6 +107058,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -104070,7 +107235,24 @@ pub mod r#meshtastic {
             self
         }
     }
+    impl crate::Codec for StoreAndForward {
+        #[inline(never)]
+        fn decode_slice(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+            ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+        }
+        #[inline(never)]
+        fn encode_buf(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+        ) -> Result<(), ()> {
+            ::micropb::MessageEncode::encode(self, encoder)
+        }
+    }
     impl ::micropb::MessageDecode for StoreAndForward {
+        #[inline(never)]
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
             &mut self,
             decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -104277,6 +107459,7 @@ pub mod r#meshtastic {
             }
             ::core::result::Result::Ok(max_size)
         };
+        #[inline(never)]
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
             &self,
             encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -104608,7 +107791,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for Statistics {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for Statistics {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -104840,6 +108040,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -105053,7 +108254,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for History {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for History {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -105147,6 +108365,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
@@ -105256,7 +108475,24 @@ pub mod r#meshtastic {
                 self
             }
         }
+        impl crate::Codec for Heartbeat {
+            #[inline(never)]
+            fn decode_slice(
+                &mut self,
+                bytes: &[u8],
+            ) -> Result<(), ::micropb::DecodeError<::core::convert::Infallible>> {
+                ::micropb::MessageDecode::decode_from_bytes(self, bytes)
+            }
+            #[inline(never)]
+            fn encode_buf(
+                &self,
+                encoder: &mut ::micropb::PbEncoder<crate::BufWriter<'_>>,
+            ) -> Result<(), ()> {
+                ::micropb::MessageEncode::encode(self, encoder)
+            }
+        }
         impl ::micropb::MessageDecode for Heartbeat {
+            #[inline(never)]
             fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
                 &mut self,
                 decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
@@ -105327,6 +108563,7 @@ pub mod r#meshtastic {
                 }
                 ::core::result::Result::Ok(max_size)
             };
+            #[inline(never)]
             fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
                 &self,
                 encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,

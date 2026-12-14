@@ -6,6 +6,8 @@
 //! replaces one still waiting.
 
 use core::cell::RefCell;
+
+use crate::slot::Slot;
 use core::fmt::Write as _;
 
 use critical_section::Mutex;
@@ -27,7 +29,7 @@ struct Pending {
     due_ms: u32,
 }
 
-static PENDING: Mutex<RefCell<Option<Pending>>> = Mutex::new(RefCell::new(None));
+static PENDING: Mutex<RefCell<Slot<Pending>>> = Mutex::new(RefCell::new(Slot::new()));
 
 /// What the radio knows about the ping packet.
 pub struct Rx {
@@ -100,7 +102,10 @@ fn queue_reply(to: u32, channel: u8, reply_id: u32, text: &str, reaction: bool, 
     )));
     let due_ms = state::now_ms().wrapping_add(delay_ms);
     critical_section::with(|cs| {
-        *PENDING.borrow(cs).borrow_mut() = Some(Pending { packet, due_ms })
+        PENDING
+            .borrow(cs)
+            .borrow_mut()
+            .set(Pending { packet, due_ms })
     });
 }
 

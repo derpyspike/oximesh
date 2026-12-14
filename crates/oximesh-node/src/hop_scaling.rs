@@ -595,6 +595,8 @@ impl HopScaling {
 mod live {
     use core::cell::RefCell;
 
+    use crate::slot::Slot;
+
     use critical_section::Mutex;
     use oximesh_proto::meshtastic::PortNum;
     use oximesh_store::lfs::Files;
@@ -603,7 +605,7 @@ mod live {
     use crate::state;
 
     struct Live {
-        hs: Option<HopScaling>,
+        hs: Slot<HopScaling>,
         next_run_ms: Option<u32>,
         /// A roll changed the state since it was last written.
         dirty: bool,
@@ -613,7 +615,7 @@ mod live {
     }
 
     static LIVE: Mutex<RefCell<Live>> = Mutex::new(RefCell::new(Live {
-        hs: None,
+        hs: Slot::new(),
         next_run_ms: None,
         dirty: false,
         last_save_ms: None,
@@ -730,7 +732,7 @@ mod live {
                     "hopscale: restored {} entries",
                     hs.entry_count()
                 ));
-                critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().hs = Some(hs));
+                critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().hs.set(hs));
             }
             None => state::log(format_args!(
                 "hopscale: {STATE_FILE} invalid, starting fresh"

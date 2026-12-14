@@ -202,6 +202,22 @@ pub const PUSH_CODE_SEND_CONFIRMED: u8 = 0x82;
 pub const PUSH_CODE_MSG_WAITING: u8 = 0x83;
 /// A new contact from an ADVERT: the whole record.
 pub const PUSH_CODE_NEW_ADVERT: u8 = 0x8A;
+/// Raw data received (`onRawDataRecv`).
+pub const PUSH_CODE_RAW_DATA: u8 = 0x84;
+/// A login was accepted.
+pub const PUSH_CODE_LOGIN_SUCCESS: u8 = 0x85;
+/// A login was refused.
+pub const PUSH_CODE_LOGIN_FAIL: u8 = 0x86;
+/// A status request's answer.
+pub const PUSH_CODE_STATUS_RESPONSE: u8 = 0x87;
+/// A telemetry request's answer.
+pub const PUSH_CODE_TELEMETRY_RESPONSE: u8 = 0x8B;
+/// A binary request's answer (and unmatched responses).
+pub const PUSH_CODE_BINARY_RESPONSE: u8 = 0x8C;
+/// A path discovery's answer.
+pub const PUSH_CODE_PATH_DISCOVERY_RESPONSE: u8 = 0x8D;
+/// Control data received (`onControlDataRecv`).
+pub const PUSH_CODE_CONTROL_DATA: u8 = 0x8E;
 /// Push: a packet the radio received, raw, for the app's RX log (upstream
 /// `logRxRaw`).
 pub const PUSH_CODE_LOG_RX_DATA: u8 = 0x88;

@@ -121,6 +121,17 @@ pub async fn phone_task(mut class: PhoneCdc) {
                     drain(&mut class, &mut session).await;
                 }
             }
+            Either::Second(PhoneEvent::Notice(notice)) => {
+                if session.push_notification(notice) {
+                    drain(&mut class, &mut session).await;
+                }
+            }
+            #[cfg(feature = "xmodem")]
+            Either::Second(PhoneEvent::Xmodem(packet)) => {
+                if session.push_xmodem(packet) {
+                    drain(&mut class, &mut session).await;
+                }
+            }
         }
     }
 }

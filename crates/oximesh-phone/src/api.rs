@@ -11,19 +11,77 @@
 
 use core::convert::Infallible;
 use oximesh_proto::BufWriter;
+use oximesh_proto::Codec;
 
 use heapless::{Deque, Vec};
-use micropb::{MessageDecode, MessageEncode, PbEncoder};
+use micropb::PbEncoder;
+#[cfg(feature = "xmodem")]
+use oximesh_proto::meshtastic::XModem;
 use oximesh_proto::meshtastic::{
-    Channel, Config, Config_, DeviceMetadata, DeviceUIConfig, FromRadio, FromRadio_, Heartbeat,
-    LoRaRegionPresetMap, LogRecord, LogRecord_, MeshPacket, ModuleConfig, ModuleConfig_,
-    MqttClientProxyMessage, MyNodeInfo, NodeInfo, QueueStatus, ToRadio, ToRadio_,
+    Channel, ClientNotification, ClientNotification_, Config, Config_, DeviceMetadata,
+    DeviceUIConfig, DuplicatedPublicKey, FileInfo, FromRadio, FromRadio_, Heartbeat,
+    LoRaRegionPresetMap, LogRecord, LogRecord_, LowEntropyKey, MeshPacket, ModuleConfig,
+    ModuleConfig_, MqttClientProxyMessage, MyNodeInfo, NodeInfo, QueueStatus, ToRadio, ToRadio_,
 };
 
 use crate::{encode, FrameError, MAX_PAYLOAD};
 
 /// The oracle's nonce that asks for config only.
 pub const SPECIAL_NONCE_ONLY_CONFIG: u32 = 69420;
+
+/// What a [`Notification`] carries besides its text (C++
+/// `ClientNotification.payload_variant`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationKind {
+    /// Text only.
+    Plain,
+    /// Our public key is also another node's (C++ `DuplicatedPublicKey`).
+    DuplicatedPublicKey,
+    /// Our key pair is a known weak one (C++ `LowEntropyKey`).
+    LowEntropyKey,
+}
+
+/// A warning for the phone app, shown as a `ClientNotification`: compact
+/// (a full one has a 400-byte message), so it fits the phone event queues.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notification {
+    /// The packet it answers (C++ `reply_id`), 0 for none.
+    pub reply_id: u32,
+    /// Seconds since 1970, 0 when the clock is not set.
+    pub time: u32,
+    /// How serious.
+    pub level: LogRecord_::Level,
+    /// The text the app shows.
+    pub text: heapless::String<120>,
+    /// The typed part.
+    pub kind: NotificationKind,
+}
+
+impl Notification {
+    fn to_client_notification(&self) -> ClientNotification {
+        let mut notification = ClientNotification {
+            r#time: self.time,
+            r#level: self.level,
+            r#message: heapless::String::try_from(self.text.as_str()).unwrap_or_default(),
+            r#payload_variant: match self.kind {
+                NotificationKind::Plain => None,
+                NotificationKind::DuplicatedPublicKey => {
+                    Some(ClientNotification_::PayloadVariant::DuplicatedPublicKey(
+                        DuplicatedPublicKey::default(),
+                    ))
+                }
+                NotificationKind::LowEntropyKey => Some(
+                    ClientNotification_::PayloadVariant::LowEntropyKey(LowEntropyKey::default()),
+                ),
+            },
+            ..Default::default()
+        };
+        if self.reply_id != 0 {
+            notification.set_reply_id(self.reply_id);
+        }
+        notification
+    }
+}
 
 /// The oracle's nonce that asks for the node database only.
 pub const SPECIAL_NONCE_ONLY_NODES: u32 = 69421;
@@ -72,6 +130,9 @@ pub enum ToRadioEvent {
     /// The app relayed a broker message (MQTT client proxy); take it with
     /// [`PhoneApi::take_mqtt_proxy`].
     MqttProxy,
+    /// An XModem packet from the app; take it with [`PhoneApi::take_xmodem`].
+    #[cfg(feature = "xmodem")]
+    Xmodem,
     /// A message this implementation intentionally ignores.
     Ignored,
 }
@@ -116,6 +177,13 @@ pub trait PhoneDataSource {
     /// Fills the region/preset map. The default has no restrictions.
     fn fill_region_presets(&mut self, _out: &mut LoRaRegionPresetMap) {}
 
+    /// The file list for the handshake (C++ `STATE_SEND_FILEMANIFEST`): the
+    /// `index`th file, `false` past the end. None by default (an image
+    /// without XModem sends no list, as C++'s `EXCLUDE_FILES_MANIFEST`).
+    fn file_info(&mut self, _index: usize, _out: &mut FileInfo) -> bool {
+        false
+    }
+
     /// The next broker message to hand to the app (MQTT client proxy).
     fn mqtt_proxy_message(&mut self) -> Option<MqttClientProxyMessage> {
         None
@@ -134,6 +202,7 @@ enum State {
     SendConfig,
     SendModuleConfig,
     SendNodeInfos,
+    SendFiles,
     SendComplete,
     Packets,
 }
@@ -152,6 +221,11 @@ pub struct PhoneApi {
     next_id: u32,
     packets: Deque<MeshPacket, PHONE_PACKET_QUEUE>,
     logs: Deque<heapless::String<96>, 4>,
+    notifications: Deque<Notification, 2>,
+    #[cfg(feature = "xmodem")]
+    xmodem_in: Option<XModem>,
+    #[cfg(feature = "xmodem")]
+    xmodem_out: Option<XModem>,
     queue_status: Option<QueueStatus>,
     mqtt_in: Option<MqttClientProxyMessage>,
 }
@@ -172,6 +246,11 @@ impl PhoneApi {
             next_id: 0,
             packets: Deque::new(),
             logs: Deque::new(),
+            notifications: Deque::new(),
+            #[cfg(feature = "xmodem")]
+            xmodem_in: None,
+            #[cfg(feature = "xmodem")]
+            xmodem_out: None,
             queue_status: None,
             mqtt_in: None,
         }
@@ -248,9 +327,33 @@ impl PhoneApi {
         self.mqtt_in.take()
     }
 
+    /// The XModem packet the app sent last ([`ToRadioEvent::Xmodem`]).
+    #[cfg(feature = "xmodem")]
+    pub fn take_xmodem(&mut self) -> Option<XModem> {
+        self.xmodem_in.take()
+    }
+
+    /// Queues the node's XModem answer for the app (the newest wins, as
+    /// C++'s single `xmodemPacketForPhone`).
+    #[cfg(feature = "xmodem")]
+    pub fn push_xmodem(&mut self, packet: XModem) -> bool {
+        self.xmodem_out = Some(packet);
+        matches!(self.state, State::Packets)
+    }
+
     /// Queues a queue-status reply, usually after a heartbeat.
     pub fn push_queue_status(&mut self, status: QueueStatus) {
         self.queue_status = Some(status);
+    }
+
+    /// Queues a warning for the app; a full queue drops the oldest. Returns
+    /// whether the session is streaming (so the caller drains it).
+    pub fn push_notification(&mut self, notification: Notification) -> bool {
+        if self.notifications.is_full() {
+            self.notifications.pop_front();
+        }
+        let _ = self.notifications.push_back(notification);
+        matches!(self.state, State::Packets)
     }
 
     /// Queues a short diagnostic line for the phone console.
@@ -274,7 +377,7 @@ impl PhoneApi {
     ) -> Result<ToRadioEvent, PhoneError> {
         let mut message = ToRadio::default();
         message
-            .decode_from_bytes(bytes)
+            .decode_slice(bytes)
             .map_err(|_: micropb::DecodeError<Infallible>| PhoneError::Decode)?;
 
         match message.payload_variant {
@@ -300,9 +403,16 @@ impl PhoneApi {
                 self.mqtt_in = Some(message);
                 Ok(ToRadioEvent::MqttProxy)
             }
-            Some(ToRadio_::PayloadVariant::XmodemPacket(_))
-            | Some(ToRadio_::PayloadVariant::MqttClientProxyMessage(_))
-            | None => Ok(ToRadioEvent::Ignored),
+            #[cfg(feature = "xmodem")]
+            Some(ToRadio_::PayloadVariant::XmodemPacket(packet)) => {
+                self.xmodem_in = Some(packet);
+                Ok(ToRadioEvent::Xmodem)
+            }
+            #[cfg(not(feature = "xmodem"))]
+            Some(ToRadio_::PayloadVariant::XmodemPacket(_)) => Ok(ToRadioEvent::Ignored),
+            Some(ToRadio_::PayloadVariant::MqttClientProxyMessage(_)) | None => {
+                Ok(ToRadioEvent::Ignored)
+            }
         }
     }
 
@@ -400,7 +510,8 @@ impl PhoneApi {
                             // matches ConfigCompleteId against the special
                             // 69420 value. Clearing it made Android discard the
                             // stage-1 completion and retry forever.
-                            self.state = State::SendComplete;
+                            self.node_index = 0;
+                            self.state = State::SendFiles;
                         } else {
                             self.node_index = 0;
                             self.state = State::SendNodeInfos;
@@ -419,8 +530,26 @@ impl PhoneApi {
                         return Some(self.finish(FromRadio_::PayloadVariant::NodeInfo(info)));
                     }
 
+                    // C++: the file list, except for the nodes-only nonce.
+                    self.node_index = 0;
+                    self.state = if self.only_nodes {
+                        State::SendComplete
+                    } else {
+                        State::SendFiles
+                    };
+                }
+                #[cfg(feature = "xmodem")]
+                State::SendFiles => {
+                    // `node_index` counts the files here.
+                    let mut info = FileInfo::default();
+                    if source.file_info(self.node_index, &mut info) {
+                        self.node_index += 1;
+                        return Some(self.finish(FromRadio_::PayloadVariant::FileInfo(info)));
+                    }
                     self.state = State::SendComplete;
                 }
+                #[cfg(not(feature = "xmodem"))]
+                State::SendFiles => self.state = State::SendComplete,
                 State::SendComplete => {
                     let nonce = self.nonce;
                     self.nonce = 0;
@@ -449,6 +578,16 @@ impl PhoneApi {
                                 message,
                             )),
                         );
+                    }
+                    // C++ order: after the MQTT proxy, XModem, then warnings.
+                    #[cfg(feature = "xmodem")]
+                    if let Some(packet) = self.xmodem_out.take() {
+                        return Some(self.finish(FromRadio_::PayloadVariant::XmodemPacket(packet)));
+                    }
+                    if let Some(notification) = self.notifications.pop_front() {
+                        return Some(self.finish(FromRadio_::PayloadVariant::ClientNotification(
+                            notification.to_client_notification(),
+                        )));
                     }
                     if let Some(packet) = self.packets.pop_front() {
                         return Some(self.finish(FromRadio_::PayloadVariant::Packet(packet)));
@@ -534,7 +673,7 @@ pub fn encode_from_radio_raw(message: &FromRadio, out: &mut [u8]) -> Result<usiz
     let mut buffer = Vec::<u8, MAX_PAYLOAD>::new();
     let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
     message
-        .encode(&mut encoder)
+        .encode_buf(&mut encoder)
         .map_err(|_| PhoneError::Encode)?;
     let payload = buffer;
     if out.len() < payload.len() {
@@ -549,19 +688,21 @@ mod tests {
     use heapless::{String, Vec};
     use micropb::{MessageDecode, MessageEncode, PbEncoder};
     use oximesh_proto::meshtastic::{
-        Channel, ChannelSettings, Channel_, Config, Config_, DeviceMetadata, DeviceUIConfig,
-        FromRadio, FromRadio_, HardwareModel, LoRaRegionPresetMap, MeshPacket, ModuleConfig,
-        MyNodeInfo, NodeInfo, QueueStatus, ToRadio, ToRadio_, User,
+        Channel, ChannelSettings, Channel_, ClientNotification_, Config, Config_, DeviceMetadata,
+        DeviceUIConfig, FromRadio, FromRadio_, HardwareModel, LoRaRegionPresetMap, LogRecord_,
+        MeshPacket, ModuleConfig, MyNodeInfo, NodeInfo, QueueStatus, ToRadio, ToRadio_, User,
     };
 
     use super::{
-        encode_from_radio, PhoneApi, PhoneDataSource, ToRadioEvent, PHONE_CHANNELS, PHONE_CONFIGS,
-        PHONE_MODULE_CONFIGS, SPECIAL_NONCE_ONLY_CONFIG, SPECIAL_NONCE_ONLY_NODES,
+        encode_from_radio, Notification, NotificationKind, PhoneApi, PhoneDataSource, ToRadioEvent,
+        PHONE_CHANNELS, PHONE_CONFIGS, PHONE_MODULE_CONFIGS, SPECIAL_NONCE_ONLY_CONFIG,
+        SPECIAL_NONCE_ONLY_NODES,
     };
 
     struct MockSource {
         own: NodeInfo,
         peers: Vec<NodeInfo, 4>,
+        files: usize,
     }
 
     impl MockSource {
@@ -582,6 +723,7 @@ mod tests {
             Self {
                 own,
                 peers: Vec::from_slice(&[peer]).unwrap(),
+                files: 0,
             }
         }
     }
@@ -589,6 +731,15 @@ mod tests {
     impl PhoneDataSource for MockSource {
         fn node_count(&self) -> usize {
             1 + self.peers.len()
+        }
+
+        fn file_info(&mut self, index: usize, out: &mut super::FileInfo) -> bool {
+            if index >= self.files {
+                return false;
+            }
+            out.file_name = String::try_from("/prefs/config.proto").unwrap();
+            out.size_bytes = 100 + index as u32;
+            true
         }
 
         fn fill_my_info(&mut self, info: &mut MyNodeInfo) {
@@ -663,6 +814,69 @@ mod tests {
             messages.push(message).unwrap();
         }
         messages
+    }
+
+    #[cfg(feature = "xmodem")]
+    #[test]
+    fn the_file_list_comes_before_config_complete_except_for_nodes_only() {
+        let is_file = |message: &FromRadio| {
+            matches!(
+                message.payload_variant,
+                Some(FromRadio_::PayloadVariant::FileInfo(_))
+            )
+        };
+        let mut source = MockSource::new();
+        source.files = 2;
+        for nonce in [0x1234, SPECIAL_NONCE_ONLY_CONFIG] {
+            let mut api = PhoneApi::new();
+            api.start_config(nonce);
+            let messages = collect_handshake(&mut api, &mut source);
+            let count = messages.len();
+            assert!(is_file(&messages[count - 3]) && is_file(&messages[count - 2]));
+            assert!(matches!(
+                messages[count - 1].payload_variant,
+                Some(FromRadio_::PayloadVariant::ConfigCompleteId(_))
+            ));
+        }
+        let mut api = PhoneApi::new();
+        api.start_config(SPECIAL_NONCE_ONLY_NODES);
+        assert!(!collect_handshake(&mut api, &mut source).iter().any(is_file));
+    }
+
+    #[test]
+    fn a_notification_goes_out_before_packets_as_cpp() {
+        let mut api = PhoneApi::new();
+        let mut source = MockSource::new();
+        api.start_config(0x1234);
+        collect_handshake(&mut api, &mut source);
+        assert!(api.push_packet(MeshPacket::default()));
+        let streaming = api.push_notification(Notification {
+            reply_id: 7,
+            time: 1_700_000_000,
+            level: LogRecord_::Level::Error,
+            text: heapless::String::try_from("Invalid MQTT config").unwrap(),
+            kind: NotificationKind::LowEntropyKey,
+        });
+        assert!(streaming);
+
+        let Some(FromRadio_::PayloadVariant::ClientNotification(notification)) = api
+            .next(&mut source)
+            .and_then(|message| message.payload_variant)
+        else {
+            panic!("the notification comes first");
+        };
+        assert_eq!(notification.message.as_str(), "Invalid MQTT config");
+        assert_eq!(notification.reply_id(), Some(&7));
+        assert_eq!(notification.level, LogRecord_::Level::Error);
+        assert!(matches!(
+            notification.payload_variant,
+            Some(ClientNotification_::PayloadVariant::LowEntropyKey(_))
+        ));
+        assert!(matches!(
+            api.next(&mut source)
+                .and_then(|message| message.payload_variant),
+            Some(FromRadio_::PayloadVariant::Packet(_))
+        ));
     }
 
     #[test]

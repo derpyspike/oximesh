@@ -1,6 +1,7 @@
+// OxiMesh: a sorted-Vec map in place of BTreeMap (src/small_map.rs).
+use crate::small_map::SmallMap as BTreeMap;
 use alloc::{
     boxed::Box,
-    collections::BTreeMap,
     format,
     rc::Rc,
     string::{String, ToString},

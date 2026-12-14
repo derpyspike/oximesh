@@ -1938,6 +1938,9 @@ async fn serve_meshtastic(server: &'static Server) -> ! {
                     session.phone.is_active() && session.phone.push_packet(packet)
                 }
                 PhoneEvent::Log(text) => session.phone.push_log(text.as_str()),
+                PhoneEvent::Notice(notice) => session.phone.push_notification(notice),
+                #[cfg(feature = "xmodem")]
+                PhoneEvent::Xmodem(packet) => session.phone.push_xmodem(packet),
             };
             if queued {
                 session.take_notify()

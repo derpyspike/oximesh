@@ -2,8 +2,9 @@
 
 The ProMicro DIY with whatever LoRa module is fitted, found at boot, as C++
 env `nrf52_promicro_diy_tcxo`. Same pins as `nrf52-promicro-diy-sx1262`;
-screenless, as the C++ env, because three radio drivers fill the flash
-(795,936 of 806,912 bytes at the first build).
+screenless, as the C++ env, because three radio drivers fill the flash:
+the release image has 31.3 KB of its 802,816-byte app region left
+(`d8e1fb5`), 14.4 KB with `meshcore-app`, 4.8 KB with `persona-rnode` too.
 
 Status: builds; the probe is unit-tested against scripted chips. On
 hardware, a ProMicro with an SX1262 should log `radio: found SX126x`.

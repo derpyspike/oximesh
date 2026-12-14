@@ -20,7 +20,7 @@ pub mod rule {
 /// What the INVALID filters need from a NodeInfo payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UserFacts {
-    /// The node number in `User.id` ("!43dcd467"), or 0 when it has none.
+    /// The node number in `User.id` ("!0a1b2c67"), or 0 when it has none.
     pub id_number: u32,
     /// `User.hw_model` is UNSET.
     pub hw_model_unset: bool,

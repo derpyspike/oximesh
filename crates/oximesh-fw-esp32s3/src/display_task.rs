@@ -201,9 +201,7 @@ async fn run_panel<D: Panel>(mut display: D) -> ! {
             last_rotate = now;
         }
         if !lit {
-            // Dark: no carousel, no redraws. Wake on input or a message, and
-            // re-check the config once a minute in case power saving was
-            // switched off.
+            // Dark: no carousel, no redraws, until input or a message.
             state::wait_for_screen_event(60_000).await;
             continue;
         }
@@ -340,7 +338,10 @@ fn panel_switched(on: bool, result: Result<(), impl core::fmt::Debug>) {
         crate::logln!("display: panel switch failed: {error:?}");
     }
     state::set_screen_dark(!on);
-    crate::logln!("display: {}", if on { "on" } else { "off (power saving)" });
+    crate::logln!(
+        "display: {}",
+        if on { "on" } else { "off (screen timeout)" }
+    );
 }
 
 /// Rotates the screen when the user button is pressed.

@@ -11,7 +11,8 @@ description = "MeshCore/JenCore frame parsing"
 [dependencies]
 aes.workspace = true
 curve25519-dalek.workspace = true
-ed25519-dalek.workspace = true
+# `hazmat`: signing with an imported 64-byte key (MeshCore app import).
+ed25519-dalek = { workspace = true, features = ["hazmat"] }
 heapless.workspace = true
 sha2.workspace = true
 

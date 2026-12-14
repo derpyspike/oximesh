@@ -140,8 +140,8 @@ impl ExtFlash for QspiFlash {
 #[cfg(feature = "ext-contacts")]
 static STORAGE: embassy_sync::blocking_mutex::Mutex<
     embassy_sync::blocking_mutex::raw::ThreadModeRawMutex,
-    RefCell<Option<ThreadOnly>>,
-> = embassy_sync::blocking_mutex::Mutex::new(RefCell::new(None));
+    RefCell<oximesh_node::slot::Slot<ThreadOnly>>,
+> = embassy_sync::blocking_mutex::Mutex::new(RefCell::new(oximesh_node::slot::Slot::new()));
 
 /// The storage, which borrows its flash through a `&'static RefCell`
 /// (not `Sync`, so the storage is not `Send`).
@@ -194,7 +194,9 @@ pub async fn run(qspi: Qspi<'static>) {
     let mut local = Some(ExtStorage::new(flash));
     #[cfg(feature = "ext-contacts")]
     {
-        STORAGE.lock(|storage| *storage.borrow_mut() = local.take().map(ThreadOnly));
+        if let Some(storage) = local.take() {
+            STORAGE.lock(|slot| slot.borrow_mut().set(ThreadOnly(storage)));
+        }
         state::install_ext_files(sec_files);
     }
     state::set_ext_storage_present();

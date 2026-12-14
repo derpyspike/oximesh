@@ -125,7 +125,10 @@ BLE chunk. Builds without OxiRNode got 3 KB back (the old 1 KB host frames).
   `oximesh_rnode::host`, own config, no shared instance): "is configured and
   powered up", all echoes validated, and an announce made by RNS arrived as
   "Valid announce ... [RSSI -80dBm, SNR -1.5dB]" (2026-12-03).
-- Not yet on hardware.
+- On hardware (2026-12-04): a Wio with the `4e9f3c8-rnode` release image
+  (OxiCore in, BRIDGE) passed a full LXMF test against an upstream RNode
+  (Heltec V4, markqvist firmware) at SF5, both ways. Not yet tried with
+  Columba.
 
 ## Not supported
 

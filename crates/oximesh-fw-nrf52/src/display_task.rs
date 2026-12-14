@@ -34,6 +34,7 @@ trait Panel: DrawTarget<Color = BinaryColor, Error = DisplayError> {
     fn flush(&mut self) -> Result<(), DisplayError>;
     /// Screen brightness 1..=255, as C++ `setBrightness`.
     fn set_brightness(&mut self, level: u8) -> Result<(), DisplayError>;
+    fn set_display_on(&mut self, on: bool) -> Result<(), DisplayError>;
 }
 
 type Ssd1306Panel<DI> = Ssd1306<DI, DisplaySize128x64, BufferedGraphicsMode<DisplaySize128x64>>;
@@ -55,6 +56,10 @@ impl<DI: WriteOnlyDataCommand> Panel for Ssd1306Panel<DI> {
             ssd1306::prelude::Brightness::custom(levels.precharge >> 4, levels.contrast),
         )
     }
+
+    fn set_display_on(&mut self, on: bool) -> Result<(), DisplayError> {
+        Ssd1306::set_display_on(self, on)
+    }
 }
 
 impl<DI: WriteOnlyDataCommand> Panel for Sh1106<DI> {
@@ -68,6 +73,10 @@ impl<DI: WriteOnlyDataCommand> Panel for Sh1106<DI> {
 
     fn set_brightness(&mut self, level: u8) -> Result<(), DisplayError> {
         Sh1106::set_brightness(self, level)
+    }
+
+    fn set_display_on(&mut self, on: bool) -> Result<(), DisplayError> {
+        Sh1106::set_display_on(self, on)
     }
 }
 
@@ -115,6 +124,8 @@ async fn run_panel<D: Panel>(mut display: D) -> ! {
     let mut tab = Tab::NodeInfo;
     let mut last_rotate = state::now_ms();
     let mut last_refresh = last_rotate.wrapping_sub(1_000);
+    let mut screen = state::ScreenPower::new(last_rotate);
+    let mut panel_lit = true;
 
     loop {
         // BRIGHTNESS (or the app's UI config) changed it.
@@ -124,26 +135,56 @@ async fn run_panel<D: Panel>(mut display: D) -> ! {
         }
         let now = state::now_ms();
         let mut dirty = false;
+        // A received text, a pairing PIN or a press on a dark screen.
+        let mut activity = state::take_screen_wake_request();
         if state::take_previous_screen_request() {
             tab = tab.previous();
             last_rotate = now;
             dirty = true;
+            activity = true;
         }
         if state::take_screen_request() {
             tab = tab.next();
             last_rotate = now;
             dirty = true;
+            activity = true;
         }
         if state::take_chat_screen_request() {
             tab = Tab::ChannelMessages;
             last_rotate = now;
             dirty = true;
+            activity = true;
         }
         let pairing = state::ble_pairing();
         if pairing && tab != Tab::Radio {
             tab = Tab::Radio;
             last_rotate = now;
             dirty = true;
+        }
+        if activity {
+            screen.activity(now);
+        }
+        // The screen timeout: an OLED left on for good burns in.
+        let lit = screen.update(now, state::screen_timeout_ms());
+        if lit != panel_lit {
+            // The panel's own display-off command; its RAM is kept.
+            if let Err(error) = display.set_display_on(lit) {
+                crate::logln!("display: panel switch failed: {error:?}");
+            }
+            state::set_screen_dark(!lit);
+            crate::logln!(
+                "display: {}",
+                if lit { "on" } else { "off (screen timeout)" }
+            );
+            panel_lit = lit;
+            dirty = true;
+            // Show the woken tab for a full carousel period before rotating.
+            last_rotate = now;
+        }
+        if !lit {
+            // Dark: no carousel, no redraws, until input or a message.
+            state::wait_for_screen_event(60_000).await;
+            continue;
         }
         let interval = state::auto_screen_carousel_secs();
         if !pairing
@@ -176,6 +217,9 @@ pub async fn button_task(mut button: Input<'static>) {
     let mut was_pressed = false;
     let mut long_fired = false;
     let mut held_ms = 0u32;
+    // A press that lands on a dark screen only wakes it, like upstream
+    // EVENT_PRESS in PowerFSM; it must not also change tab or channel.
+    let mut wake_only = false;
     loop {
         let pressed = button.is_low();
         if pressed {
@@ -183,18 +227,23 @@ pub async fn button_task(mut button: Input<'static>) {
             if !was_pressed {
                 was_pressed = true;
                 held_ms = 0;
+                wake_only = state::screen_dark();
+                if wake_only {
+                    state::request_screen_wake();
+                }
             }
-            if held_ms >= 800 && !long_fired {
+            if held_ms >= 800 && !long_fired && !wake_only {
                 state::select_next_channel();
                 state::request_chat_screen();
                 long_fired = true;
             }
         } else if was_pressed {
-            if !long_fired {
+            if !long_fired && !wake_only {
                 state::request_next_screen();
             }
             was_pressed = false;
             long_fired = false;
+            wake_only = false;
             held_ms = 0;
         }
         if !was_pressed {

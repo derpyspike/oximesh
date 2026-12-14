@@ -47,6 +47,9 @@ fn edit_transaction_open() -> bool {
     EDIT_OPEN.load(Ordering::Relaxed)
 }
 
+/// C++ `LOW_ENTROPY_RESTORE_WARNING`.
+const LOW_ENTROPY_RESTORE_WARNING: &str = "That key is a known pre-2.8 low-entropy key and can't be restored. A new secure key was generated; your node number has changed.";
+
 /// C++ `isBareKeypairRotation`: a new private key and nothing else set.
 fn is_bare_keypair_rotation(
     incoming: &Config_::SecurityConfig,
@@ -92,18 +95,34 @@ fn merge_security(
         incoming = rotated;
     }
     // First provisioning generates a key; a private key supplied without its
-    // public key derives it. (C++ also re-derives a public key on its
-    // low-entropy blacklist; OxiMesh has no blacklist yet.)
-    let identity = if incoming.private_key.len() != 32 {
+    // public key derives it, and so does one whose public key is on the
+    // low-entropy list. A private key that derives a listed key is replaced
+    // by a new pair, and the app told why (C++ handleSetConfig,
+    // LOW_ENTROPY_KEY_RESTORE_REJECTED).
+    let generate = || {
         let mut seed = [0u8; 32];
         state::random_bytes(&mut seed);
-        Some(oximesh_crypto::PkiIdentity::generate(|private| {
-            *private = seed
-        }))
-    } else if incoming.public_key.len() != 32 {
+        oximesh_crypto::PkiIdentity::generate(|private| *private = seed)
+    };
+    let identity = if incoming.private_key.len() != 32 {
+        Some(generate())
+    } else if incoming.public_key.len() != 32
+        || oximesh_crypto::is_low_entropy_public_key(&incoming.public_key)
+    {
         let mut private = [0u8; 32];
         private.copy_from_slice(&incoming.private_key);
-        Some(oximesh_crypto::PkiIdentity::from_private(private))
+        let derived = oximesh_crypto::PkiIdentity::from_private(private);
+        if oximesh_crypto::is_low_entropy_public_key(derived.public_key()) {
+            state::notify_phone(
+                oximesh_proto::meshtastic::LogRecord_::Level::Warning,
+                oximesh_phone::NotificationKind::LowEntropyKey,
+                0,
+                LOW_ENTROPY_RESTORE_WARNING,
+            );
+            Some(generate())
+        } else {
+            Some(derived)
+        }
     } else {
         None
     };
@@ -445,23 +464,45 @@ pub fn handle(packet: &MeshPacket) -> Option<MeshPacket> {
                     ));
                 }
             };
+            // C++ `sendWarningAndLog` for each outcome.
+            let warn = |text: &str| {
+                state::notify_phone(
+                    oximesh_proto::meshtastic::LogRecord_::Level::Warning,
+                    oximesh_phone::NotificationKind::Plain,
+                    0,
+                    text,
+                )
+            };
             let Ok(hash) = <[u8; 32]>::try_from(event.ota_hash.as_slice()) else {
+                warn("Cannot start OTA: Invalid `ota_hash` provided.");
                 return Some(response(
                     packet,
                     nak_data(packet.id, Routing_::Error::BadRequest),
                 ));
             };
-            let started = state::ota_hooks().map_or(state::OtaStart::Refused, |hooks| {
-                (hooks.start)(&hash, method)
-            });
+            let started = state::ota_hooks().map_or(
+                state::OtaStart::Refused("Cannot start OTA: Cannot find OTA Loader partition."),
+                |hooks| (hooks.start)(&hash, method),
+            );
+            let mode = if method == 1 { "BLE" } else { "WiFi" };
             match started {
-                state::OtaStart::Reboot => state::request_reset(1),
-                state::OtaStart::Listen => {}
-                state::OtaStart::Refused => {
+                state::OtaStart::Reboot => {
+                    let mut text = heapless::String::<32>::new();
+                    let _ = core::fmt::Write::write_fmt(
+                        &mut text,
+                        format_args!("Rebooting to {mode} OTA"),
+                    );
+                    warn(&text);
+                    state::request_reset(1);
+                }
+                // A/B (OxiMesh): this firmware takes the upload itself.
+                state::OtaStart::Listen => warn("Waiting for the WiFi OTA upload"),
+                state::OtaStart::Refused(reason) => {
+                    warn(reason);
                     return Some(response(
                         packet,
                         nak_data(packet.id, Routing_::Error::BadRequest),
-                    ))
+                    ));
                 }
             }
             Some(response(packet, ack_data(packet.id)))
@@ -699,11 +740,18 @@ fn reply_with(
         r#payload_variant: Some(build()),
         ..AdminMessage::default()
     };
+    finish_reply(request, &mut message)
+}
+
+/// The part of [`reply_with`] that does not depend on the payload: one copy
+/// instead of one per reply type (~1 KB of nRF flash).
+#[inline(never)]
+fn finish_reply(request: &MeshPacket, message: &mut AdminMessage) -> Option<MeshPacket> {
     message.set_session_passkey(
         heapless::Vec::from_slice(&state::admin_session_passkey()).expect("session key fits"),
     );
     let mut data = Data::default();
-    encode_admin(&message, &mut data).ok()?;
+    encode_admin(message, &mut data).ok()?;
     Some(response(request, data))
 }
 
@@ -1015,7 +1063,19 @@ fn set_module_config(config: ModuleConfig) -> bool {
     let mut local = state::module_config();
 
     match variant {
-        ModuleConfig_::PayloadVariant::Mqtt(value) => local.set_mqtt(value),
+        ModuleConfig_::PayloadVariant::Mqtt(value) => {
+            // C++ `isValidConfig`: refused, not saved, and the app is told why.
+            if let Err(reason) = crate::mqtt::validate(&value) {
+                state::notify_phone(
+                    oximesh_proto::meshtastic::LogRecord_::Level::Error,
+                    oximesh_phone::NotificationKind::Plain,
+                    0,
+                    reason,
+                );
+                return false;
+            }
+            local.set_mqtt(value)
+        }
         ModuleConfig_::PayloadVariant::Serial(value) => local.set_serial(value),
         ModuleConfig_::PayloadVariant::ExternalNotification(value) => {
             local.set_external_notification(value)
@@ -1035,6 +1095,12 @@ fn set_module_config(config: ModuleConfig) -> bool {
             local.set_traffic_management(value)
         }
         ModuleConfig_::PayloadVariant::Tak(value) => local.set_tak(value),
+        #[cfg(feature = "module-mesh-beacon")]
+        ModuleConfig_::PayloadVariant::MeshBeacon(mut value) => {
+            crate::mesh_beacon::sanitize(&mut value, &state::lora_config());
+            local.set_mesh_beacon(value)
+        }
+        #[cfg(not(feature = "module-mesh-beacon"))]
         ModuleConfig_::PayloadVariant::MeshBeacon(value) => local.set_mesh_beacon(value),
     };
 

@@ -62,7 +62,19 @@ qspi_io3 = "P0_23"
 # image's features and its subvariants.
 [release]
 # OxiCore contacts also on the QSPI flash.
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "ext-contacts"]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "ext-contacts", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
+
+# The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
+# the full app (repeater and room-server management) and repeater admin of
+# this node,
+[[release.variant]]
+suffix = "oxicore"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
+
+# and everything that fits, OxiRNode included.
+[[release.variant]]
+suffix = "oxicore-rnode-all"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

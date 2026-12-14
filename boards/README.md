@@ -12,7 +12,9 @@ boards/
 
 The folder name is the board's stable name (`--targets`, `OT_BOARD`); it
 must match `name` in its `board.toml`, and the family folder must match its
-`mcu`. Each board's README records where its pins come from, what has been
+`mcu`. `aliases = ["…"]` gives a board other names (a product name, say):
+they work wherever the name does, and release images are copied under each
+one too (`cutretech-esp32s3-lr2021` is also `derpywatt-s3`). Each board's README records where its pins come from, what has been
 tested and the quirks learned on hardware.
 
 Each `board.toml` is the Rust-side equivalent of a PlatformIO
@@ -23,9 +25,10 @@ Each `board.toml` is the Rust-side equivalent of a PlatformIO
 - radio and front-end pins;
 - optional board pins used by the UI, GPS and power paths;
 - features passed to Cargo: capabilities such as `display-tft`, and sizing
-  such as `nodes-50` (the V3 and the Wio keep 50 nodes, as their Nexus
-  builds; `nodes-60` is ready for the Mesh-Tracker-X1, which has no manifest
-  yet).
+  such as `nodes-50` (every board's internal-RAM table holds 50 nodes; the
+  nRF boards gave up `nodes-60` on 2026-12-06 for the RNode host queue's
+  RAM). Boards with PSRAM add `nodes-in-psram` and keep `psram_nodes` there
+  instead (250 or 200 per board, as C++; the V3 has no PSRAM).
 
 Run `cargo xtask boards` to validate and list them.
 

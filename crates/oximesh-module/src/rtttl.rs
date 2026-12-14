@@ -176,6 +176,7 @@ impl Iterator for Melody<'_> {
 pub const DEFAULT_RINGTONE: &str = "24:d=32,o=5,b=565:f6,p,f6,4p,p,f6,p,f6,2p,p,b6,p,b6,p,b6,p,b6,p,b,p,b,p,b,p,b,p,b,p,b,p,b,1p.,2p.,p";
 
 static BUZZER_PRESENT: AtomicBool = AtomicBool::new(false);
+static PLAYING: AtomicBool = AtomicBool::new(false);
 static MELODY: Mutex<RefCell<Option<String<256>>>> = Mutex::new(RefCell::new(None));
 
 /// Called by a board that drives a buzzer, before it plays anything.
@@ -199,9 +200,25 @@ pub fn play(melody: &str) {
     critical_section::with(|cs| *MELODY.borrow(cs).borrow_mut() = Some(text));
 }
 
-/// The melody to start now, if one was asked for.
+/// The melody to start now, if one was asked for; it counts as playing
+/// until the buzzer calls [`finished`].
 pub fn take() -> Option<String<256>> {
-    critical_section::with(|cs| MELODY.borrow(cs).borrow_mut().take())
+    let melody = critical_section::with(|cs| MELODY.borrow(cs).borrow_mut().take());
+    if melody.is_some() {
+        PLAYING.store(true, Ordering::Relaxed);
+    }
+    melody
+}
+
+/// The buzzer finished the melody it took (or was silenced).
+pub fn finished() {
+    PLAYING.store(false, Ordering::Relaxed);
+}
+
+/// A melody is playing or waiting to start (C++ `rtttl::isPlaying`).
+pub fn is_playing() -> bool {
+    PLAYING.load(Ordering::Relaxed)
+        || critical_section::with(|cs| MELODY.borrow(cs).borrow().is_some())
 }
 
 #[cfg(test)]

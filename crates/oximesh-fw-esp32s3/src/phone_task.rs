@@ -71,6 +71,17 @@ async fn serve<W: Write, R: Read>(mut tx: W, mut rx: R) {
                     drain(&mut session, &mut tx).await;
                 }
             }
+            Either::Second(PhoneEvent::Notice(notice)) => {
+                if session.push_notification(notice) {
+                    drain(&mut session, &mut tx).await;
+                }
+            }
+            #[cfg(feature = "xmodem")]
+            Either::Second(PhoneEvent::Xmodem(packet)) => {
+                if session.push_xmodem(packet) {
+                    drain(&mut session, &mut tx).await;
+                }
+            }
         }
     }
 }

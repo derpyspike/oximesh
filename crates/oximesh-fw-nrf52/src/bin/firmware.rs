@@ -249,6 +249,7 @@ fn board_info() -> state::BoardInfo {
         radio: board::RADIO_CHIP,
         radio_tcxo: board::RADIO_TCXO_MV != 0,
         build_date: built.get(..10).unwrap_or(built),
+        hw_model: board::HW_MODEL.0,
         flags: &[
             (cfg!(feature = "ble-s140"), "BLE"),
             (cfg!(feature = "crash-capture"), "CRASH"),
@@ -263,6 +264,7 @@ fn board_info() -> state::BoardInfo {
             (cfg!(feature = "module-serial"), "SERIAL"),
             (cfg!(feature = "module-remote-hardware"), "REMOTEHW"),
             (cfg!(feature = "module-mesh-beacon"), "BEACON"),
+            (cfg!(feature = "oxicore-repeater-admin"), "REPEATERADMIN"),
             (cfg!(feature = "module-key-verification"), "KEYVERIFY"),
             (cfg!(feature = "module-tak"), "TAK"),
             (cfg!(feature = "module-store-forward"), "SF"),
@@ -1353,8 +1355,10 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
                 format_args!("DRV2605 vibration driver did not answer"),
             );
         }
-        #[cfg(feature = "module-environment-telemetry")]
-        spawner.spawn(oximesh_fw_nrf52::sensors::spa06_task().expect("SPA06 task"));
+        #[cfg(any(feature = "sensor-spa06", feature = "sensor-bme280"))]
+        spawner.spawn(oximesh_fw_nrf52::sensors::environment_task().expect("environment task"));
+        #[cfg(feature = "sensor-ina")]
+        spawner.spawn(oximesh_fw_nrf52::sensors::power_task().expect("power sensor task"));
         vibration
     };
 
@@ -1631,6 +1635,10 @@ async fn prepare_state(
     spawner.spawn(oximesh_node::radio_task::power_telemetry_task().expect("power telemetry task"));
     #[cfg(feature = "module-neighbor-info")]
     spawner.spawn(oximesh_node::radio_task::neighbor_info_task().expect("NeighborInfo task"));
+    #[cfg(feature = "module-status-message")]
+    spawner.spawn(oximesh_node::radio_task::status_message_task().expect("StatusMessage task"));
+    #[cfg(feature = "module-mesh-beacon")]
+    spawner.spawn(oximesh_node::radio_task::mesh_beacon_task().expect("MeshBeacon task"));
     spawner.spawn(oximesh_fw_nrf52::state::nodes_save_task().expect("NodeDB save task"));
 }
 
@@ -2036,6 +2044,9 @@ fn attach_satellites() {
         [const { SatelliteSlot::Empty }; board::SATELLITE_TELEMETRY];
     static mut ENVIRONMENT: [SatelliteSlot<EnvironmentMetrics>; board::SATELLITE_ENVIRONMENT] =
         [const { SatelliteSlot::Empty }; board::SATELLITE_ENVIRONMENT];
+    // The nRF52 builds leave the load and save code of these two lists out
+    // (`no-metric-satellites`); a board that wants one has to bring it back.
+    const _: () = assert!(board::SATELLITE_TELEMETRY == 0 && board::SATELLITE_ENVIRONMENT == 0);
     // SAFETY: called once at boot, before anything else touches the arrays;
     // the node table owns them from here on.
     unsafe {

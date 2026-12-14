@@ -13,9 +13,11 @@
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
 use aes::Aes128;
 use heapless::String;
-use sha2::{Digest, Sha256, Sha512};
+use sha2::{Digest, Sha256};
 
-use crate::repeater::{self, hash_frame, ADV_TYPE_CHAT, ADV_TYPE_REPEATER};
+use crate::repeater::{
+    self, hash_frame, ADV_TYPE_CHAT, ADV_TYPE_REPEATER, ADV_TYPE_ROOM, ADV_TYPE_SENSOR,
+};
 use crate::{FrameInfo, PayloadType};
 
 /// The node all bridged JenCore texts without a sender come from.
@@ -39,12 +41,18 @@ const SAVED_RECORD_LEN: usize = 32 + NAME_LEN;
 /// The longest ADVERT payload kept per contact: key, timestamp, signature
 /// and up to 32 bytes of app data.
 pub const SAVED_ADVERT_MAX: usize = 32 + 4 + 64 + 32;
-/// Largest `/prefs/jencore_contacts.bin` (version 2).
-pub const SAVED_IMAGE_MAX: usize = 5 + SAVED_MAX * (SAVED_RECORD_LEN + 2 + SAVED_ADVERT_MAX);
+/// Most of a version-3 record after the version-1 part: flags, kind, path
+/// length, path, ADVERT length and ADVERT.
+const SAVED_EXTRA_MAX: usize = 3 + crate::MAX_PATH_BYTES + 1 + SAVED_ADVERT_MAX;
+/// Largest `/prefs/jencore_contacts.bin` (version 3).
+pub const SAVED_IMAGE_MAX: usize = 5 + SAVED_MAX * (SAVED_RECORD_LEN + SAVED_EXTRA_MAX);
 const SAVED_MAGIC: &[u8; 3] = b"MCC";
 /// Version 1 is C++'s; version 2 (OxiMesh, 2026-12-02) adds the MeshCore
-/// app's contact flags and the contact's last ADVERT to each record.
-const SAVED_VERSION: u8 = 2;
+/// app's contact flags and the contact's last ADVERT to each record;
+/// version 3 (2026-12-11) its `ADV_TYPE_*` and learned path.
+const SAVED_VERSION: u8 = 3;
+/// A record's path length when no path is known.
+const NO_PATH: u8 = 0xFF;
 /// MeshCore contact flag: a favourite (upstream `ContactInfo.flags` bit 0).
 pub const FLAG_FAVOURITE: u8 = 0x01;
 const DEDUP_ENTRIES: usize = 64;
@@ -52,6 +60,17 @@ const RECENT_TEXTS: usize = 32;
 const PENDING_ACKS: usize = 8;
 /// `TXT_MSG` flags of a plain text.
 pub const TXT_FLAGS_PLAIN: u8 = 0;
+/// Upstream `REQ_TYPE_GET_STATUS`.
+pub const REQ_GET_STATUS: u8 = 0x01;
+/// Upstream `REQ_TYPE_KEEP_ALIVE`.
+pub const REQ_KEEP_ALIVE: u8 = 0x02;
+/// Upstream `REQ_TYPE_GET_TELEMETRY_DATA`.
+pub const REQ_GET_TELEMETRY: u8 = 0x03;
+/// Upstream `TXT_TYPE_CLI_DATA`: a command line or its reply (no ACK).
+pub const TXT_FLAGS_CLI_DATA: u8 = 1;
+/// Upstream `TXT_TYPE_SIGNED_PLAIN`: a room server's post, with its
+/// author's key prefix.
+pub const TXT_FLAGS_SIGNED: u8 = 2;
 
 /// A contact or sender name.
 pub type Name = String<{ NAME_LEN - 1 }>;
@@ -155,7 +174,7 @@ fn secret_of(key: &[u8]) -> Option<[u8; 32]> {
     Some(secret)
 }
 
-fn hmac2(secret: &[u8; 32], data: &[u8]) -> [u8; 2] {
+pub(crate) fn hmac2(secret: &[u8; 32], data: &[u8]) -> [u8; 2] {
     let mut block = [0u8; 64];
     block[..32].copy_from_slice(secret);
     let mut inner = Sha256::new();
@@ -169,7 +188,7 @@ fn hmac2(secret: &[u8; 32], data: &[u8]) -> [u8; 2] {
 }
 
 /// AES-128-ECB with the first half of `secret`, the last block zero padded.
-fn aes_encrypt(secret: &[u8; 32], plain: &[u8], out: &mut [u8]) -> usize {
+pub(crate) fn aes_encrypt(secret: &[u8; 32], plain: &[u8], out: &mut [u8]) -> usize {
     let Ok(aes) = Aes128::new_from_slice(&secret[..16]) else {
         return 0;
     };
@@ -184,7 +203,7 @@ fn aes_encrypt(secret: &[u8; 32], plain: &[u8], out: &mut [u8]) -> usize {
     len
 }
 
-fn aes_decrypt(secret: &[u8; 32], cipher: &[u8], out: &mut [u8]) -> usize {
+pub(crate) fn aes_decrypt(secret: &[u8; 32], cipher: &[u8], out: &mut [u8]) -> usize {
     if cipher.is_empty() || !cipher.len().is_multiple_of(16) {
         return 0;
     }
@@ -232,6 +251,90 @@ pub fn encode_group_text(
     Some((5 + cipher_len, body.len() < text.len()))
 }
 
+/// Upstream `MAX_GROUP_DATA_LENGTH`: 184 - 16 - 3.
+pub const MAX_GROUP_DATA_LEN: usize = 165;
+/// Upstream `OUT_PATH_UNKNOWN`: no path, flood.
+pub const FLOOD_PATH: u8 = 0xFF;
+/// Upstream `MAX_PACKET_PAYLOAD`.
+pub(crate) const MAX_PAYLOAD: usize = 184;
+
+/// Upstream `Packet::isValidPathLen`: hash size 1-3, at most 64 path bytes.
+pub fn valid_path_len(path_len: u8) -> bool {
+    let size = usize::from(path_len >> 6) + 1;
+    size != 4 && usize::from(path_len & 63) * size <= crate::MAX_PATH_BYTES
+}
+
+/// The path bytes a valid `path_len` byte names.
+pub fn path_bytes(path_len: u8) -> usize {
+    usize::from(path_len & 63) * (usize::from(path_len >> 6) + 1)
+}
+
+/// Upstream `sendDirect` / `sendZeroHop` of a raw payload
+/// (`createRawData`, `createControlData`): a DIRECT frame along `path`
+/// (`path_len` 0: zero hop). `None` when it does not fit.
+pub fn encode_direct(
+    payload_type: u8,
+    path_len: u8,
+    path: &[u8],
+    payload: &[u8],
+    out: &mut [u8; repeater::MAX_FRAME_LEN],
+) -> Option<usize> {
+    let path = path.get(..path_bytes(path_len))?;
+    let total = 2 + path.len() + payload.len();
+    if !valid_path_len(path_len) || payload.len() > MAX_PAYLOAD || total > out.len() {
+        return None;
+    }
+    out[0] = (payload_type << 2) | 0x02;
+    out[1] = path_len;
+    out[2..2 + path.len()].copy_from_slice(path);
+    out[2 + path.len()..total].copy_from_slice(payload);
+    Some(total)
+}
+
+/// Upstream `sendGroupData` (`createGroupDatagram` of `GRP_DATA`):
+/// `data_type | len | data` sealed with the channel key, flooded with our
+/// path hash size (`route` `None`) or sent DIRECT along a path.
+pub fn encode_group_data(
+    key: &[u8],
+    data_type: u16,
+    data: &[u8],
+    route: Option<(u8, &[u8])>,
+    flood_path_len: u8,
+    out: &mut [u8; repeater::MAX_FRAME_LEN],
+) -> Option<usize> {
+    if data.len() > MAX_GROUP_DATA_LEN {
+        return None;
+    }
+    let secret = secret_of(key)?;
+    let mut plain = [0u8; 3 + MAX_GROUP_DATA_LEN];
+    plain[..2].copy_from_slice(&data_type.to_le_bytes());
+    plain[2] = data.len() as u8;
+    plain[3..3 + data.len()].copy_from_slice(data);
+    let mut cipher = [0u8; MAX_CIPHER_LEN];
+    let cipher_len = aes_encrypt(&secret, &plain[..3 + data.len()], &mut cipher);
+    if cipher_len == 0 {
+        return None;
+    }
+    let mut payload = [0u8; 3 + MAX_CIPHER_LEN];
+    payload[0] = channel_hash(key)?;
+    payload[1..3].copy_from_slice(&hmac2(&secret, &cipher[..cipher_len]));
+    payload[3..3 + cipher_len].copy_from_slice(&cipher[..cipher_len]);
+    let payload = &payload[..3 + cipher_len];
+    match route {
+        Some((path_len, path)) => encode_direct(0x06, path_len, path, payload, out),
+        None => {
+            let total = 2 + payload.len();
+            if total > out.len() {
+                return None;
+            }
+            out[0] = (0x06 << 2) | 0x01;
+            out[1] = flood_path_len & 0xC0;
+            out[2..total].copy_from_slice(payload);
+            Some(total)
+        }
+    }
+}
+
 /// C++ `decodeGroupText`: the `"name: text"` body and its timestamp, `None`
 /// for another channel, a bad MAC or a non-plain text.
 pub fn decode_group_text(key: &[u8], frame: &[u8], info: &FrameInfo) -> Option<(Text, u32)> {
@@ -259,15 +362,14 @@ pub fn decode_group_text(key: &[u8], frame: &[u8], info: &FrameInfo) -> Option<(
     Some((sanitized(&plain[5..len]), timestamp))
 }
 
-/// C++ `sharedSecret` (orlp `ed25519_key_exchange`): X25519 of our clamped
-/// SHA-512(seed) scalar and the peer key's Montgomery u. `None` for a
+/// C++ `sharedSecret` (orlp `ed25519_key_exchange`): X25519 of our private
+/// key's scalar (clamped) and the peer key's Montgomery u. `None` for a
 /// malformed or weak key.
-pub fn shared_secret(seed: &[u8; 32], peer: &[u8; 32]) -> Option<[u8; 32]> {
+pub fn shared_secret(private: &[u8; 64], peer: &[u8; 32]) -> Option<[u8; 32]> {
     let point = curve25519_dalek::edwards::CompressedEdwardsY(*peer).decompress()?;
     let u = point.to_montgomery();
-    let digest = Sha512::digest(seed);
     let mut scalar = [0u8; 32];
-    scalar.copy_from_slice(&digest[..32]);
+    scalar.copy_from_slice(&private[..32]);
     scalar[0] &= 248;
     scalar[31] &= 63;
     scalar[31] |= 64;
@@ -305,7 +407,7 @@ fn seal_datagram(
 }
 
 /// C++ `openDatagram`: checks the MAC and decrypts.
-fn open_datagram(
+pub(crate) fn open_datagram(
     secret: &[u8; 32],
     payload_type: PayloadType,
     frame: &[u8],
@@ -356,31 +458,68 @@ pub fn encode_direct_text(
     seal_datagram(secret, 0x02, dest, src, &plain[..len], path_len_byte, out)
 }
 
-/// C++ `decodeDirectText`: text, timestamp, flags and the ACK to send
-/// back, hashed over the raw text up to its NUL (upstream). Text that is
-/// not valid UTF-8 is dropped, as upstream `isValidUtf8TextAndPadding`.
+/// What [`decode_direct_text`] finds in a direct text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectTextIn {
+    /// The text.
+    pub text: Text,
+    /// The sender's timestamp.
+    pub timestamp: u32,
+    /// `TXT_FLAGS_*` (the flags byte's upper bits).
+    pub txt_type: u8,
+    /// The ACK hash to send (`None` for CLI data).
+    pub ack: Option<u32>,
+    /// A signed post's author key prefix.
+    pub author: [u8; 4],
+}
+
+/// C++ `decodeDirectText` and upstream's other text types: a plain text
+/// (ACK hashed with the `writer`'s key), CLI data (no ACK) or a room
+/// server's signed post (ACK hashed with `our_key`).
 pub fn decode_direct_text(
     secret: &[u8; 32],
     frame: &[u8],
     info: &FrameInfo,
     writer: &[u8; 32],
-) -> Option<(Text, u32, u8, u32)> {
+    our_key: &[u8; 32],
+) -> Option<DirectTextIn> {
     let mut plain = [0u8; MAX_CIPHER_LEN];
     let len = open_datagram(secret, PayloadType::TextMessage, frame, info, &mut plain)?;
-    if len < 5 || plain[4] >> 2 != TXT_FLAGS_PLAIN {
+    if len < 5 {
         return None;
     }
+    let txt_type = plain[4] >> 2;
+    let start = match txt_type {
+        TXT_FLAGS_PLAIN | TXT_FLAGS_CLI_DATA => 5,
+        TXT_FLAGS_SIGNED if len >= 9 => 9,
+        _ => return None,
+    };
     let timestamp = u32::from_le_bytes([plain[0], plain[1], plain[2], plain[3]]);
-    let raw = &plain[5..len];
+    let raw = &plain[start..len];
     let raw = &raw[..raw.iter().position(|&b| b == 0).unwrap_or(raw.len())];
     let text = core::str::from_utf8(raw).ok()?;
-    let ack = ack_hash(timestamp, plain[4], text, writer);
-    Some((
-        Text::try_from(cut(text, MAX_TEXT_LEN)).ok()?,
+    let mut author = [0u8; 4];
+    let ack = match txt_type {
+        TXT_FLAGS_PLAIN => Some(ack_hash(timestamp, plain[4], text, writer)),
+        TXT_FLAGS_SIGNED => {
+            author.copy_from_slice(&plain[5..9]);
+            let mut sha = Sha256::new();
+            sha.update(&plain[..start + raw.len()]);
+            sha.update(our_key);
+            let digest = sha.finalize();
+            Some(u32::from_le_bytes([
+                digest[0], digest[1], digest[2], digest[3],
+            ]))
+        }
+        _ => None,
+    };
+    Some(DirectTextIn {
+        text: Text::try_from(cut(text, MAX_TEXT_LEN)).ok()?,
         timestamp,
-        plain[4],
+        txt_type,
         ack,
-    ))
+        author,
+    })
 }
 
 /// Upstream `composeMsgPacket`: the longest direct text, in bytes (two
@@ -507,6 +646,12 @@ pub struct Contact {
     /// The MeshCore app's contact flags ([`FLAG_FAVOURITE`]); OxiCore
     /// itself only reads the favourite bit.
     pub app_flags: u8,
+    /// `ADV_TYPE_*` from its ADVERT (chat until one says otherwise). Only
+    /// chat contacts take texts from the Meshtastic side.
+    pub kind: u8,
+    /// A room server's newest post we have (upstream `sync_since`; RAM
+    /// only): sent with a login and keep-alives.
+    pub sync_since: u32,
     secret: Option<[u8; 32]>,
     last_used: u32,
 }
@@ -532,6 +677,8 @@ impl Contact {
             position,
             lastmod,
             app_flags,
+            kind: ADV_TYPE_CHAT,
+            sync_since: 0,
             secret: None,
             last_used: 0,
         }
@@ -546,7 +693,7 @@ impl Contact {
 /// What became of an ADVERT's node (upstream's auto-add rules).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
-    /// A contact (already one, or added); also a repeater, never one.
+    /// A contact (already one, or added).
     Contact,
     /// Added in place of this contact (the oldest non-favourite).
     Replaced([u8; 32]),
@@ -563,8 +710,8 @@ pub enum Kept {
 pub struct AutoAdd {
     /// Upstream `manual_add_contacts` bit 0: only the types in `types`.
     pub manual: bool,
-    /// `AUTO_ADD_*` bits: 0x01 overwrite oldest, 0x02 chat (0x04 repeater,
-    /// 0x08 room, 0x10 sensor: OxiCore keeps chat contacts only).
+    /// `AUTO_ADD_*` bits: 0x01 overwrite oldest, 0x02 chat, 0x04 repeater,
+    /// 0x08 room server, 0x10 sensor.
     pub types: u8,
     /// 0: no limit; N: up to N-1 hops.
     pub max_hops: u8,
@@ -581,9 +728,18 @@ impl Default for AutoAdd {
 }
 
 impl AutoAdd {
-    /// A chat node heard `hops` away may be added.
-    pub fn allows_chat(&self, hops: u8) -> bool {
-        (!self.manual || self.types & 0x02 != 0) && (self.max_hops == 0 || hops < self.max_hops)
+    /// Upstream `shouldAutoAddContactType` and the hop limit: a node of
+    /// this `ADV_TYPE_*` heard `hops` away may be added. Without manual add
+    /// every type is.
+    pub fn allows(&self, kind: u8, hops: u8) -> bool {
+        let bit = match kind {
+            ADV_TYPE_CHAT => 0x02,
+            ADV_TYPE_REPEATER => 0x04,
+            ADV_TYPE_ROOM => 0x08,
+            ADV_TYPE_SENSOR => 0x10,
+            _ => 0,
+        };
+        (!self.manual || self.types & bit != 0) && (self.max_hops == 0 || hops < self.max_hops)
     }
 
     /// A full list gives up its oldest non-favourite.
@@ -668,6 +824,8 @@ impl Contacts {
                     position: None,
                     lastmod: 0,
                     app_flags: 0,
+                    kind: ADV_TYPE_CHAT,
+                    sync_since: 0,
                     secret: None,
                     last_used: 0,
                 };
@@ -727,6 +885,7 @@ impl Contacts {
         entry.position = contact.position;
         entry.lastmod = contact.lastmod;
         entry.app_flags = contact.app_flags;
+        entry.kind = contact.kind;
         index
     }
 
@@ -844,19 +1003,24 @@ pub enum Event {
         hops: u8,
         /// The sender's timestamp.
         timestamp: u32,
-        /// The ACK frame.
-        ack: [u8; 6],
+        /// The ACK frame (none for CLI data).
+        ack: Option<[u8; 6]>,
+        /// `TXT_FLAGS_*`: plain texts reach both apps, the others the
+        /// MeshCore app only.
+        txt_type: u8,
+        /// A signed post's author key prefix.
+        author: [u8; 4],
     },
-    /// A named node from an ADVERT (contact or repeater) to show the phone.
+    /// A named node from an ADVERT to show the phone.
     Node {
-        /// Its node number.
+        /// Its node number (a non-chat node's is its key's).
         num: u32,
         /// Its name.
         name: Name,
         /// Its key.
         key: [u8; 32],
-        /// A repeater (not messagable).
-        repeater: bool,
+        /// `ADV_TYPE_*`: only chat nodes take texts.
+        kind: u8,
         /// Latitude/longitude in 1e-6 degrees, when advertised.
         position: Option<(i32, i32)>,
         /// Nodes to drop: an earlier group-text node and a key-numbered one.
@@ -879,6 +1043,90 @@ pub enum Event {
     },
 }
 
+/// A route a contact sent us in a PATH packet (upstream
+/// `onContactPathRecv`): its path to reach it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LearnedPath {
+    /// The contact.
+    pub key: [u8; 32],
+    /// The path length byte (hash size and count).
+    pub path_len: u8,
+    /// The path's hashes.
+    pub path: heapless::Vec<u8, { crate::MAX_PATH_BYTES }>,
+}
+
+/// A server's answer to one of our requests (upstream
+/// `onContactResponse`), from a RESPONSE or inside a PATH.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    /// The contact that answered.
+    pub key: [u8; 32],
+    /// The decrypted data: the request's tag, then the answer (padded to
+    /// the cipher block, as upstream hands it on).
+    pub data: heapless::Vec<u8, MAX_CIPHER_LEN>,
+    /// In a PATH: the contact's route to it (length byte and hashes).
+    pub route: Option<(u8, heapless::Vec<u8, { crate::MAX_PATH_BYTES }>)>,
+    /// The path the packet itself came along (length byte and hashes).
+    pub came_along: (u8, heapless::Vec<u8, { crate::MAX_PATH_BYTES }>),
+}
+
+/// The path a received frame came along: its length byte and hashes.
+pub(crate) fn path_of(
+    frame: &[u8],
+    info: &FrameInfo,
+) -> (u8, heapless::Vec<u8, { crate::MAX_PATH_BYTES }>) {
+    let n = usize::from(info.path_hash_count) * usize::from(info.path_hash_size);
+    let path = &frame[info.header_len - n..info.header_len];
+    let path_len = (info.path_hash_size.saturating_sub(1) << 6) | info.path_hash_count;
+    (
+        path_len,
+        heapless::Vec::from_slice(path).unwrap_or_default(),
+    )
+}
+
+/// `payload` as a frame of `payload_type`: DIRECT along `route`, or a
+/// flood with our path hash size.
+pub(crate) fn routed(
+    payload_type: u8,
+    payload: &[u8],
+    route: Option<(u8, &[u8])>,
+    flood_path_len: u8,
+    out: &mut [u8; repeater::MAX_FRAME_LEN],
+) -> Option<usize> {
+    if let Some((path_len, path)) = route {
+        return encode_direct(payload_type, path_len, path, payload, out);
+    }
+    let total = 2 + payload.len();
+    if payload.len() > MAX_PAYLOAD || total > out.len() {
+        return None;
+    }
+    out[0] = (payload_type << 2) | 0x01;
+    out[1] = flood_path_len & 0xC0;
+    out[2..total].copy_from_slice(payload);
+    Some(total)
+}
+
+/// One saved record's length at `at` (`None` when it cannot be one).
+fn saved_record_len(image: &[u8], at: usize, version: u8) -> Option<usize> {
+    if version == 1 {
+        return Some(SAVED_RECORD_LEN);
+    }
+    let mut len = SAVED_RECORD_LEN + 1;
+    if version == 3 {
+        let path_len = *image.get(at + len + 1)?;
+        if path_len != NO_PATH && !valid_path_len(path_len) {
+            return None;
+        }
+        len += 2 + if path_len == NO_PATH {
+            0
+        } else {
+            path_bytes(path_len)
+        };
+    }
+    let advert_len = usize::from(*image.get(at + len)?);
+    (advert_len <= SAVED_ADVERT_MAX).then_some(len + 1 + advert_len)
+}
+
 struct Recent {
     packet_id: u32,
     sender: Name,
@@ -892,13 +1140,15 @@ pub struct Companion {
     pub contacts: Contacts,
     /// Counters.
     pub counters: Counters,
-    identity: Option<([u8; 32], [u8; 32])>,
+    identity: Option<([u8; 64], [u8; 32])>,
     dedup: [u32; DEDUP_ENTRIES],
     dedup_next: usize,
     recent: heapless::Deque<Recent, RECENT_TEXTS>,
     pending: [Pending; PENDING_ACKS],
     last_tx_timestamp: u32,
     for_us: bool,
+    learned: Option<LearnedPath>,
+    response: Option<Response>,
 }
 
 impl Default for Companion {
@@ -921,12 +1171,15 @@ impl Companion {
             pending: [Pending::default(); PENDING_ACKS],
             last_tx_timestamp: 0,
             for_us: false,
+            learned: None,
+            response: None,
         }
     }
 
     /// C++ `setIdentity`: secrets derived for another key are dropped.
-    pub fn set_identity(&mut self, seed: [u8; 32], key: [u8; 32]) {
-        self.identity = Some((seed, key));
+    /// `private` is the 64-byte MeshCore private key.
+    pub fn set_identity(&mut self, private: [u8; 64], key: [u8; 32]) {
+        self.identity = Some((private, key));
         for contact in &mut self.contacts.entries {
             contact.secret = None;
         }
@@ -935,6 +1188,11 @@ impl Companion {
     /// Our identity is installed.
     pub fn has_identity(&self) -> bool {
         self.identity.is_some()
+    }
+
+    /// The public key of the installed identity.
+    pub fn identity_key(&self) -> Option<[u8; 32]> {
+        self.identity.map(|(_, key)| key)
     }
 
     fn seen(&self, hash: u32) -> bool {
@@ -947,10 +1205,10 @@ impl Companion {
     }
 
     fn secret(&mut self, index: usize) -> Option<[u8; 32]> {
-        let (seed, _) = self.identity?;
+        let (private, _) = self.identity?;
         let contact = &mut self.contacts.entries[index];
         if contact.secret.is_none() {
-            contact.secret = shared_secret(&seed, &contact.public_key);
+            contact.secret = shared_secret(&private, &contact.public_key);
         }
         contact.secret
     }
@@ -959,13 +1217,13 @@ impl Companion {
     /// share with `peer`. Used before a contact comes back from flash, so a
     /// forged frame cannot shuffle contacts.
     pub fn opens_from(&self, peer: &[u8; 32], frame: &[u8]) -> bool {
-        let Some((seed, _)) = self.identity else {
+        let Some((private, _)) = self.identity else {
             return false;
         };
         let Some(info) = FrameInfo::parse(frame) else {
             return false;
         };
-        let Some(secret) = shared_secret(&seed, peer) else {
+        let Some(secret) = shared_secret(&private, peer) else {
             return false;
         };
         let mut plain = [0u8; MAX_CIPHER_LEN];
@@ -1156,7 +1414,7 @@ impl Companion {
             .contacts
             .entries
             .iter()
-            .position(|c| c.node_num == node_num)?;
+            .position(|c| c.node_num == node_num && c.kind == ADV_TYPE_CHAT)?;
         if now_s == 0 {
             return None;
         }
@@ -1298,6 +1556,8 @@ impl Companion {
         path_len_byte: u8,
     ) -> Option<Event> {
         self.for_us = false;
+        self.learned = None;
+        self.response = None;
         let info = FrameInfo::parse(frame)?;
         match info.payload_type {
             PayloadType::GroupText => self.group_text(frame, &info, channel_keys),
@@ -1308,6 +1568,7 @@ impl Companion {
                 self.settle(u32::from_le_bytes([p[0], p[1], p[2], p[3]]), false)
             }
             PayloadType::Path => self.path_ack(frame, &info),
+            PayloadType::Response => self.response_datagram(frame, &info),
             _ => None,
         }
     }
@@ -1388,9 +1649,8 @@ impl Companion {
         }
         let advert_timestamp = u32::from_le_bytes(payload[32..36].try_into().ok()?);
         let flags = payload[APP_AT];
-        let node_type = flags & 0x0F;
-        let repeater = node_type == ADV_TYPE_REPEATER;
-        if (node_type != ADV_TYPE_CHAT && !repeater) || flags & 0x80 == 0 {
+        let kind = flags & 0x0F;
+        if !(ADV_TYPE_CHAT..=ADV_TYPE_SENSOR).contains(&kind) || flags & 0x80 == 0 {
             return None;
         }
         let mut at = APP_AT + 1;
@@ -1428,19 +1688,9 @@ impl Companion {
                 return None;
             }
         }
-        if repeater {
-            return Some(Event::Node {
-                num: node_num_for_key(&key),
-                name,
-                key,
-                repeater: true,
-                position,
-                retire: [0, 0],
-                advert_timestamp,
-                new_contact: false,
-                kept: Kept::Contact,
-            });
-        }
+        // Other kinds are shown to the Meshtastic side (repeaters) by their
+        // key's number, as before they could be contacts.
+        let chat = kind == ADV_TYPE_CHAT;
         if let Some(index) = self
             .contacts
             .entries
@@ -1452,11 +1702,16 @@ impl Companion {
                 let contact = &mut self.contacts.entries[index];
                 contact.last_advert = advert_timestamp;
                 contact.position = position.or(contact.position);
+                contact.kind = kind;
                 return Some(Event::Node {
-                    num: contact.node_num,
+                    num: if chat {
+                        contact.node_num
+                    } else {
+                        node_num_for_key(&key)
+                    },
                     name,
                     key,
-                    repeater: false,
+                    kind,
                     position,
                     retire: [0, 0],
                     advert_timestamp,
@@ -1477,7 +1732,7 @@ impl Companion {
                     num: node_num_for_key(&key),
                     name: name.clone(),
                     key,
-                    repeater: false,
+                    kind,
                     position,
                     retire: [0, 0],
                     advert_timestamp,
@@ -1485,7 +1740,7 @@ impl Companion {
                     kept,
                 })
             };
-            if !self.auto_add.allows_chat(info.path_hash_count) {
+            if !self.auto_add.allows(kind, info.path_hash_count) {
                 return not_added(Kept::NotAdded);
             }
             let overwrite = self.auto_add.overwrite_oldest();
@@ -1501,14 +1756,28 @@ impl Companion {
         let contact = &mut self.contacts.entries[index];
         contact.last_advert = advert_timestamp;
         contact.position = position.or(contact.position);
+        contact.kind = kind;
         let contact = &self.contacts.entries[index];
+        if !chat {
+            return Some(Event::Node {
+                num: node_num_for_key(&key),
+                name: contact.name.clone(),
+                key,
+                kind,
+                position,
+                advert_timestamp,
+                new_contact: !known,
+                kept,
+                retire: [0, 0],
+            });
+        }
         let group_node = sender_node_num(&contact.name);
         let keyed = node_num_for_key(&key);
         Some(Event::Node {
             num: contact.node_num,
             name: contact.name.clone(),
             key,
-            repeater: false,
+            kind,
             position,
             advert_timestamp,
             new_contact: !known,
@@ -1547,29 +1816,35 @@ impl Companion {
                 continue;
             };
             let writer = self.contacts.entries[index].public_key;
-            let Some((text, timestamp, _, ack)) = decode_direct_text(&secret, frame, info, &writer)
-            else {
+            let Some(got) = decode_direct_text(&secret, frame, info, &writer, &our_key) else {
                 continue;
             };
             self.remember(hash);
             self.for_us = true;
             self.contacts.touch_index(index);
             self.counters.dm_rx += 1;
-            let contact = &self.contacts.entries[index];
-            let ack = encode_ack(ack, path_len_byte);
+            let contact = &mut self.contacts.entries[index];
+            // Upstream: a room server's posts move the contact's sync point.
+            if got.txt_type == TXT_FLAGS_SIGNED && got.timestamp > contact.sync_since {
+                contact.sync_since = got.timestamp;
+            }
             return Some(Event::DirectText {
                 from: contact.node_num,
                 name: contact.name.clone(),
                 key: contact.public_key,
-                text,
+                text: got.text,
                 hops: info.path_hash_count,
-                timestamp,
-                ack,
+                timestamp: got.timestamp,
+                ack: got.ack.map(|ack| encode_ack(ack, path_len_byte)),
+                txt_type: got.txt_type,
+                author: got.author,
             });
         }
         None
     }
 
+    /// A PATH from a contact: its route to it (kept for
+    /// [`Self::take_learned_path`]) and the ACK it may carry.
     fn path_ack(&mut self, frame: &[u8], info: &FrameInfo) -> Option<Event> {
         let (_, our_key) = self.identity?;
         if info.payload_len < 1 + 1 + 2 + 16 {
@@ -1587,22 +1862,201 @@ impl Companion {
             let Some(secret) = self.secret(index) else {
                 continue;
             };
-            if let Some(hash) = decode_path_ack(&secret, frame, info) {
-                self.for_us = true;
+            let mut plain = [0u8; MAX_CIPHER_LEN];
+            let Some(len) = open_datagram(&secret, PayloadType::Path, frame, info, &mut plain)
+            else {
+                continue;
+            };
+            self.for_us = true;
+            let path_len = plain[0];
+            let path_end = 1 + path_bytes(path_len);
+            if !valid_path_len(path_len) || path_end >= len {
+                return None;
+            }
+            self.learned = Some(LearnedPath {
+                key: self.contacts.entries[index].public_key,
+                path_len,
+                path: heapless::Vec::from_slice(&plain[1..path_end]).unwrap_or_default(),
+            });
+            let extra = &plain[path_end..len];
+            if extra[0] & 0x0F == 0x03 && extra.len() > 4 {
+                let hash = u32::from_le_bytes([extra[1], extra[2], extra[3], extra[4]]);
                 return self.settle(hash, false);
             }
+            if extra[0] & 0x0F == 0x01 && extra.len() > 1 {
+                let route = self
+                    .learned
+                    .as_ref()
+                    .map(|learned| (learned.path_len, learned.path.clone()));
+                self.response = Some(Response {
+                    key: self.contacts.entries[index].public_key,
+                    data: heapless::Vec::from_slice(&extra[1..]).unwrap_or_default(),
+                    route,
+                    came_along: path_of(frame, info),
+                });
+            }
+            return None;
         }
         None
     }
 
-    /// C++ `exportContacts`, version 2: 16 contacts, favourites first,
+    /// The route the last frame taught (a PATH from a contact).
+    pub fn take_learned_path(&mut self) -> Option<LearnedPath> {
+        self.learned.take()
+    }
+
+    /// The last frame taught a path or carried a server's answer.
+    pub fn has_server_news(&self) -> bool {
+        self.learned.is_some() || self.response.is_some()
+    }
+
+    /// The server answer the last frame carried.
+    pub fn take_response(&mut self) -> Option<Response> {
+        self.response.take()
+    }
+
+    /// Upstream `onPeerDataRecv` for `PAYLOAD_TYPE_RESPONSE`.
+    fn response_datagram(&mut self, frame: &[u8], info: &FrameInfo) -> Option<Event> {
+        let (_, our_key) = self.identity?;
+        if info.payload_len < 1 + 1 + 2 + 16 {
+            return None;
+        }
+        let payload = &frame[info.header_len..];
+        if payload[0] != our_key[0] {
+            return None;
+        }
+        let hash = hash_frame(frame, info);
+        if self.seen(hash) {
+            return None;
+        }
+        let src = payload[1];
+        for index in 0..self.contacts.entries.len() {
+            if self.contacts.entries[index].public_key[0] != src {
+                continue;
+            }
+            let Some(secret) = self.secret(index) else {
+                continue;
+            };
+            let mut plain = [0u8; MAX_CIPHER_LEN];
+            let Some(len) = open_datagram(&secret, PayloadType::Response, frame, info, &mut plain)
+            else {
+                continue;
+            };
+            self.remember(hash);
+            self.for_us = true;
+            self.response = Some(Response {
+                key: self.contacts.entries[index].public_key,
+                data: heapless::Vec::from_slice(&plain[..len]).unwrap_or_default(),
+                route: None,
+                came_along: path_of(frame, info),
+            });
+            return None;
+        }
+        None
+    }
+
+    /// Upstream `createDatagram` for a contact (a request, a keep-alive):
+    /// `plain` sealed as `payload_type`, along `route` (path length byte
+    /// and hashes) or flooded with `flood_path_len`. `None` for an unknown
+    /// contact or when it does not fit.
+    pub fn contact_datagram(
+        &mut self,
+        key: &[u8; 32],
+        payload_type: u8,
+        plain: &[u8],
+        route: Option<(u8, &[u8])>,
+        flood_path_len: u8,
+        out: &mut [u8; repeater::MAX_FRAME_LEN],
+    ) -> Option<usize> {
+        let (_, our_key) = self.identity?;
+        let index = self
+            .contacts
+            .entries
+            .iter()
+            .position(|c| &c.public_key == key)?;
+        let secret = self.secret(index)?;
+        let mut sealed = [0u8; repeater::MAX_FRAME_LEN];
+        let len = seal_datagram(
+            &secret,
+            payload_type,
+            key[0],
+            our_key[0],
+            plain,
+            flood_path_len & 0xC0,
+            &mut sealed,
+        )?;
+        self.contacts.touch_index(index);
+        self.counters.tx_sent += 1;
+        routed(payload_type, &sealed[2..len], route, flood_path_len, out)
+    }
+
+    /// Upstream `checkConnections`: a `KEEP_ALIVE` request to a server we
+    /// are logged in to, along `route`, and the ACK hash it answers with
+    /// (SHA-256 of the request and our key).
+    pub fn keep_alive(
+        &mut self,
+        key: &[u8; 32],
+        now_s: u32,
+        route: (u8, &[u8]),
+        out: &mut [u8; repeater::MAX_FRAME_LEN],
+    ) -> Option<(usize, u32)> {
+        let (_, our_key) = self.identity?;
+        let sync_since = self.contacts.by_key(key)?.sync_since;
+        let mut data = [0u8; 9];
+        data[..4].copy_from_slice(&self.next_tx_timestamp(now_s).to_le_bytes());
+        data[4] = REQ_KEEP_ALIVE;
+        data[5..].copy_from_slice(&sync_since.to_le_bytes());
+        let mut sha = Sha256::new();
+        sha.update(data);
+        sha.update(our_key);
+        let digest = sha.finalize();
+        let ack = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]);
+        let len = self.contact_datagram(key, 0x00, &data, Some(route), 0, out)?;
+        Some((len, ack))
+    }
+
+    /// Upstream `createAnonDatagram` (`ANON_REQ`: a login, an anonymous
+    /// request): our key in clear, `plain` sealed with the secret we share
+    /// with `key`, along `route` or flooded.
+    pub fn anon_datagram(
+        &self,
+        key: &[u8; 32],
+        plain: &[u8],
+        route: Option<(u8, &[u8])>,
+        flood_path_len: u8,
+        out: &mut [u8; repeater::MAX_FRAME_LEN],
+    ) -> Option<usize> {
+        let (private, our_key) = self.identity?;
+        let secret = shared_secret(&private, key)?;
+        let mut cipher = [0u8; MAX_CIPHER_LEN];
+        let cipher_len = aes_encrypt(&secret, plain, &mut cipher);
+        if cipher_len == 0 || 1 + 32 + 2 + cipher_len > MAX_PAYLOAD {
+            return None;
+        }
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = key[0];
+        payload[1..33].copy_from_slice(&our_key);
+        payload[33..35].copy_from_slice(&hmac2(&secret, &cipher[..cipher_len]));
+        payload[35..35 + cipher_len].copy_from_slice(&cipher[..cipher_len]);
+        routed(
+            0x07,
+            &payload[..35 + cipher_len],
+            route,
+            flood_path_len,
+            out,
+        )
+    }
+
+    /// C++ `exportContacts`, version 3: 16 contacts, favourites first,
     /// then the most recently used, newest first. `advert` copies a
     /// contact's last ADVERT payload into its buffer and returns its length
-    /// (0 for none).
+    /// (0 for none); `route` its learned path, returning the path length
+    /// byte (`0xFF` for none).
     pub fn export_contacts(
         &self,
         out: &mut [u8],
         mut advert: impl FnMut(&[u8; 32], &mut [u8]) -> usize,
+        mut route: impl FnMut(&[u8; 32], &mut [u8]) -> u8,
     ) -> usize {
         let mut order: heapless::Vec<&Contact, SAVED_MAX> = heapless::Vec::new();
         // C++ picks the newest remaining one each time (no sort code).
@@ -1628,7 +2082,7 @@ impl Companion {
         out[4] = 0;
         let mut at = 5;
         for contact in order {
-            let record_max = SAVED_RECORD_LEN + 2 + SAVED_ADVERT_MAX;
+            let record_max = SAVED_RECORD_LEN + SAVED_EXTRA_MAX;
             if at + record_max > out.len() {
                 break;
             }
@@ -1636,26 +2090,43 @@ impl Companion {
             record.fill(0);
             record[..32].copy_from_slice(&contact.public_key);
             record[32..32 + contact.name.len()].copy_from_slice(contact.name.as_bytes());
-            record[SAVED_RECORD_LEN] = contact.app_flags;
-            let len = advert(&contact.public_key, &mut record[SAVED_RECORD_LEN + 2..])
-                .min(SAVED_ADVERT_MAX);
-            record[SAVED_RECORD_LEN + 1] = len as u8;
-            at += SAVED_RECORD_LEN + 2 + len;
+            let mut i = SAVED_RECORD_LEN;
+            record[i] = contact.app_flags;
+            record[i + 1] = contact.kind;
+            let mut path = [0u8; crate::MAX_PATH_BYTES];
+            let path_len = route(&contact.public_key, &mut path);
+            let path_len = if path_len != NO_PATH && valid_path_len(path_len) {
+                path_len
+            } else {
+                NO_PATH
+            };
+            record[i + 2] = path_len;
+            i += 3;
+            if path_len != NO_PATH {
+                let n = path_bytes(path_len);
+                record[i..i + n].copy_from_slice(&path[..n]);
+                i += n;
+            }
+            let len = advert(&contact.public_key, &mut record[i + 1..]).min(SAVED_ADVERT_MAX);
+            record[i] = len as u8;
+            at += i + 1 + len;
             out[4] += 1;
         }
         at
     }
 
-    /// C++ `importContacts` (version 1, C++'s, or 2): oldest first, so the
-    /// newest ends up the most recent. The contacts loaded, as node events
-    /// for the phone; `advert` gets each saved ADVERT payload.
+    /// C++ `importContacts` (version 1, C++'s, 2 or 3): oldest first, so
+    /// the newest ends up the most recent. The contacts loaded, as node
+    /// events for the phone; `advert` gets each saved ADVERT payload,
+    /// `route` each saved path (length byte and hashes).
     pub fn import_contacts(
         &mut self,
         image: &[u8],
         mut each: impl FnMut(Event),
         mut advert: impl FnMut(&[u8; 32], &[u8]),
+        mut route: impl FnMut(&[u8; 32], u8, &[u8]),
     ) -> usize {
-        if image.len() < 5 || &image[..3] != SAVED_MAGIC || !matches!(image[3], 1 | 2) {
+        if image.len() < 5 || &image[..3] != SAVED_MAGIC || !matches!(image[3], 1..=3) {
             return 0;
         }
         let version = image[3];
@@ -1667,16 +2138,8 @@ impl Companion {
         let mut records: heapless::Vec<(usize, usize), SAVED_MAX> = heapless::Vec::new();
         let mut at = 5;
         for _ in 0..count {
-            let len = if version == 1 {
-                SAVED_RECORD_LEN
-            } else {
-                let Some(&advert_len) = image.get(at + SAVED_RECORD_LEN + 1) else {
-                    return 0;
-                };
-                if usize::from(advert_len) > SAVED_ADVERT_MAX {
-                    return 0;
-                }
-                SAVED_RECORD_LEN + 2 + usize::from(advert_len)
+            let Some(len) = saved_record_len(image, at, version) else {
+                return 0;
             };
             if at + len > image.len() {
                 return 0;
@@ -1697,9 +2160,21 @@ impl Companion {
             }
             let name: Name = sanitized(&record[32..32 + NAME_LEN - 1]);
             let index = self.contacts.upsert(&key, &name);
-            if version == 2 {
+            if version >= 2 {
                 self.contacts.entries[index].app_flags = record[SAVED_RECORD_LEN];
-                let payload = &record[SAVED_RECORD_LEN + 2..];
+                // Version 3: kind, path length and path before the ADVERT.
+                let mut i = SAVED_RECORD_LEN + 1;
+                if version == 3 {
+                    self.contacts.entries[index].kind = record[i];
+                    let path_len = record[i + 1];
+                    i += 2;
+                    if path_len != NO_PATH {
+                        let n = path_bytes(path_len);
+                        route(&key, path_len, &record[i..i + n]);
+                        i += n;
+                    }
+                }
+                let payload = &record[i + 1..];
                 if !payload.is_empty() {
                     advert(&key, payload);
                 }
@@ -1707,11 +2182,26 @@ impl Companion {
             let contact = &self.contacts.entries[index];
             let group_node = sender_node_num(&contact.name);
             let keyed = node_num_for_key(&key);
+            if contact.kind != ADV_TYPE_CHAT {
+                each(Event::Node {
+                    num: keyed,
+                    name: contact.name.clone(),
+                    key,
+                    kind: contact.kind,
+                    position: None,
+                    advert_timestamp: 0,
+                    new_contact: false,
+                    kept: Kept::Contact,
+                    retire: [0, 0],
+                });
+                loaded += 1;
+                continue;
+            }
             each(Event::Node {
                 num: contact.node_num,
                 name: contact.name.clone(),
                 key,
-                repeater: false,
+                kind: ADV_TYPE_CHAT,
                 position: None,
                 advert_timestamp: 0,
                 new_contact: false,
@@ -1736,7 +2226,7 @@ impl Companion {
         let mut count: u32 = 0;
         for contact in self.contacts.iter() {
             let mut h: u32 = 2_166_136_261;
-            let flags = [contact.app_flags];
+            let flags = [contact.app_flags, contact.kind];
             for &b in contact
                 .public_key
                 .iter()
@@ -1775,6 +2265,41 @@ fn mention_len(text: &str, name: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn raw_and_group_data_frames_are_laid_out_as_upstream() {
+        assert!(valid_path_len(0));
+        assert!(valid_path_len(64)); // 2-byte hashes, no hops
+        assert!(!valid_path_len(0xC0)); // hash size 4: reserved
+        assert!(!valid_path_len(FLOOD_PATH));
+        assert!(!valid_path_len(0x41 + 32)); // 33 two-byte hashes: 66 bytes
+        let mut out = [0u8; repeater::MAX_FRAME_LEN];
+        // RAW_CUSTOM along a 2-hop, 1-byte path.
+        let len = encode_direct(0x0F, 2, &[0xAA, 0xBB], b"data", &mut out).unwrap();
+        assert_eq!(
+            &out[..len],
+            &[0x0F << 2 | 0x02, 2, 0xAA, 0xBB, b'd', b'a', b't', b'a']
+        );
+        // CONTROL zero hop.
+        let len = encode_direct(0x0B, 0, &[], &[0x81, 1], &mut out).unwrap();
+        assert_eq!(&out[..len], &[0x0B << 2 | 0x02, 0, 0x81, 1]);
+        // A path shorter than its length byte says: refused.
+        assert!(encode_direct(0x0F, 3, &[1, 2], b"x", &mut out).is_none());
+        // GRP_DATA flood: header, our hash size with no hops, the channel
+        // hash, then a MAC and whole AES blocks.
+        let key = hashtag_key("#test");
+        let len = encode_group_data(&key, 0x1234, b"hello", None, 0x41, &mut out).unwrap();
+        assert_eq!(out[0], 0x06 << 2 | 0x01);
+        assert_eq!(out[1], 0x40);
+        assert_eq!(out[2], channel_hash(&key).unwrap());
+        assert_eq!((len - 5) % 16, 0);
+        let info = FrameInfo::parse(&out[..len]).unwrap();
+        assert_eq!(info.payload_type, PayloadType::GroupData);
+        // Too long for a group datagram.
+        assert!(
+            encode_group_data(&key, 1, &[0; MAX_GROUP_DATA_LEN + 1], None, 0, &mut out).is_none()
+        );
+    }
     use super::*;
     use crate::repeater::{Identity, Repeater};
 
@@ -1811,13 +2336,16 @@ mod tests {
     #[test]
     fn both_sides_derive_the_same_secret_and_dms_get_acked() {
         let (alice, bob) = (identity(1), identity(90));
-        let ab = shared_secret(&alice.seed(), &bob.public_key).unwrap();
-        assert_eq!(ab, shared_secret(&bob.seed(), &alice.public_key).unwrap());
+        let ab = shared_secret(&alice.private_key(), &bob.public_key).unwrap();
+        assert_eq!(
+            ab,
+            shared_secret(&bob.private_key(), &alice.public_key).unwrap()
+        );
 
         let mut a = Companion::new();
-        a.set_identity(alice.seed(), alice.public_key);
+        a.set_identity(alice.private_key(), alice.public_key);
         let mut b = Companion::new();
-        b.set_identity(bob.seed(), bob.public_key);
+        b.set_identity(bob.private_key(), bob.public_key);
         // Each learns the other from a signed ADVERT.
         let advert = |id: &Identity, name: &str| {
             let mut r = Repeater::new();
@@ -1829,7 +2357,7 @@ mod tests {
         };
         let Some(Event::Node {
             num: bob_num,
-            repeater: false,
+            kind: ADV_TYPE_CHAT,
             ..
         }) = a.handle_frame(&advert(&bob, "Bob"), core::iter::empty(), 0)
         else {
@@ -1850,7 +2378,7 @@ mod tests {
         };
         assert_eq!((text.as_str(), name.as_str()), ("hola 👋", "Alice"));
         assert_eq!(
-            a.handle_frame(&ack, core::iter::empty(), 0),
+            a.handle_frame(&ack.unwrap(), core::iter::empty(), 0),
             Some(Event::Delivery {
                 from: bob_num,
                 packet_id: 77,
@@ -1902,7 +2430,7 @@ mod tests {
         };
         assert_eq!((text.as_str(), timestamp), ("app", 1_700_000_100));
         assert_eq!(
-            a.handle_frame(&ack, core::iter::empty(), 0),
+            a.handle_frame(&ack.unwrap(), core::iter::empty(), 0),
             Some(Event::Delivery {
                 from: bob_num,
                 packet_id: ack_expected,
@@ -1940,7 +2468,7 @@ mod tests {
     fn adverts_are_verified_newer_and_signed_to_the_end() {
         let (alice, bob) = (identity(1), identity(90));
         let mut a = Companion::new();
-        a.set_identity(alice.seed(), alice.public_key);
+        a.set_identity(alice.private_key(), alice.public_key);
         assert!(a
             .handle_frame(&advert_at(&bob, "Bob", 1000), core::iter::empty(), 0)
             .is_some());
@@ -1980,9 +2508,9 @@ mod tests {
     fn long_acks_settle_and_late_attempts_are_encoded() {
         let (alice, bob) = (identity(1), identity(90));
         let mut a = Companion::new();
-        a.set_identity(alice.seed(), alice.public_key);
+        a.set_identity(alice.private_key(), alice.public_key);
         let mut b = Companion::new();
-        b.set_identity(bob.seed(), bob.public_key);
+        b.set_identity(bob.private_key(), bob.public_key);
         a.handle_frame(&advert_at(&bob, "Bob", 1000), core::iter::empty(), 0);
         b.handle_frame(&advert_at(&alice, "Alice", 1000), core::iter::empty(), 0);
 
@@ -2008,7 +2536,7 @@ mod tests {
         };
         assert!(b.addressed_to_us());
         assert_eq!(text.as_str(), "retry");
-        let mut long_ack = heapless::Vec::<u8, 8>::from_slice(&ack).unwrap();
+        let mut long_ack = heapless::Vec::<u8, 8>::from_slice(&ack.unwrap()).unwrap();
         long_ack.extend_from_slice(&[5, 0x77]).unwrap();
         assert!(matches!(
             a.handle_frame(&long_ack, core::iter::empty(), 0),
@@ -2020,6 +2548,251 @@ mod tests {
         assert!(a
             .app_direct_text(&bob.public_key[..6], 1, 4, &long, 0, 0, &mut frame)
             .is_none());
+    }
+
+    #[test]
+    fn room_servers_and_repeaters_are_contacts_and_paths_are_learned() {
+        let (me, room) = (identity(1), identity(60));
+        let mut c = Companion::new();
+        c.set_identity(me.private_key(), me.public_key);
+        let advert = |id: &Identity, kind: u8, name: &str| {
+            let mut r = Repeater::new();
+            r.identity = Some(id.clone());
+            r.node_type = kind;
+            let mut frame = [0u8; repeater::MAX_FRAME_LEN];
+            let len = r.build_advert(&mut frame, name, 1000, false).unwrap();
+            heapless::Vec::<u8, 255>::from_slice(&frame[..len]).unwrap()
+        };
+        // Without manual add every kind is added, as upstream; a room
+        // server goes to the phone by its key's number.
+        let Some(Event::Node {
+            num, kind, kept, ..
+        }) = c.handle_frame(
+            &advert(&room, ADV_TYPE_ROOM, "Salon"),
+            core::iter::empty(),
+            0,
+        )
+        else {
+            panic!("no node");
+        };
+        assert_eq!(
+            (num, kind, kept),
+            (
+                node_num_for_key(&room.public_key),
+                ADV_TYPE_ROOM,
+                Kept::Contact
+            )
+        );
+        let stored = c.contacts.by_key(&room.public_key).unwrap();
+        assert_eq!(stored.kind, ADV_TYPE_ROOM);
+        // The Meshtastic side cannot text it.
+        let mut out = [0u8; repeater::MAX_FRAME_LEN];
+        assert!(c
+            .direct_text(stored.node_num, 1, "hi", 1000, 0, 0, &mut out)
+            .is_none());
+        // Manual add with the chat bit only: a repeater is shown, not added.
+        c.auto_add = AutoAdd {
+            manual: true,
+            types: 0x03,
+            max_hops: 0,
+        };
+        let relay = identity(61);
+        let Some(Event::Node { kept, kind, .. }) = c.handle_frame(
+            &advert(&relay, ADV_TYPE_REPEATER, "Relay"),
+            core::iter::empty(),
+            0,
+        ) else {
+            panic!("no node");
+        };
+        assert_eq!((kept, kind), (Kept::NotAdded, ADV_TYPE_REPEATER));
+        assert!(c.contacts.by_key(&relay.public_key).is_none());
+
+        // A PATH from the room server: its route is learned.
+        let secret = shared_secret(&room.private_key(), &me.public_key).unwrap();
+        let plain = [2, 0xA1, 0xB2, 0x00, 0, 0, 0, 0];
+        let mut frame = [0u8; repeater::MAX_FRAME_LEN];
+        let len = seal_datagram(
+            &secret,
+            0x08,
+            me.public_key[0],
+            room.public_key[0],
+            &plain,
+            0,
+            &mut frame,
+        )
+        .unwrap();
+        assert!(c
+            .handle_frame(&frame[..len], core::iter::empty(), 0)
+            .is_none());
+        assert!(c.addressed_to_us());
+        let learned = c.take_learned_path().unwrap();
+        assert_eq!((learned.key, learned.path_len), (room.public_key, 2));
+        assert_eq!(learned.path.as_slice(), &[0xA1, 0xB2]);
+        assert!(c.take_learned_path().is_none());
+    }
+
+    #[test]
+    fn requests_responses_logins_and_room_posts_as_upstream() {
+        let (me, room) = (identity(1), identity(60));
+        let mut c = Companion::new();
+        c.set_identity(me.private_key(), me.public_key);
+        c.contacts.upsert(&room.public_key, "Salon");
+        let secret = shared_secret(&room.private_key(), &me.public_key).unwrap();
+
+        // A request, flooded and along a path: the server opens it.
+        let mut out = [0u8; repeater::MAX_FRAME_LEN];
+        let plain = [1, 2, 3, 4, 0x01, 0, 0, 0, 0];
+        let len = c
+            .contact_datagram(&room.public_key, 0x00, &plain, None, 0x40, &mut out)
+            .unwrap();
+        assert_eq!((out[0], out[1]), (0x01, 0x40));
+        let info = FrameInfo::parse(&out[..len]).unwrap();
+        let mut opened = [0u8; MAX_CIPHER_LEN];
+        let n = open_datagram(
+            &secret,
+            PayloadType::Request,
+            &out[..len],
+            &info,
+            &mut opened,
+        )
+        .unwrap();
+        assert_eq!(&opened[..9], &plain);
+        assert!(n >= 9);
+        let len = c
+            .contact_datagram(
+                &room.public_key,
+                0x00,
+                &plain,
+                Some((2, &[7, 8])),
+                0,
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(&out[..4], &[0x02, 2, 7, 8]);
+        assert!(len > 4);
+        assert!(c
+            .contact_datagram(&[9; 32], 0x00, &plain, None, 0, &mut out)
+            .is_none());
+
+        // Its RESPONSE comes back as the server's answer.
+        let answer = [1, 2, 3, 4, b'o', b'k'];
+        let len = seal_datagram(
+            &secret,
+            0x01,
+            me.public_key[0],
+            room.public_key[0],
+            &answer,
+            0,
+            &mut out,
+        )
+        .unwrap();
+        assert!(c
+            .handle_frame(&out[..len], core::iter::empty(), 0)
+            .is_none());
+        assert!(c.addressed_to_us());
+        let response = c.take_response().unwrap();
+        assert_eq!(response.key, room.public_key);
+        assert_eq!(&response.data[..6], &answer);
+        assert!(response.route.is_none());
+
+        // A PATH carrying a response (a path discovery's answer): both the
+        // route and the answer, with the path it came along.
+        let in_path = [1, 0x55, 0x01, 1, 2, 3, 4, 0xEE];
+        let len = seal_datagram(
+            &secret,
+            0x08,
+            me.public_key[0],
+            room.public_key[0],
+            &in_path,
+            0,
+            &mut out,
+        )
+        .unwrap();
+        assert!(c
+            .handle_frame(&out[..len], core::iter::empty(), 0)
+            .is_none());
+        let response = c.take_response().unwrap();
+        assert_eq!(
+            response.route.as_ref().map(|(l, p)| (*l, p.as_slice())),
+            Some((1, &[0x55][..]))
+        );
+        assert_eq!(&response.data[..5], &[1, 2, 3, 4, 0xEE]);
+        assert_eq!(response.came_along.0, 0);
+        assert!(c.take_learned_path().is_some());
+
+        // A login (ANON_REQ): our key in clear, sealed with the shared secret.
+        let login = [9, 9, 9, 9, b'p', b'w'];
+        let len = c
+            .anon_datagram(&room.public_key, &login, None, 0, &mut out)
+            .unwrap();
+        assert_eq!(out[0], (0x07 << 2) | 0x01);
+        assert_eq!(out[2], room.public_key[0]);
+        assert_eq!(&out[3..35], &me.public_key);
+        let mac = hmac2(&secret, &out[37..len]);
+        assert_eq!(&out[35..37], &mac);
+
+        // A room server's signed post: its author, an ACK hashed with our key,
+        // and the contact's sync point moves.
+        let mut post = heapless::Vec::<u8, 64>::new();
+        post.extend_from_slice(&500u32.to_le_bytes()).unwrap();
+        post.push(TXT_FLAGS_SIGNED << 2).unwrap();
+        post.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]).unwrap();
+        post.extend_from_slice(b"hi room").unwrap();
+        let len = seal_datagram(
+            &secret,
+            0x02,
+            me.public_key[0],
+            room.public_key[0],
+            &post,
+            0,
+            &mut out,
+        )
+        .unwrap();
+        let Some(Event::DirectText {
+            text,
+            txt_type,
+            author,
+            ack,
+            ..
+        }) = c.handle_frame(&out[..len], core::iter::empty(), 0)
+        else {
+            panic!("no post");
+        };
+        assert_eq!(
+            (text.as_str(), txt_type, author),
+            ("hi room", TXT_FLAGS_SIGNED, [0xAA, 0xBB, 0xCC, 0xDD])
+        );
+        let mut sha = Sha256::new();
+        sha.update(&post);
+        sha.update(me.public_key);
+        let digest = sha.finalize();
+        assert_eq!(
+            &ack.unwrap()[2..6],
+            &digest[..4],
+            "the ACK frame carries it"
+        );
+        assert_eq!(c.contacts.by_key(&room.public_key).unwrap().sync_since, 500);
+        // A CLI reply: no ACK.
+        let mut reply = heapless::Vec::<u8, 64>::new();
+        reply.extend_from_slice(&501u32.to_le_bytes()).unwrap();
+        reply.push(TXT_FLAGS_CLI_DATA << 2).unwrap();
+        reply.extend_from_slice(b"> OK").unwrap();
+        let len = seal_datagram(
+            &secret,
+            0x02,
+            me.public_key[0],
+            room.public_key[0],
+            &reply,
+            0,
+            &mut out,
+        )
+        .unwrap();
+        let Some(Event::DirectText { txt_type, ack, .. }) =
+            c.handle_frame(&out[..len], core::iter::empty(), 0)
+        else {
+            panic!("no reply");
+        };
+        assert_eq!((txt_type, ack), (TXT_FLAGS_CLI_DATA, None));
     }
 
     #[test]
@@ -2045,7 +2818,7 @@ mod tests {
                 other => panic!("{other:?}"),
             };
         let mut c = Companion::new();
-        c.set_identity(me.seed(), me.public_key);
+        c.set_identity(me.private_key(), me.public_key);
 
         // Manual add without the chat bit: shown, not added.
         c.auto_add = AutoAdd {
@@ -2135,42 +2908,94 @@ mod tests {
         c.contacts.upsert(&[3; 32], "Bob Builder");
         c.contacts.upsert(&[4; 32], "Bob");
         c.contacts.by_key_mut(&[4; 32]).unwrap().app_flags = FLAG_FAVOURITE;
+        c.contacts.by_key_mut(&[4; 32]).unwrap().kind = ADV_TYPE_ROOM;
         let mut image = [0u8; SAVED_IMAGE_MAX];
-        // Bob (a favourite) has a saved ADVERT, Bob Builder none.
-        let len = c.export_contacts(&mut image, |key, out| {
-            if key == &[4; 32] {
-                out[..3].copy_from_slice(b"adv");
-                3
-            } else {
-                0
-            }
-        });
-        assert_eq!(len, 5 + 2 * (72 + 2) + 3);
-        assert_eq!(&image[..5], b"MCC\x02\x02");
-        // Favourite first, its flags and ADVERT after the name.
+        // Bob (a favourite room server) has a saved ADVERT and a two-hop
+        // path, Bob Builder neither.
+        let len = c.export_contacts(
+            &mut image,
+            |key, out| {
+                if key == &[4; 32] {
+                    out[..3].copy_from_slice(b"adv");
+                    3
+                } else {
+                    0
+                }
+            },
+            |key, out| {
+                if key == &[4; 32] {
+                    out[..2].copy_from_slice(&[0xA1, 0xB2]);
+                    2
+                } else {
+                    0xFF
+                }
+            },
+        );
+        assert_eq!(len, 5 + (72 + 4 + 2 + 3) + (72 + 4));
+        assert_eq!(&image[..5], b"MCC\x03\x02");
+        // Favourite first: flags, kind, path, then its ADVERT.
         assert_eq!(&image[5..37], &[4; 32]);
         assert_eq!(
-            &image[5 + 72..5 + 72 + 5],
-            &[FLAG_FAVOURITE, 3, b'a', b'd', b'v']
+            &image[5 + 72..5 + 72 + 9],
+            &[
+                FLAG_FAVOURITE,
+                ADV_TYPE_ROOM,
+                2,
+                0xA1,
+                0xB2,
+                3,
+                b'a',
+                b'd',
+                b'v'
+            ]
         );
         let mut d = Companion::new();
         let mut adverts = heapless::Vec::<([u8; 32], heapless::Vec<u8, 8>), 2>::new();
+        let mut routes = heapless::Vec::<([u8; 32], u8, heapless::Vec<u8, 8>), 2>::new();
+        let mut events = heapless::Vec::<(u32, u8), 2>::new();
         let loaded = d.import_contacts(
             &image[..len],
-            |_| {},
+            |event| {
+                if let Event::Node { num, kind, .. } = event {
+                    let _ = events.push((num, kind));
+                }
+            },
             |key, payload| {
                 let _ = adverts.push((*key, heapless::Vec::from_slice(payload).unwrap()));
+            },
+            |key, path_len, path| {
+                let _ = routes.push((*key, path_len, heapless::Vec::from_slice(path).unwrap()));
             },
         );
         assert_eq!(loaded, 2);
         assert_eq!(adverts.len(), 1);
         assert_eq!(adverts[0].0, [4; 32]);
         assert_eq!(adverts[0].1.as_slice(), b"adv");
+        assert_eq!(routes.len(), 1);
+        assert_eq!((routes[0].0, routes[0].1), ([4; 32], 2));
+        assert_eq!(routes[0].2.as_slice(), &[0xA1, 0xB2]);
         assert_eq!(d.contacts_fingerprint(), c.contacts_fingerprint());
         assert_eq!(d.contacts.by_key(&[3; 32]).unwrap().name, "Bob Builder");
         assert!(d.contacts.by_key(&[4; 32]).unwrap().is_favourite());
+        assert_eq!(d.contacts.by_key(&[4; 32]).unwrap().kind, ADV_TYPE_ROOM);
+        // The room server goes to the phone by its key's number.
+        assert!(events.contains(&(node_num_for_key(&[4; 32]), ADV_TYPE_ROOM)));
         // A cut image loads nothing.
-        assert_eq!(d.import_contacts(&image[..len - 1], |_| {}, |_, _| {}), 0);
+        assert_eq!(
+            d.import_contacts(&image[..len - 1], |_| {}, |_, _| {}, |_, _, _| {}),
+            0
+        );
+
+        // Version 2 still loads: flags and ADVERT, a chat contact.
+        let mut v2 = [0u8; 5 + 72 + 2];
+        v2[..5].copy_from_slice(b"MCC\x02\x01");
+        v2[5..37].copy_from_slice(&[8; 32]);
+        v2[37..40].copy_from_slice(b"Eva");
+        v2[5 + 72] = FLAG_FAVOURITE;
+        let mut f = Companion::new();
+        assert_eq!(f.import_contacts(&v2, |_| {}, |_, _| {}, |_, _, _| {}), 1);
+        let eva = f.contacts.by_key(&[8; 32]).unwrap();
+        assert!(eva.is_favourite() && eva.kind == ADV_TYPE_CHAT);
 
         // C++'s version 1 still loads: key and name only.
         let mut v1 = [0u8; 5 + 72];
@@ -2178,7 +3003,7 @@ mod tests {
         v1[5..37].copy_from_slice(&[7; 32]);
         v1[37..40].copy_from_slice(b"Ana");
         let mut e = Companion::new();
-        assert_eq!(e.import_contacts(&v1, |_| {}, |_, _| {}), 1);
+        assert_eq!(e.import_contacts(&v1, |_| {}, |_, _| {}, |_, _, _| {}), 1);
         assert_eq!(e.contacts.by_key(&[7; 32]).unwrap().name, "Ana");
         assert!(!e.contacts.by_key(&[7; 32]).unwrap().is_favourite());
 

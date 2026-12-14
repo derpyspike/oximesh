@@ -23,7 +23,8 @@ MeshCore app over BLE (`meshcore-app`), buzzer and RGB LED.
   hold (30 s after boot or later) shuts down.
 - The buzzer (P0.25, PWM, as C++ `PIN_BUZZER`) plays the Nexus `BELL` and
   ringtone melodies and the boot, shutdown and GPS sounds.
-- 60 nodes, as C++ (`-DMAX_NUM_NODES=60`).
+- 50 nodes, as every nRF board since 673ce3f (C++ keeps 60): the RAM went
+  to the RNode host queue.
 - The 8 MB GD25Q64C QSPI flash holds Nexus `EXT` storage, as on the Wio. Its
   rail (P0.15) is switched on and given 100 ms before the JEDEC probe, as
   C++ `PIN_QSPI_POWER`.

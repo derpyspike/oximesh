@@ -142,13 +142,12 @@ Target compatibility from the C++ Nexus notes:
 - Raw MeshCore tunnel frames delivered to a companion app that runs its own
   decoder.
 
-Status: `OxiCorePersona` is **raw-frame only**. It parses the MeshCore header
-(`oximesh-meshcore::FrameInfo`), drops control frames, and forwards the raw
-frame as `HostData`; host bytes that parse as MeshCore are transmitted as-is.
-There is no group decryption, DM handling, channel bridge or companion
-protocol yet. The only host link today is the RNode TCP socket (§6), so
-`state::queue_persona_host_data` drops OxiCore host frames instead of mixing
-them into the KISS stream; a MeshCore host link needs its own queue.
+Status (2026-12-11): all of the above is in. Group texts, DMs and the
+`JC:`/`MC:` channel bridge are in `oximesh-node/src/jc_companion.rs`; the
+MeshCore companion protocol for the MeshCore phone apps in `mc_companion.rs`
+([`../meshcore-app.md`](../meshcore-app.md)); raw frames reach a custom app
+over the JRAW tunnel (`raw_tunnel.rs`), not over the RNode KISS socket. The
+text below the implementation order is the original plan (2026-11-28).
 
 Implementation order:
 

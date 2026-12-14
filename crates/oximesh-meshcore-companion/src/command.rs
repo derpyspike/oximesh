@@ -5,6 +5,17 @@
 
 use crate::{code, name_from, ContactRecord, MAX_PATH_SIZE, PUB_KEY_SIZE};
 
+/// Upstream `send_scope` / `send_unscoped`: what the app's own floods carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloodScope {
+    /// The default scope (OxiCore's home region).
+    Default,
+    /// This transport key.
+    Key([u8; 16]),
+    /// No transport code at all.
+    Unscoped,
+}
+
 /// A command, borrowing its variable parts from the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command<'a> {
@@ -175,6 +186,58 @@ pub enum Command<'a> {
     },
     /// `RUN_CLI_COMMAND`: a text command line.
     RunCli(&'a [u8]),
+    /// `IMPORT_PRIVATE_KEY`: a 64-byte MeshCore private key.
+    ImportPrivateKey(&'a [u8; 64]),
+    /// `SEND_RAW_DATA`: path length, path, then the payload (the frame
+    /// after the code).
+    SendRawData(&'a [u8]),
+    /// `SEND_CONTROL_DATA`: a control payload (first byte has bit 7 set).
+    SendControlData(&'a [u8]),
+    /// `SEND_RAW_PACKET`: a whole MeshCore packet and its queue priority.
+    SendRawPacket {
+        /// Upstream's queue priority (0 highest).
+        priority: u8,
+        /// The packet as it goes on the air.
+        packet: &'a [u8],
+    },
+    /// `SEND_CHANNEL_DATA`: channel, path length, path, data type, data
+    /// (the frame after the code).
+    SendChannelData(&'a [u8]),
+    /// `SET_FLOOD_SCOPE_KEY`: the scope of the app's own floods until
+    /// reboot.
+    SetFloodScope(FloodScope),
+    /// `SEND_LOGIN`: a password (up to 15 bytes count) for a repeater or
+    /// room server.
+    SendLogin {
+        /// The server.
+        key: [u8; PUB_KEY_SIZE],
+        /// The password, up to its NUL.
+        password: &'a [u8],
+    },
+    /// `SEND_ANON_REQ`: data for a node, contact or not.
+    SendAnonRequest {
+        /// The node.
+        key: [u8; PUB_KEY_SIZE],
+        /// The request.
+        data: &'a [u8],
+    },
+    /// `SEND_STATUS_REQ`.
+    SendStatusRequest([u8; PUB_KEY_SIZE]),
+    /// `SEND_TELEMETRY_REQ`: a contact's, or (`None`) our own.
+    SendTelemetryRequest(Option<[u8; PUB_KEY_SIZE]>),
+    /// `SEND_BINARY_REQ`.
+    SendBinaryRequest {
+        /// The contact.
+        key: [u8; PUB_KEY_SIZE],
+        /// The request.
+        data: &'a [u8],
+    },
+    /// `SEND_PATH_DISCOVERY_REQ`.
+    SendPathDiscovery([u8; PUB_KEY_SIZE]),
+    /// `HAS_CONNECTION`: logged in to this server.
+    HasConnection([u8; PUB_KEY_SIZE]),
+    /// `LOGOUT`.
+    Logout([u8; PUB_KEY_SIZE]),
     /// Anything else: answered with `ERR_CODE_UNSUPPORTED_CMD`.
     Unsupported(u8),
 }
@@ -294,6 +357,20 @@ pub fn parse(frame: &[u8]) -> Command<'_> {
         code::CMD_REBOOT if frame.get(1..7) == Some(b"reboot".as_slice()) => Command::Reboot,
         code::CMD_GET_BATT_AND_STORAGE => Command::GetBatteryAndStorage,
         code::CMD_EXPORT_PRIVATE_KEY => Command::ExportPrivateKey,
+        code::CMD_SEND_RAW_DATA if len >= 6 => Command::SendRawData(&frame[1..]),
+        code::CMD_SEND_CONTROL_DATA if len >= 2 && frame[1] & 0x80 != 0 => {
+            Command::SendControlData(&frame[1..])
+        }
+        code::CMD_SEND_RAW_PACKET if len >= 4 => Command::SendRawPacket {
+            priority: frame[1],
+            packet: &frame[2..],
+        },
+        code::CMD_SEND_CHANNEL_DATA => Command::SendChannelData(&frame[1..]),
+        // Upstream needs 65 bytes; longer frames use the first 64.
+        code::CMD_IMPORT_PRIVATE_KEY if len >= 65 => match frame[1..65].try_into() {
+            Ok(key) => Command::ImportPrivateKey(key),
+            Err(_) => Command::Unsupported(frame[0]),
+        },
         code::CMD_GET_CONTACT_BY_KEY if has_key => Command::GetContact(key_at(frame, 1)),
         code::CMD_GET_CHANNEL if len >= 2 => Command::GetChannel(frame[1]),
         // A 256-bit secret is "not supported (yet)" upstream.
@@ -355,6 +432,53 @@ pub fn parse(frame: &[u8]) -> Command<'_> {
         },
         code::CMD_GET_TUNING_PARAMS => Command::GetTuning,
         code::CMD_RUN_CLI_COMMAND if len >= 3 => Command::RunCli(&frame[1..]),
+        code::CMD_SEND_LOGIN if len > PUB_KEY_SIZE => {
+            let password = &frame[1 + PUB_KEY_SIZE..];
+            Command::SendLogin {
+                key: key_at(frame, 1),
+                password: &password[..password
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(password.len())],
+            }
+        }
+        code::CMD_SEND_ANON_REQ if len > 1 + PUB_KEY_SIZE => Command::SendAnonRequest {
+            key: key_at(frame, 1),
+            data: &frame[1 + PUB_KEY_SIZE..],
+        },
+        code::CMD_SEND_STATUS_REQ if len > PUB_KEY_SIZE => {
+            Command::SendStatusRequest(key_at(frame, 1))
+        }
+        code::CMD_SEND_PATH_DISCOVERY_REQ if len >= 2 + PUB_KEY_SIZE && frame[1] == 0 => {
+            Command::SendPathDiscovery(key_at(frame, 2))
+        }
+        code::CMD_SEND_TELEMETRY_REQ if len >= 4 + PUB_KEY_SIZE => {
+            Command::SendTelemetryRequest(Some(key_at(frame, 4)))
+        }
+        code::CMD_SEND_TELEMETRY_REQ if len == 4 => Command::SendTelemetryRequest(None),
+        code::CMD_SEND_BINARY_REQ if len >= 2 + PUB_KEY_SIZE => Command::SendBinaryRequest {
+            key: key_at(frame, 1),
+            data: &frame[1 + PUB_KEY_SIZE..],
+        },
+        code::CMD_HAS_CONNECTION if len > PUB_KEY_SIZE => Command::HasConnection(key_at(frame, 1)),
+        code::CMD_LOGOUT if len > PUB_KEY_SIZE => Command::Logout(key_at(frame, 1)),
+        // Mode 0: a 16-byte transport key, or (shorter) back to the
+        // default scope; mode 1 (version 12+): no scope at all.
+        code::CMD_SET_FLOOD_SCOPE_KEY if len >= 2 + 16 && frame[1] == 0 => {
+            let mut key = [0u8; 16];
+            key.copy_from_slice(&frame[2..18]);
+            Command::SetFloodScope(if key == [0; 16] {
+                FloodScope::Default
+            } else {
+                FloodScope::Key(key)
+            })
+        }
+        code::CMD_SET_FLOOD_SCOPE_KEY if len >= 2 && frame[1] == 0 => {
+            Command::SetFloodScope(FloodScope::Default)
+        }
+        code::CMD_SET_FLOOD_SCOPE_KEY if len >= 2 && frame[1] == 1 => {
+            Command::SetFloodScope(FloodScope::Unscoped)
+        }
         other => Command::Unsupported(other),
     }
 }
@@ -519,6 +643,75 @@ mod tests {
             Command::SetDefaultFloodScope(Some((b"madrid".as_slice(), [9; 16])))
         );
         assert_eq!(parse(&[99]), Command::Unsupported(99));
+        // SET_FLOOD_SCOPE_KEY: key, all-zero key (= default), short, mode 1.
+        let mut scope = [0u8; 18];
+        scope[0] = code::CMD_SET_FLOOD_SCOPE_KEY;
+        scope[2..].copy_from_slice(&[9; 16]);
+        assert_eq!(
+            parse(&scope),
+            Command::SetFloodScope(FloodScope::Key([9; 16]))
+        );
+        scope[2..].fill(0);
+        assert_eq!(parse(&scope), Command::SetFloodScope(FloodScope::Default));
+        assert_eq!(
+            parse(&scope[..5]),
+            Command::SetFloodScope(FloodScope::Default)
+        );
+        assert_eq!(
+            parse(&[54, 1]),
+            Command::SetFloodScope(FloodScope::Unscoped)
+        );
+        assert_eq!(parse(&[54, 2]), Command::Unsupported(54));
+        // The server commands, with upstream's length checks.
+        let mut login = [0u8; 1 + 32 + 4];
+        login[0] = code::CMD_SEND_LOGIN;
+        login[1..33].copy_from_slice(&[5; 32]);
+        login[33..35].copy_from_slice(b"pw");
+        assert_eq!(
+            parse(&login),
+            Command::SendLogin {
+                key: [5; 32],
+                password: b"pw"
+            }
+        );
+        assert_eq!(parse(&login[..32]), Command::Unsupported(26));
+        let mut telemetry = [0u8; 4 + 32];
+        telemetry[0] = code::CMD_SEND_TELEMETRY_REQ;
+        telemetry[4..].copy_from_slice(&[6; 32]);
+        assert_eq!(
+            parse(&telemetry),
+            Command::SendTelemetryRequest(Some([6; 32]))
+        );
+        assert_eq!(parse(&telemetry[..4]), Command::SendTelemetryRequest(None));
+        assert_eq!(parse(&telemetry[..5]), Command::Unsupported(39));
+        let mut discovery = [0u8; 2 + 32];
+        discovery[0] = code::CMD_SEND_PATH_DISCOVERY_REQ;
+        discovery[2..].copy_from_slice(&[7; 32]);
+        assert_eq!(parse(&discovery), Command::SendPathDiscovery([7; 32]));
+        discovery[1] = 1;
+        assert_eq!(parse(&discovery), Command::Unsupported(52));
+        let mut binary = [0u8; 1 + 32 + 2];
+        binary[0] = code::CMD_SEND_BINARY_REQ;
+        binary[1..33].copy_from_slice(&[8; 32]);
+        binary[33..].copy_from_slice(&[0x10, 0x20]);
+        assert_eq!(
+            parse(&binary),
+            Command::SendBinaryRequest {
+                key: [8; 32],
+                data: &[0x10, 0x20]
+            }
+        );
+        assert_eq!(parse(&binary[..33]), Command::Unsupported(50));
+        let mut anon = binary;
+        anon[0] = code::CMD_SEND_ANON_REQ;
+        assert_eq!(
+            parse(&anon),
+            Command::SendAnonRequest {
+                key: [8; 32],
+                data: &[0x10, 0x20]
+            }
+        );
+        assert_eq!(parse(&anon[..33]), Command::Unsupported(57));
     }
 
     #[test]

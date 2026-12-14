@@ -12,7 +12,7 @@
 //! Time comes in as `now` (ms) and randomness through [`Rng`], so every
 //! decision is reproducible in tests.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, SigningKey, Verifier, VerifyingKey};
 use heapless::String;
 use sha2::{Digest, Sha256};
 
@@ -33,6 +33,10 @@ pub const REGION_NAME_LEN: usize = 23;
 pub const ADV_TYPE_CHAT: u8 = 0x01;
 /// ADVERT node type: infrastructure.
 pub const ADV_TYPE_REPEATER: u8 = 0x02;
+/// ADVERT type: room server.
+pub const ADV_TYPE_ROOM: u8 = 0x03;
+/// ADVERT type: sensor.
+pub const ADV_TYPE_SENSOR: u8 = 0x04;
 
 const PUB_KEY_SIZE: usize = 32;
 const SIGNATURE_SIZE: usize = 64;
@@ -350,17 +354,40 @@ impl Regions {
         }
     }
 
+    /// Upstream `chooseReplyScope`: the scope a flooded answer to `frame`
+    /// gets: the request's region when it is one of ours, none for an
+    /// unscoped flood, else the home region.
+    pub fn reply_scope(&self, frame: &[u8], info: &FrameInfo) -> OwnScope {
+        match info.route_type {
+            RouteType::Flood => OwnScope::Unscoped,
+            _ => match self.resolve(frame, info) {
+                Some(index) => OwnScope::Key(region_key(&self.names[usize::from(index)])),
+                None => OwnScope::Home,
+            },
+        }
+    }
+
     /// C++ `scopeOwnFrame`: a flood of ours becomes a transport flood with
-    /// the home region's code. `None` when it does not fit.
-    fn scope<'a>(&self, frame: &'a [u8], out: &'a mut [u8; MAX_FRAME_LEN + 4]) -> Option<&'a [u8]> {
-        let info = FrameInfo::parse(frame);
-        let Some(info) =
-            info.filter(|info| !self.names.is_empty() && info.route_type == RouteType::Flood)
+    /// the home region's code (or the key `scope` names). `None` when it
+    /// does not fit.
+    fn scope<'a>(
+        &self,
+        frame: &'a [u8],
+        scope: OwnScope,
+        out: &'a mut [u8; MAX_FRAME_LEN + 4],
+    ) -> Option<&'a [u8]> {
+        let key = match scope {
+            OwnScope::Home if !self.names.is_empty() => {
+                region_key(&self.names[usize::from(self.home)])
+            }
+            OwnScope::Key(key) => key,
+            OwnScope::Home | OwnScope::Unscoped => return Some(frame),
+        };
+        let Some(info) = FrameInfo::parse(frame).filter(|info| info.route_type == RouteType::Flood)
         else {
             return Some(frame);
         };
         let len = frame.len();
-        let key = region_key(&self.names[usize::from(self.home)]);
         let payload_type = (frame[0] >> 2) & 0x0F;
         let code = transport_code(&key, payload_type, &frame[info.header_len..]);
         out[0] = frame[0] & !0x03;
@@ -370,6 +397,19 @@ impl Regions {
         out[5..len + 4].copy_from_slice(&frame[1..]);
         Some(&out[..len + 4])
     }
+}
+
+/// The transport code one of our floods carries (upstream
+/// `sendFloodScoped`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OwnScope {
+    /// The home region's, when there are regions (OxiCore's own floods).
+    #[default]
+    Home,
+    /// One for this transport key (the MeshCore app's `SET_FLOOD_SCOPE_KEY`).
+    Key([u8; 16]),
+    /// None (the app's unscoped mode).
+    Unscoped,
 }
 
 /// A neighbour heard answering our discovery.
@@ -611,47 +651,151 @@ impl Contention {
     }
 }
 
-/// Our Ed25519 identity.
+/// Our MeshCore key pair. The private key is kept in MeshCore's own
+/// 64-byte form (orlp ed25519: the scalar, then the hash prefix), so a seed
+/// and an imported key work the same.
 #[derive(Clone)]
 pub struct Identity {
-    signing: SigningKey,
+    private: [u8; 64],
     /// Public key.
     pub public_key: [u8; 32],
+}
+
+/// The public key a MeshCore identity may not have: 0x00 or 0xFF first
+/// (the reserved 1-byte path hashes).
+fn reserved_public(public: &[u8; 32]) -> bool {
+    public[0] == 0x00 || public[0] == 0xFF
 }
 
 impl Identity {
     /// C++ `setIdentitySeed`: `None` for a key JenCore rejects (public key
     /// starting 0x00 or 0xFF, the reserved 1-byte path hashes).
     pub fn from_seed(seed: &[u8; 32]) -> Option<Self> {
-        let signing = SigningKey::from_bytes(seed);
-        let public_key = signing.verifying_key().to_bytes();
-        (public_key[0] != 0x00 && public_key[0] != 0xFF).then_some(Self {
-            signing,
+        use sha2::Sha512;
+        let public_key = SigningKey::from_bytes(seed).verifying_key().to_bytes();
+        if reserved_public(&public_key) {
+            return None;
+        }
+        // SHA-512 of the seed, the scalar half clamped (orlp keypair).
+        let mut private = [0u8; 64];
+        private.copy_from_slice(&Sha512::digest(seed));
+        private[0] &= 248;
+        private[31] &= 63;
+        private[31] |= 64;
+        Some(Self {
+            private,
             public_key,
         })
     }
 
-    /// An Ed25519 signature of `data` with our key.
+    /// Upstream `LocalIdentity::readFrom` + `validatePrivateKey`: a 64-byte
+    /// private key as the MeshCore app imports it. `None` when its public
+    /// key is reserved, or a key exchange with upstream's test pair does
+    /// not agree both ways or comes out all zero.
+    pub fn from_private_key(private: &[u8; 64]) -> Option<Self> {
+        let identity = Self {
+            private: *private,
+            public_key: derive_public(private),
+        };
+        if reserved_public(&identity.public_key) {
+            return None;
+        }
+        let ours = crate::companion::shared_secret(private, &TEST_CLIENT_PUBLIC)?;
+        let theirs = crate::companion::shared_secret(&TEST_CLIENT_PRIVATE, &identity.public_key)?;
+        (ours == theirs).then_some(identity)
+    }
+
+    /// An Ed25519 signature of `data` with our key (orlp `ed25519_sign`:
+    /// the scalar as stored, not clamped again).
     pub fn sign(&self, data: &[u8]) -> [u8; SIGNATURE_SIZE] {
-        self.signing.sign(data).to_bytes()
+        use ed25519_dalek::hazmat::{raw_sign, ExpandedSecretKey};
+        let mut scalar = [0u8; 32];
+        scalar.copy_from_slice(&self.private[..32]);
+        let mut hash_prefix = [0u8; 32];
+        hash_prefix.copy_from_slice(&self.private[32..]);
+        let key = ExpandedSecretKey {
+            scalar: curve25519_dalek::Scalar::from_bytes_mod_order(scalar),
+            hash_prefix,
+        };
+        let Ok(verifying) = VerifyingKey::from_bytes(&self.public_key) else {
+            return [0; SIGNATURE_SIZE];
+        };
+        raw_sign::<sha2::Sha512>(&key, data, &verifying).to_bytes()
     }
 
     /// The 64-byte private key as MeshCore (orlp ed25519) stores and
-    /// exports it: SHA-512 of the seed, the scalar half clamped.
+    /// exports it.
     pub fn private_key(&self) -> [u8; 64] {
-        use sha2::{Digest, Sha512};
-        let mut key = [0u8; 64];
-        key.copy_from_slice(&Sha512::digest(self.signing.to_bytes()));
-        key[0] &= 248;
-        key[31] &= 63;
-        key[31] |= 64;
-        key
+        self.private
     }
+}
 
-    /// The 32-byte seed.
-    pub fn seed(&self) -> [u8; 32] {
-        self.signing.to_bytes()
+/// orlp `ed25519_derive_pub`: the scalar times the base point.
+fn derive_public(private: &[u8; 64]) -> [u8; 32] {
+    let mut scalar = [0u8; 32];
+    scalar.copy_from_slice(&private[..32]);
+    curve25519_dalek::EdwardsPoint::mul_base(&curve25519_dalek::Scalar::from_bytes_mod_order(
+        scalar,
+    ))
+    .compress()
+    .to_bytes()
+}
+
+/// Upstream `validatePrivateKey`'s known test client pair.
+const TEST_CLIENT_PRIVATE: [u8; 64] = [
+    0x70, 0x65, 0xe1, 0x8f, 0xd9, 0xfa, 0xbb, 0x70, 0xc1, 0xed, 0x90, 0xdc, 0xa1, 0x99, 0x07, 0xde,
+    0x69, 0x8c, 0x88, 0xb7, 0x09, 0xea, 0x14, 0x6e, 0xaf, 0xd9, 0x3d, 0x9b, 0x83, 0x0c, 0x7b, 0x60,
+    0xc4, 0x68, 0x11, 0x93, 0xc7, 0x9b, 0xbc, 0x39, 0x94, 0x5b, 0xa8, 0x06, 0x41, 0x04, 0xbb, 0x61,
+    0x8f, 0x8f, 0xd7, 0xa8, 0x4a, 0x0a, 0xf6, 0xf5, 0x70, 0x33, 0xd6, 0xe8, 0xdd, 0xcd, 0x64, 0x71,
+];
+const TEST_CLIENT_PUBLIC: [u8; 32] = [
+    0x1e, 0xc7, 0x71, 0x75, 0xb0, 0x91, 0x8e, 0xd2, 0x06, 0xf9, 0xae, 0x04, 0xec, 0x13, 0x6d, 0x6d,
+    0x5d, 0x43, 0x15, 0xbb, 0x26, 0x30, 0x54, 0x27, 0xf6, 0x45, 0xb4, 0x92, 0xe9, 0x35, 0x0c, 0x10,
+];
+
+/// A signed ADVERT of `identity` as `node_type` (upstream
+/// `AdvertDataBuilder`: latitude and longitude before the name, which gets
+/// the rest of the 32 bytes): a flood with `flood_path_len` as its path
+/// length byte, or zero-hop. Its length.
+pub fn advert_frame(
+    identity: &Identity,
+    node_type: u8,
+    position: Option<(i32, i32)>,
+    name: &str,
+    timestamp: u32,
+    flood_path_len: Option<u8>,
+    out: &mut [u8; MAX_FRAME_LEN],
+) -> usize {
+    let mut app = [0u8; MAX_ADVERT_DATA_SIZE];
+    let mut app_len = 1;
+    app[0] = node_type;
+    if let Some((lat, lon)) = position {
+        app[0] |= ADV_LATLON_MASK;
+        app[1..5].copy_from_slice(&lat.to_le_bytes());
+        app[5..9].copy_from_slice(&lon.to_le_bytes());
+        app_len += 8;
     }
+    if !name.is_empty() {
+        let mut len = name.len().min(MAX_ADVERT_DATA_SIZE - app_len);
+        while !name.is_char_boundary(len) {
+            len -= 1;
+        }
+        app[0] |= ADV_NAME_MASK;
+        app[app_len..app_len + len].copy_from_slice(&name.as_bytes()[..len]);
+        app_len += len;
+    }
+    let total = 2 + PUB_KEY_SIZE + 4 + SIGNATURE_SIZE + app_len;
+    out[0] = (0x04 << 2) | if flood_path_len.is_some() { 0x01 } else { 0x02 };
+    out[1] = flood_path_len.unwrap_or(0);
+    out[2..34].copy_from_slice(&identity.public_key);
+    out[34..38].copy_from_slice(&timestamp.to_le_bytes());
+    out[102..102 + app_len].copy_from_slice(&app[..app_len]);
+    let mut message = [0u8; PUB_KEY_SIZE + 4 + MAX_ADVERT_DATA_SIZE];
+    message[..36].copy_from_slice(&out[2..38]);
+    message[36..36 + app_len].copy_from_slice(&app[..app_len]);
+    let signature = identity.sign(&message[..36 + app_len]);
+    out[38..102].copy_from_slice(&signature);
+    total
 }
 
 /// C++ `advertSignatureValid`: Ed25519 over pub | timestamp | app data.
@@ -1535,52 +1679,38 @@ impl Repeater {
         timestamp: u32,
         flood: bool,
     ) -> Option<usize> {
-        let identity = self.identity.as_ref()?;
-        let mut app = [0u8; MAX_ADVERT_DATA_SIZE];
-        let mut app_len = 1;
-        app[0] = self.node_type;
-        if let Some((lat, lon)) = self.advert_position {
-            app[0] |= ADV_LATLON_MASK;
-            app[1..5].copy_from_slice(&lat.to_le_bytes());
-            app[5..9].copy_from_slice(&lon.to_le_bytes());
-            app_len += 8;
-        }
-        if !name.is_empty() {
-            let mut len = name.len().min(MAX_ADVERT_DATA_SIZE - app_len);
-            while !name.is_char_boundary(len) {
-                len -= 1;
-            }
-            app[0] |= ADV_NAME_MASK;
-            app[app_len..app_len + len].copy_from_slice(&name.as_bytes()[..len]);
-            app_len += len;
-        }
-        let total = 2 + PUB_KEY_SIZE + 4 + SIGNATURE_SIZE + app_len;
-        out[0] = (0x04 << 2) | if flood { 0x01 } else { 0x02 };
-        out[1] = if flood {
-            self.config.own_path_len_byte()
-        } else {
-            0
-        };
-        out[2..34].copy_from_slice(&identity.public_key);
-        out[34..38].copy_from_slice(&timestamp.to_le_bytes());
-        out[102..102 + app_len].copy_from_slice(&app[..app_len]);
-        let mut message = [0u8; PUB_KEY_SIZE + 4 + MAX_ADVERT_DATA_SIZE];
-        message[..36].copy_from_slice(&out[2..38]);
-        message[36..36 + app_len].copy_from_slice(&app[..app_len]);
-        let signature = identity.signing.sign(&message[..36 + app_len]);
-        out[38..102].copy_from_slice(&signature.to_bytes());
-        Some(total)
+        let path_len = flood.then(|| self.config.own_path_len_byte());
+        Some(advert_frame(
+            self.identity.as_ref()?,
+            self.node_type,
+            self.advert_position,
+            name,
+            timestamp,
+            path_len,
+            out,
+        ))
     }
 
     /// C++ `queueOwnFrame`: one of our frames, due after `delay_ms`, scoped
     /// to the home region. Remembered, so a neighbour's re-flood is not
     /// relayed back.
     pub fn queue_own_frame(&mut self, frame: &[u8], delay_ms: u32, now: u32) -> bool {
+        self.queue_own_scoped(frame, OwnScope::Home, delay_ms, now)
+    }
+
+    /// [`Self::queue_own_frame`] with the scope a flood gets.
+    pub fn queue_own_scoped(
+        &mut self,
+        frame: &[u8],
+        scope: OwnScope,
+        delay_ms: u32,
+        now: u32,
+    ) -> bool {
         if frame.is_empty() || frame.len() > MAX_FRAME_LEN || FrameInfo::parse(frame).is_none() {
             return false;
         }
         let mut scoped = [0u8; MAX_FRAME_LEN + 4];
-        let Some(framed) = self.regions.scope(frame, &mut scoped) else {
+        let Some(framed) = self.regions.scope(frame, scope, &mut scoped) else {
             return false;
         };
         let Some(info) = FrameInfo::parse(framed).filter(|_| framed.len() <= MAX_FRAME_LEN) else {
@@ -1664,6 +1794,39 @@ pub const fn node_type_for_role(role: u32) -> u8 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_imported_key_works_as_upstream_validates_it() {
+        // Upstream's own test pair: our orlp port derives its public key.
+        assert_eq!(derive_public(&TEST_CLIENT_PRIVATE), TEST_CLIENT_PUBLIC);
+        assert!(Identity::from_private_key(&TEST_CLIENT_PRIVATE).is_some());
+        // A seed's 64-byte form imports to the same identity, and signs the
+        // same (deterministic Ed25519) as the seed.
+        let seeded = (1u8..)
+            .find_map(|byte| Identity::from_seed(&[byte; 32]))
+            .unwrap();
+        let imported = Identity::from_private_key(&seeded.private_key()).unwrap();
+        assert_eq!(imported.public_key, seeded.public_key);
+        assert_eq!(imported.sign(b"hola"), seeded.sign(b"hola"));
+        let signature = Signature::from_bytes(&imported.sign(b"hola"));
+        assert!(VerifyingKey::from_bytes(&imported.public_key)
+            .unwrap()
+            .verify(b"hola", &signature)
+            .is_ok());
+        // Garbage that derives a reserved (0x00/0xFF) public key is refused.
+        let reserved = (0u8..=255)
+            .map(|byte| {
+                let mut key = [byte; 64];
+                key[0] &= 248;
+                key[31] &= 63;
+                key[31] |= 64;
+                key
+            })
+            .find(|key| reserved_public(&derive_public(key)));
+        if let Some(key) = reserved {
+            assert!(Identity::from_private_key(&key).is_none());
+        }
+    }
     use super::*;
 
     /// Deterministic `random`: always the lowest value.
@@ -1862,7 +2025,7 @@ mod tests {
         let mut madrid = Regions::new();
         assert!(madrid.add("madrid"));
         let mut scoped = [0u8; MAX_FRAME_LEN + 4];
-        let out = madrid.scope(&frame, &mut scoped).unwrap();
+        let out = madrid.scope(&frame, OwnScope::Home, &mut scoped).unwrap();
         let info = FrameInfo::parse(out).unwrap();
 
         let mut none = Regions::new();
@@ -1979,7 +2142,7 @@ mod tests {
         assert!(!regions.add("bad!"));
         let mut scoped = [0u8; MAX_FRAME_LEN + 4];
         let frame = group_flood(&[], 4);
-        let out = regions.scope(&frame, &mut scoped).unwrap();
+        let out = regions.scope(&frame, OwnScope::Home, &mut scoped).unwrap();
         assert_eq!(out[0] & 0x03, 0, "transport flood");
         let info = FrameInfo::parse(out).unwrap();
         assert!(regions.allows(out, &info));
@@ -1992,6 +2155,32 @@ mod tests {
         regions.allow_unscoped = false;
         let plain = FrameInfo::parse(&frame).unwrap();
         assert!(!regions.allows(&frame, &plain));
+    }
+
+    #[test]
+    fn the_apps_scope_overrides_the_home_region() {
+        let mut regions = Regions::new();
+        assert!(regions.add("#madrid"));
+        let frame = group_flood(&[], 4);
+        let mut scoped = [0u8; MAX_FRAME_LEN + 4];
+        // Unscoped: the flood goes out as it is.
+        let out = regions
+            .scope(&frame, OwnScope::Unscoped, &mut scoped)
+            .unwrap();
+        assert_eq!(out, &frame[..]);
+        // A key the app set: its code, even without any region.
+        let key = region_key("valencia");
+        let empty = Regions::new();
+        let out = empty
+            .scope(&frame, OwnScope::Key(key), &mut scoped)
+            .unwrap();
+        let info = FrameInfo::parse(out).unwrap();
+        assert_eq!(out[0] & 0x03, 0, "transport flood");
+        let code = transport_code(&key, 0x05, &out[info.header_len..]);
+        assert_eq!(&out[1..3], &code.to_le_bytes());
+        // Without regions the home scope leaves it unscoped.
+        let out = empty.scope(&frame, OwnScope::Home, &mut scoped).unwrap();
+        assert_eq!(out, &frame[..]);
     }
 
     #[test]

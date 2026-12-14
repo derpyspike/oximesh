@@ -1,4 +1,6 @@
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+// OxiMesh: a sorted-Vec map in place of BTreeMap (src/small_map.rs).
+use crate::small_map::SmallMap as BTreeMap;
+use alloc::{string::String, vec::Vec};
 
 use crate::{
     commit::CommitState,

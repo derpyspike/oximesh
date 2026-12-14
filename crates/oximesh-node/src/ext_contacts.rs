@@ -48,6 +48,11 @@ const HAS_POSITION: usize = 90;
 const LASTMOD: usize = 91;
 const ADVERT_LEN: usize = 95;
 const ADVERT: usize = 96;
+/// `ADV_TYPE_*` (2026-12-11), after the longest ADVERT; 0 in older records
+/// (chat). Learned paths are not kept here: a contact brought back floods
+/// its requests until it sends a path again.
+const KIND: usize = ADVERT + SAVED_ADVERT_MAX;
+const _: () = assert!(KIND < RECORD);
 
 /// A record: the contact and its last ADVERT payload.
 pub type Record = [u8; RECORD];
@@ -122,6 +127,7 @@ pub fn encode(contact: &Contact, advert: &[u8]) -> Record {
     let advert = &advert[..advert.len().min(SAVED_ADVERT_MAX)];
     record[ADVERT_LEN] = advert.len() as u8;
     record[ADVERT..ADVERT + advert.len()].copy_from_slice(advert);
+    record[KIND] = contact.kind;
     record
 }
 
@@ -142,7 +148,7 @@ pub fn decode(record: &[u8]) -> Option<(Contact, &[u8])> {
     let position = (record[HAS_POSITION] != 0)
         .then(|| (u32_at(record, LAT) as i32, u32_at(record, LON) as i32));
     let advert_len = usize::from(record[ADVERT_LEN]).min(SAVED_ADVERT_MAX);
-    let contact = Contact::kept(
+    let mut contact = Contact::kept(
         key,
         name,
         u32_at(record, NODE),
@@ -151,6 +157,9 @@ pub fn decode(record: &[u8]) -> Option<(Contact, &[u8])> {
         u32_at(record, LASTMOD),
         record[FLAGS],
     );
+    if record[KIND] != 0 {
+        contact.kind = record[KIND];
+    }
     Some((contact, &record[ADVERT..ADVERT + advert_len]))
 }
 

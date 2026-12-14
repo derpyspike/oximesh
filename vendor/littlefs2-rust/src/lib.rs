@@ -89,6 +89,7 @@ mod format;
 mod fs;
 mod metadata;
 mod path;
+mod small_map;
 mod types;
 mod writer;
 

@@ -80,9 +80,11 @@ pub const RAM: CommandSpec = CommandSpec {
     run: ram,
 };
 
-/// C++ layout. Differences: `MB` (largest free block) is not known here;
-/// `NEXUS bss` is all static RAM rather than one module's; the stack line is
-/// the main stack, free at its deepest use since boot, in 4-byte words.
+/// C++ layout. Differences: `MB` (largest free block) is followed by the
+/// smallest value measured since boot, and is `--` where the platform cannot
+/// measure it; `NEXUS bss` is all static RAM rather than one module's; the
+/// stack line is the main stack, free at its deepest use since boot, in
+/// 4-byte words.
 fn ram(
     _invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -91,11 +93,15 @@ fn ram(
     let info = context.system();
     let ram = context.ram();
     let stack_free_words = ram.stack_total.saturating_sub(ram.stack_used) / 4;
-    writeln!(
+    write!(
         out,
-        "HEAP U:{} F:{} T:{} MB:--",
+        "HEAP U:{} F:{} T:{} ",
         info.heap_used, info.heap_free, info.heap_total
     )?;
+    match ram.heap_largest {
+        Some((now, low)) => writeln!(out, "MB:{now} (min {low})")?,
+        None => writeln!(out, "MB:--")?,
+    }
     // C++: "PSRAM U:.. F:.. T:.." when the board has it.
     if ram.psram_total > 0 {
         writeln!(
@@ -543,8 +549,8 @@ fn write_cpu_status(info: Option<CpuInfo>, out: &mut Response) -> Result<(), Com
 mod tests {
     use heapless::String;
 
-    use super::{AUTOFORMAT, CPU, FAULTS, FSFORMAT, HEAP, INFO, OXIBACKUP, SYS, UPTIME};
-    use crate::context::{BackupInfo, BackupProblem, CpuInfo, FaultLine, TestContext};
+    use super::{AUTOFORMAT, CPU, FAULTS, FSFORMAT, HEAP, INFO, OXIBACKUP, RAM, SYS, UPTIME};
+    use crate::context::{BackupInfo, BackupProblem, CpuInfo, FaultLine, RamInfo, TestContext};
     use crate::invocation::parse;
     use crate::response::Response;
 
@@ -576,6 +582,33 @@ mod tests {
         let mut text = String::new();
         text.push_str(response.reply()).unwrap();
         (ok, text)
+    }
+
+    #[test]
+    fn ram_shows_the_largest_block_where_measured() {
+        let mut context = TestContext::default();
+        context.system.heap_used = 90_000;
+        context.system.heap_free = 37_000;
+        context.system.heap_total = 127_000;
+        context.ram = RamInfo {
+            static_used: 200_000,
+            stack_used: 4_000,
+            stack_total: 40_000,
+            psram_total: 0,
+            psram_used: 0,
+            heap_largest: None,
+        };
+        assert_eq!(
+            run(RAM, "/nexus-local RAM", &mut context).as_str(),
+            "HEAP U:90000 F:37000 T:127000 MB:--\nPSRAM n/a\nNEXUS bss:200000\nSTACK main free:9000 words"
+        );
+        context.ram.heap_largest = Some((12_288, 2_944));
+        context.ram.psram_total = 8_388_608;
+        context.ram.psram_used = 180_000;
+        assert_eq!(
+            run(RAM, "/nexus-local RAM", &mut context).as_str(),
+            "HEAP U:90000 F:37000 T:127000 MB:12288 (min 2944)\nPSRAM U:180000 F:8208608 T:8388608\nNEXUS bss:200000\nSTACK main free:9000 words"
+        );
     }
 
     #[test]
@@ -663,7 +696,7 @@ mod tests {
     fn info_includes_identity_and_version() {
         let mut context = TestContext::default();
         let text = run(INFO, "/nexus-local INFO", &mut context);
-        assert!(text.contains("!9ab8bde4 [oxi]"));
+        assert!(text.contains("!1b2c3de4 [oxi]"));
         assert!(text.contains("Ver: 2.8.2-Oxi_7bddacf"));
         assert!(text.contains("Role: CLIENT"));
         assert!(text.contains("MAC: 3c:0f:02:ed:51:dc"));
@@ -782,7 +815,7 @@ mod tests {
         context.backup = Ok(BackupInfo {
             sequence: 12,
             bytes: 3717,
-            node_num: 0x5858_D79F,
+            node_num: 0x3D4E_5F9F,
             node_matches_key: true,
             short_name: short,
             channels: 8,
@@ -798,7 +831,7 @@ mod tests {
         });
         assert_eq!(
             run_any(OXIBACKUP, "/nexus-local OXIBACKUP", &mut context).as_str(),
-            "OM OXIBACKUP: #12 3717/4096 B\n!5858d79f [Gast] key ok\n8 ch, 2 bonds\nNexus vault 2711 B\nOxi vault 8 B"
+            "OM OXIBACKUP: #12 3717/4096 B\n!3d4e5f9f [Gast] key ok\n8 ch, 2 bonds\nNexus vault 2711 B\nOxi vault 8 B"
         );
         if let Ok(info) = context.backup.as_mut() {
             info.oxi_left_out = true;

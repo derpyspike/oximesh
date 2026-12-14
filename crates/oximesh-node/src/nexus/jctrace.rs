@@ -5,6 +5,8 @@
 //! answer (or the 60 s timeout) goes to whoever asked.
 
 use core::cell::RefCell;
+
+use crate::slot::Slot;
 use core::fmt::Write as _;
 
 use critical_section::Mutex;
@@ -37,7 +39,7 @@ struct Trace {
     result: Option<String<TEXT_LEN>>,
 }
 
-static TRACE: Mutex<RefCell<Option<Trace>>> = Mutex::new(RefCell::new(None));
+static TRACE: Mutex<RefCell<Slot<Trace>>> = Mutex::new(RefCell::new(Slot::new()));
 /// Recent alerts (tag, ms) and the next slot to overwrite.
 struct Marks {
     list: [(u32, u32); ALERT_MARKS],
@@ -128,7 +130,7 @@ pub fn start(ping: bool, hashes: &[u8], hash_size: u8, hops: u8) -> Option<u32> 
         request,
         result: None,
     };
-    critical_section::with(|cs| *TRACE.borrow(cs).borrow_mut() = Some(trace));
+    critical_section::with(|cs| TRACE.borrow(cs).borrow_mut().set(trace));
     state::log(format_args!(
         "nexus: JenCore {} queued tag={tag:08x} size={hash_size} hops={hops}",
         if ping { "PING" } else { "TRACE" }
@@ -348,7 +350,7 @@ pub fn tick(now: u32) {
         let trace = slot.as_mut()?;
         if let Some(text) = trace.result.take() {
             let request = trace.request.clone();
-            *slot = None;
+            slot.take();
             return Some((request, text));
         }
         if now.wrapping_sub(trace.start_ms) < TIMEOUT_MS {

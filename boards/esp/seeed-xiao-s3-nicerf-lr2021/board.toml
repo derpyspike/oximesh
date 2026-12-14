@@ -37,7 +37,7 @@ psram = true
 psram_mode = "octal"
 psram_nodes = 200
 external_flash = false
-features = ["nodes-50", "nodes-in-psram", "psram-buffers"]
+features = ["nodes-50", "nodes-in-psram", "psram-buffers", "tier"]
 
 [radio]
 kind = "lr2021"
@@ -94,7 +94,7 @@ address = 0x3C
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants.
 [release]
-features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb"]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb", "xmodem", "module-mesh-beacon", "mcapp-full", "oxicore-repeater-admin", "oxicore-room-server", "persona-rnode"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

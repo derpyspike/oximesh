@@ -449,8 +449,8 @@ mod tests {
             "OM MODULES: none loaded"
         );
         assert_eq!(
-            run(&mut context, &METRICS, "/nexus-local METRICS !43dcd467").0,
-            "OM: Node 43dcd467 not found"
+            run(&mut context, &METRICS, "/nexus-local METRICS !0a1b2c67").0,
+            "OM: Node 0a1b2c67 not found"
         );
         assert_eq!(
             run(&mut context, &METRICS, "/nexus-local METRICS").0,

@@ -303,11 +303,11 @@ mod tests {
             })
         );
         let (reply, redirect) = run(&mut context, "/nexus R DM Uxie DMTEST");
-        assert_eq!(reply, "OM: DMTEST Error - !43dcd467 Public Key missing");
+        assert_eq!(reply, "OM: DMTEST Error - !0a1b2c67 Public Key missing");
         assert_eq!(
             redirect,
             Some(Redirect {
-                to: 0x43dc_d467,
+                to: 0x0a1b_2c67,
                 channel: 0
             })
         );

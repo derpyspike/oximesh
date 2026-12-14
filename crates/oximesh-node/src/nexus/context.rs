@@ -6,6 +6,7 @@
 
 use core::sync::atomic::Ordering;
 use oximesh_proto::BufWriter;
+use oximesh_proto::Codec;
 
 use heapless::{String, Vec};
 use oximesh_nexus::{
@@ -29,6 +30,7 @@ impl NexusContext for NodeContext {
             long_name: String::try_from(user.long_name.as_str()).unwrap_or_default(),
             short_name: String::try_from(user.short_name.as_str()).unwrap_or_default(),
             firmware_version: crate::FIRMWARE_VERSION,
+            commit: crate::GIT_HASH,
             hardware: hardware_name(user.hw_model),
             board: state::board_info(),
             role_id: user.role.0 as u8,
@@ -59,6 +61,7 @@ impl NexusContext for NodeContext {
             stack_total: stats.stack_total,
             psram_total,
             psram_used,
+            heap_largest: state::largest_heap_block(),
         }
     }
 
@@ -548,6 +551,44 @@ impl NexusContext for NodeContext {
         crate::jencore::refresh_advert_schedule();
     }
 
+    #[cfg(feature = "oxicore-repeater-admin")]
+    fn jencore_admin(&self) -> Option<(oximesh_meshcore::admin::Access, u8)> {
+        Some((crate::jc_admin::access(), crate::jc_admin::clients()))
+    }
+
+    #[cfg(feature = "oxicore-repeater-admin")]
+    fn set_jencore_admin(&mut self, access: oximesh_meshcore::admin::Access) {
+        crate::jc_admin::set_access(access);
+    }
+
+    #[cfg(feature = "oxicore-room-server")]
+    fn jencore_room(&self) -> Option<oximesh_meshcore::room::View> {
+        Some(crate::jc_room::view())
+    }
+
+    #[cfg(feature = "oxicore-room-server")]
+    fn set_jencore_room(
+        &mut self,
+        settings: oximesh_meshcore::room::Settings,
+    ) -> Result<(), oximesh_meshcore::room::StartError> {
+        crate::jc_room::set(settings)
+    }
+
+    #[cfg(feature = "oxicore-room-server")]
+    fn jencore_room_post(&mut self, text: &str) -> bool {
+        crate::jc_room::post(text)
+    }
+
+    #[cfg(feature = "oxicore-room-server")]
+    fn jencore_room_advert(&mut self, flood: bool) -> bool {
+        crate::jc_room::advert_now(flood)
+    }
+
+    #[cfg(feature = "oxicore-room-server")]
+    fn jencore_room_reset(&mut self) {
+        crate::jc_room::reset();
+    }
+
     fn jencore_contacts(&self, visit: &mut dyn FnMut(u32, &str, &[u8; 32])) {
         for (num, name, key) in crate::jc_companion::contacts() {
             visit(num, &name, &key);
@@ -778,7 +819,13 @@ impl NexusContext for NodeContext {
             return;
         };
         let mut data = oximesh_proto::meshtastic::Data::default();
-        if oximesh_mesh::payload::encode_position(&position, &mut data).is_ok() {
+        // Cut to the channel's precision, as every position we send (C++
+        // `Router::send`).
+        let precision =
+            crate::position::precision_for_channel(&state::channels().channels, channel.into());
+        if oximesh_mesh::payload::encode_position(&position, &mut data).is_ok()
+            && crate::position::cut_data(&mut data, precision)
+        {
             send_local(to, channel, false, data);
         }
     }
@@ -890,7 +937,7 @@ impl NexusContext for NodeContext {
     }
 
     fn encode_shared_contact(&self, num: u32, out: &mut [u8]) -> Option<usize> {
-        use micropb::{MessageEncode, PbEncoder};
+        use micropb::PbEncoder;
         let record = critical_section::with(|cs| {
             state::NODES
                 .borrow(cs)
@@ -917,7 +964,7 @@ impl NexusContext for NodeContext {
         contact.set_user(user);
         let mut buffer = Vec::<u8, 256>::new();
         let mut encoder = PbEncoder::new(BufWriter::new(&mut buffer));
-        contact.encode(&mut encoder).ok()?;
+        contact.encode_buf(&mut encoder).ok()?;
         let bytes = buffer;
         out.get_mut(..bytes.len())?.copy_from_slice(&bytes);
         Some(bytes.len())
@@ -1224,6 +1271,15 @@ impl NexusContext for NodeContext {
         Some(fixed)
     }
 
+    fn owner_hw_model(&self) -> i32 {
+        state::our_user().hw_model.0
+    }
+
+    fn set_owner_hw_model(&mut self, model: i32) {
+        state::set_owner_hw_model(HardwareModel(model));
+        state::request_save(state::SaveRequest::Device);
+    }
+
     fn node_device_metrics(&self, num: u32) -> Option<Option<(f32, f32)>> {
         state::node_device_metrics(num)
     }
@@ -1452,6 +1508,43 @@ impl NexusContext for NodeContext {
     #[cfg(feature = "g3")]
     fn g3_reinit(&mut self) -> Option<oximesh_nexus::context::G3Frontend> {
         state::g3_reinit()
+    }
+
+    #[cfg(feature = "radio-ota")]
+    fn radio_ota(&mut self, args: &str, out: &mut dyn core::fmt::Write) -> bool {
+        use crate::ota_update::{control, status, Control};
+
+        // `OFFER` and `QUERY` take a channel index; without one, channel 0.
+        let mut words = args.split_ascii_whitespace();
+        let word = words.next().unwrap_or("");
+        let channel = match words.next().map(str::parse::<u8>) {
+            None => 0,
+            Some(Ok(channel)) if state::channel_entry_for_index(usize::from(channel)).is_some() => {
+                channel
+            }
+            Some(_) => return false,
+        };
+        let request = if word.is_empty() {
+            Control::Check
+        } else if word.eq_ignore_ascii_case("OFFER") {
+            Control::Offer(channel)
+        } else if word.eq_ignore_ascii_case("QUERY") {
+            Control::Query(channel)
+        } else if word.eq_ignore_ascii_case("STOP") {
+            Control::Stop
+        } else {
+            return false;
+        };
+        let queued = control(request);
+        let _ = match request {
+            // The look at the slots happens after this answer: ask twice.
+            Control::Check => status(out),
+            _ if !queued => out.write_str("busy, try again"),
+            Control::Offer(_) => out.write_str("offering to radio neighbours, serving for 12 h"),
+            Control::Query(_) => out.write_str("asking radio neighbours"),
+            Control::Stop => out.write_str("stopped"),
+        };
+        true
     }
 
     fn ota_status(&self) -> Option<oximesh_nexus::context::OtaStatus> {
@@ -1684,10 +1777,9 @@ fn channel_role_name(role: Channel_::Role) -> &'static str {
 /// A `SharedContact` from protobuf bytes (C++ `pb_decode_from_bytes`; empty
 /// bytes give the defaults).
 fn decode_contact(bytes: &[u8]) -> Option<oximesh_proto::meshtastic::SharedContact> {
-    use micropb::MessageDecode;
     let mut contact = oximesh_proto::meshtastic::SharedContact::default();
     contact
-        .decode_from_bytes(bytes)
+        .decode_slice(bytes)
         .map_err(|_: micropb::DecodeError<core::convert::Infallible>| ())
         .ok()?;
     Some(contact)

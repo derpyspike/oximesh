@@ -27,7 +27,7 @@ battery_multiplier = 2.0
 # C++ -DMAX_NUM_NODES=60 ("trims node + packet-history stores"); without it
 # the table held 100 (22.5 KB of RAM) and the stack was 95% used.
 # 50 on every nRF board (Jenny, 2026-12-06; was 60): frees RAM, e.g. for the RNode queue.
-features = ["nodes-50"]
+features = ["nodes-50", "tier"]
 
 [radio]
 kind = "lr2021"
@@ -119,12 +119,19 @@ address = 0x5A
 [release]
 # OxiCore contacts on the QSPI flash; no Nexus GPIO (Jenny, 2026-12-03:
 # flash for OxiRNode).
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "module-environment-telemetry", "persona-oxicore", "ext-contacts", "no-gpio", "adsb"]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "module-environment-telemetry", "sensor-spa06", "persona-oxicore", "ext-contacts", "no-gpio", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
 
-# The MeshCore phone apps over BLE.
+# The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
+# the full app (repeater and room-server management) and repeater admin of
+# this node,
 [[release.variant]]
-suffix = "meshcoreapp"
-features = ["meshcore-app"]
+suffix = "oxicore"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
+
+# and everything that fits, OxiRNode included.
+[[release.variant]]
+suffix = "oxicore-rnode-all"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

@@ -14,40 +14,24 @@ use crate::SharedI2c;
 
 type Device = CriticalSectionDevice<'static, I2c<'static, Blocking>>;
 
-/// Assumed shunt resistor for an attached INA219/INA260.
-///
-/// A future board manifest will carry this per board; 0.1 ohm is the common
-/// breakout default and is only used for the power telemetry estimate.
-#[cfg(feature = "module-power-telemetry")]
-const SHUNT_MICRO_OHM: i32 = 100_000;
-
 /// Runs all enabled sensor loops.
 #[embassy_executor::task]
 pub async fn run(bus: &'static SharedI2c) {
-    #[cfg(all(
-        feature = "module-environment-telemetry",
-        feature = "module-power-telemetry"
-    ))]
+    #[cfg(all(feature = "sensor-bme280", feature = "sensor-ina"))]
     {
         embassy_futures::join::join(environment_loop(bus), power_loop(bus)).await;
     }
-    #[cfg(all(
-        feature = "module-environment-telemetry",
-        not(feature = "module-power-telemetry")
-    ))]
+    #[cfg(all(feature = "sensor-bme280", not(feature = "sensor-ina")))]
     {
         environment_loop(bus).await;
     }
-    #[cfg(all(
-        feature = "module-power-telemetry",
-        not(feature = "module-environment-telemetry")
-    ))]
+    #[cfg(all(feature = "sensor-ina", not(feature = "sensor-bme280")))]
     {
         power_loop(bus).await;
     }
 }
 
-#[cfg(feature = "module-environment-telemetry")]
+#[cfg(feature = "sensor-bme280")]
 async fn environment_loop(bus: &'static SharedI2c) -> ! {
     use bme280::i2c::BME280;
 
@@ -84,37 +68,43 @@ async fn environment_loop(bus: &'static SharedI2c) -> ! {
             }
             Err(error) => crate::logln!("sensors: environment read failed: {error:?}"),
         }
-        Timer::after(Duration::from_secs(u64::from(interval.max(30)))).await;
+        oximesh_node::sensors::wait_for_next_reading(interval).await;
     }
 }
 
-#[cfg(feature = "module-power-telemetry")]
+#[cfg(feature = "sensor-ina")]
 async fn power_loop(bus: &'static SharedI2c) -> ! {
-    use ina219::address::Address;
-    use ina219::SyncIna219;
-
+    let mut device = CriticalSectionDevice::new(bus);
     loop {
-        let Ok(mut sensor) = SyncIna219::new(CriticalSectionDevice::new(bus), Address::default())
-        else {
+        // C++'s INA219/INA226/INA3221 at their addresses.
+        let found = oximesh_i2c::ina::ADDRESSES
+            .into_iter()
+            .chain([oximesh_i2c::ina::INA3221_ADDRESS])
+            .find_map(|address| {
+                oximesh_i2c::ina::detect(&mut device, address).map(|kind| (kind, address))
+            });
+        let Some((kind, address)) = found else {
             Timer::after(Duration::from_secs(60)).await;
             continue;
         };
-
+        crate::logln!("sensors: {kind:?} at 0x{address:02X}");
         loop {
             let interval = state::power_interval_secs();
             if interval == 0 || !state::power_measurement_enabled() {
                 Timer::after(Duration::from_secs(30)).await;
                 continue;
             }
-            if let (Ok(bus_voltage), Ok(shunt)) = (sensor.bus_voltage(), sensor.shunt_voltage()) {
-                let current = shunt.shunt_voltage_uv() as f32 / SHUNT_MICRO_OHM as f32;
-                state::update_power_metrics(|metrics| {
-                    metrics
-                        .set_ch1_voltage(f32::from(bus_voltage.voltage_mv()) / 1000.0)
-                        .set_ch1_current(current);
-                });
+            match oximesh_i2c::ina::read(&mut device, kind, address) {
+                Ok(channels) => {
+                    let pairs: heapless::Vec<(f32, f32), 3> = channels
+                        .iter()
+                        .map(|channel| (channel.volts, channel.milliamps))
+                        .collect();
+                    oximesh_node::sensors::store_power(&pairs);
+                }
+                Err(error) => crate::logln!("sensors: power read failed: {error:?}"),
             }
-            Timer::after(Duration::from_secs(u64::from(interval.max(30)))).await;
+            oximesh_node::sensors::wait_for_next_reading(interval).await;
         }
     }
 }

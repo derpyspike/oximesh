@@ -114,6 +114,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     ota::WIFIOTA,
     ota::OTAMODE,
     ota::ROLLBACK,
+    #[cfg(feature = "radio-ota")]
+    ota::OXIOTA,
     relay_switches::CLIENTALWAYS,
     relay_switches::BASETEXTS,
     relay_switches::SETREBROADCAST,
@@ -199,6 +201,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     node_admin::NAME,
     node_admin::OWNER,
     node_admin::FIXMYINFO,
+    node_admin::FAKEHW,
     node_admin::GOODPRACTICES,
     node_admin::SETCONFIG,
     node_admin::BSAVE,

@@ -328,17 +328,17 @@ mod tests {
         let mut context = TestContext::default();
         assert_eq!(
             run(FAV, "/nexus-local FAV uxie", &mut context).reply(),
-            "OM: Updated node !43dcd467 (Uxie)"
+            "OM: Updated node !0a1b2c67 (Uxie)"
         );
         assert_eq!(
-            run(FAV, "/nexus-local FAV !dead7cf0", &mut context).reply(),
-            "OM: Updated node !dead7cf0 (Vulp)"
+            run(FAV, "/nexus-local FAV !2c3d4ef0", &mut context).reply(),
+            "OM: Updated node !2c3d4ef0 (Vulp)"
         );
         assert_eq!(
-            run(FAV, "/nexus-local UNFAV 43dcd467", &mut context).reply(),
-            "OM: Updated node !43dcd467 (Uxie)"
+            run(FAV, "/nexus-local UNFAV 0a1b2c67", &mut context).reply(),
+            "OM: Updated node !0a1b2c67 (Uxie)"
         );
-        assert_eq!(context.favorites, [0xdead_7cf0]);
+        assert_eq!(context.favorites, [0x2c3d_4ef0]);
         assert_eq!(
             run(FAV, "/nexus-local FAV nobody", &mut context).reply(),
             "OM: Node 'nobody' not found"
@@ -361,22 +361,22 @@ mod tests {
         );
         let favs = run(FAVS, "/nexus-local FAVS", &mut context);
         assert_eq!(favs.reply(), "OM: Paging favorites to mesh...");
-        assert_eq!(favs.report_text(), "OM Favorites:\n!dead7cf0:Vulp ");
+        assert_eq!(favs.report_text(), "OM Favorites:\n!2c3d4ef0:Vulp ");
     }
 
     #[test]
     fn aliases_come_before_short_names() {
         let mut context = TestContext::default();
         let mut aliases = [0u8; 144];
-        aliases[..4].copy_from_slice(&0xdead_7cf0u32.to_le_bytes());
+        aliases[..4].copy_from_slice(&0x2c3d_4ef0u32.to_le_bytes());
         aliases[4..8].copy_from_slice(b"uxie");
         context.vault.set_bytes(fields::ALIASES, &aliases);
-        assert_eq!(find_node(&mut context, "UXIE more words"), 0xdead_7cf0);
+        assert_eq!(find_node(&mut context, "UXIE more words"), 0x2c3d_4ef0);
         assert_eq!(find_node(&mut context, "x43"), 0);
         assert_eq!(find_node(&mut context, "0x43"), 0x43);
         assert_eq!(
             run(DELNODE, "/nexus-local DELNODE vulp", &mut context).reply(),
-            "OM: Node !dead7cf0 removed from DB"
+            "OM: Node !2c3d4ef0 removed from DB"
         );
         assert_eq!(
             run(DELNODE, "/nexus-local DELNODE zz", &mut context).reply(),

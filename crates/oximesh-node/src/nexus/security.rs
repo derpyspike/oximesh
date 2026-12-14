@@ -106,6 +106,16 @@ pub fn trusted_signer(header: &PacketHeader, data: &Data) -> Option<String<4>> {
     None
 }
 
+/// True when an admin, `SKEY` or master key signed the update manifest.
+#[cfg(feature = "radio-ota")]
+pub fn signed_by_trusted_key(manifest: &oximesh_ota::Manifest) -> bool {
+    admin_keys().iter().any(|key| manifest.signed_by(key))
+        || secondary_keys()
+            .iter()
+            .any(|(_, key)| manifest.signed_by(key))
+        || master_keys().iter().any(|key| manifest.signed_by(key))
+}
+
 /// C++ `isAuthorizedAdmin`: an admin, master or `SKEY` key.
 pub fn is_authorized_admin(key: &[u8; 32]) -> bool {
     admin_keys().contains(key)

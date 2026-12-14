@@ -938,8 +938,8 @@ mod tests {
     use super::*;
     use crate::{find, with};
 
-    const US: u32 = 0x9ab8_bde4;
-    const PEER: u32 = 0x43dc_d467;
+    const US: u32 = 0x1b2c_3de4;
+    const PEER: u32 = 0x0a1b_2c67;
 
     fn ingress(drop_mask: u64, packet: &Packet, facts: &Facts) -> Option<Reason> {
         let rules = Rules::drops(drop_mask);
@@ -1111,13 +1111,13 @@ mod tests {
             check(&[ID_MISMATCH], &node_info("!deadbeef", false)),
             Some(Reason::Invalid(ID_MISMATCH))
         );
-        assert_eq!(check(&[ID_MISMATCH], &node_info("!43dcd467", false)), None);
+        assert_eq!(check(&[ID_MISMATCH], &node_info("!0a1b2c67", false)), None);
         assert_eq!(check(&[ID_MISMATCH], &node_info("Uxie", false)), None);
         assert_eq!(
-            check(&[HW_UNSET, ID_MISMATCH], &node_info("!43dcd467", true)),
+            check(&[HW_UNSET, ID_MISMATCH], &node_info("!0a1b2c67", true)),
             Some(Reason::Invalid(HW_UNSET))
         );
-        assert_eq!(UserFacts::id_number("!43dcd467xyz"), PEER);
+        assert_eq!(UserFacts::id_number("!0a1b2c67xyz"), PEER);
         assert_eq!(UserFacts::id_number("!123456789"), u32::MAX);
     }
 

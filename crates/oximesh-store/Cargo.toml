@@ -8,6 +8,10 @@ authors.workspace = true
 publish.workspace = true
 description = "Filesystem abstraction and C++-compatible storage paths"
 
+[features]
+# Offset reads and appends (`Files::read_at`, `append`) for XModem.
+xmodem = []
+
 [dependencies]
 heapless.workspace = true
 littlefs2-rust.workspace = true

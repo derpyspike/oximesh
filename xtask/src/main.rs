@@ -64,7 +64,7 @@ fn print_help() {
     println!("  package --board <name> [--release]");
     println!("  image --board <name> [--release] [--dry-run]");
     println!("  flash --board <name> [--port <port>] [--artifact <path>] [--release] [--dry-run]");
-    println!("  release-plan [--boards a,b]          every release image and its features");
+    println!("  release-plan [--boards a,b] [--matrix]  every release image and its features (--matrix: the boards as JSON)");
     println!("  release [--boards a,b] [--defaults spain] [--out dist] [--dry-run]");
     println!("  stack --board <name> [--debug] [--min-margin <bytes>]   worst-case stack chain vs the stack (ESP32-S3, nRF52840)");
     println!("  help          show this text");
@@ -143,6 +143,19 @@ fn list_value(args: &[String], flag: &str) -> Option<Vec<String>> {
 }
 
 fn run_release_plan(args: &[String]) -> ExitCode {
+    if has_flag(args, "--matrix") {
+        // The boards as JSON, for the release workflow's job matrix.
+        return match release::matrix(list_value(args, "--boards").as_deref()) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("release plan failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match release::plan(list_value(args, "--boards").as_deref()) {
         Ok(images) => {
             // `<image name> <features>`, one per line (build-oximesh.sh reads it).
@@ -175,9 +188,10 @@ fn run_release(args: &[String]) -> ExitCode {
 }
 
 /// Static worst-case stack depth of the board's last build against its
-/// `.stack` (scripts/stack-depth.py; ESP32-S3 only for now). Fails when the
-/// margin is under `--min-margin` (default 4096 B: interrupt frames and
-/// calls through trait objects are not in the analysis).
+/// stack (scripts/stack-depth.py; ESP32-S3 and nRF52840, the nRF one less
+/// its MPU guard). Fails when the margin is under `--min-margin` (default
+/// 4096 B: interrupt frames and calls through trait objects are not in the
+/// analysis).
 fn run_stack(args: &[String]) -> ExitCode {
     const DEFAULT_MIN_MARGIN: u32 = 4096;
     let Some(board) = flag_value(args, "--board") else {

@@ -15,8 +15,9 @@ into the callee's frame, so frames add up along a chain). The stack is
 Cortex-M: a function's frame is what its `push`/`vpush` and `sub sp`
 reserve; edges are `bl` and branches to another function's start (tail
 calls, counted as calls: a little high). The stack runs from `_stack_end`
-(after the statics) to `_stack_start` (cortex-m-rt). The deepest interrupt
-handler (HardFault aside) is added on top: handlers run on the same stack.
+(after the statics) to `_stack_start` (cortex-m-rt), less the MPU guard at
+its low end. The deepest interrupt handler (HardFault aside) is added on
+top: handlers run on the same stack.
 Disassemble with llvm-objdump (`nix shell nixpkgs#llvm`).
 
 It is a lower bound: calls through trait objects and function pointers
@@ -83,6 +84,8 @@ ARM_HANDLERS = (
 )
 
 EM_ARM = 40
+# oximesh-fw-nrf52 STACK_GUARD_SIZE: read-only at the stack's low end.
+MPU_GUARD = 256
 
 
 def sections(data):
@@ -221,8 +224,12 @@ def load_arm(elf, objdump, nm):
     }
     addresses = symbol_addresses(elf, nm)
     top, end = addresses.get("_stack_start"), addresses.get("_stack_end")
-    stack = top - end if top is not None and end is not None else None
-    return frames, calls, stack
+    if top is None or end is None:
+        return frames, calls, None
+    # The MPU guard (oximesh-fw-nrf52 `arm_stack_guard`) takes the lowest
+    # MPU_GUARD bytes from the first MPU_GUARD-aligned address on.
+    guard = (end + MPU_GUARD - 1) & ~(MPU_GUARD - 1)
+    return frames, calls, top - (guard + MPU_GUARD)
 
 
 def load(elf, objdump, nm):
@@ -332,7 +339,7 @@ def main():
 
     roots = [f for f in calls if "TaskStorage" in f and f.endswith("::poll")]
     ranked = sorted(((depth(r)[0], r) for r in roots), reverse=True)
-    print(f"stack: {stack} B ({'_stack_end.._stack_start' if arm else '.stack'})")
+    print(f"stack: {stack} B ({'_stack_end.._stack_start above the MPU guard' if arm else '.stack'})")
     for d, r in ranked[:8]:
         m = re.search(r"([a-z0-9_]+(?:::[a-z0-9_]+)*)::__run_task|__embassy_main", r)
         label = m.group(0) if m else short(r, 80)

@@ -22,7 +22,7 @@ use oximesh_meshcore_companion::channels::{self, Channels};
 use oximesh_meshcore_companion::command::{self, Command};
 use oximesh_meshcore_companion::queue::{self, OfflineQueue};
 use oximesh_meshcore_companion::reply::{self, Received};
-use oximesh_meshcore_companion::{code, ContactRecord, Frame, ADV_TYPE_CHAT, OUT_PATH_UNKNOWN};
+use oximesh_meshcore_companion::{code, ContactRecord, Frame, OUT_PATH_UNKNOWN};
 use oximesh_store::lfs::Files;
 
 use crate::jc_companion::Signal;
@@ -165,6 +165,11 @@ struct StoredAdvert {
     stamp: u32,
 }
 
+/// Repeaters and room servers: login, requests, keep-alive sessions
+/// (feature `mcapp-full`).
+#[cfg(feature = "mcapp-full")]
+mod servers;
+
 struct Live {
     channels: Channels,
     queue: OfflineQueue<{ queue::DEFAULT_SIZE }>,
@@ -191,7 +196,30 @@ struct Live {
     /// `SET_ADVERT_LATLON` (1e-6 degrees).
     position: Option<(i32, i32)>,
     settings: Settings,
+    /// `SET_FLOOD_SCOPE_KEY`: the scope of the app's own floods, until
+    /// reboot (upstream keeps it in RAM too).
+    scope: repeater::OwnScope,
+    /// The last RAW_CUSTOM payload pushed (upstream `wasSeen`).
+    last_raw: u32,
+    /// Contacts' learned paths (Jenny, 2026-12-11: used for the app's
+    /// requests only; texts keep flooding), grown on the heap as they come.
+    routes: alloc::vec::Vec<Route>,
+    #[cfg(feature = "mcapp-full")]
+    pending: servers::Pending,
+    #[cfg(feature = "mcapp-full")]
+    connections: heapless::Vec<servers::Connection, { servers::CONNECTIONS }>,
 }
+
+/// A contact's path, from a PATH it sent (upstream `ContactInfo.out_path`).
+#[derive(Clone)]
+struct Route {
+    key: [u8; 32],
+    path_len: u8,
+    path: heapless::Vec<u8, { oximesh_meshcore::MAX_PATH_BYTES }>,
+}
+
+/// Paths kept (contacts in RAM, plus some for contacts on external flash).
+const ROUTES: usize = 64;
 
 impl Live {
     fn new() -> Self {
@@ -210,6 +238,13 @@ impl Live {
             advert_clock: 0,
             position: None,
             settings: Settings::DEFAULT,
+            scope: repeater::OwnScope::Home,
+            last_raw: 0,
+            routes: alloc::vec::Vec::new(),
+            #[cfg(feature = "mcapp-full")]
+            pending: servers::Pending::default(),
+            #[cfg(feature = "mcapp-full")]
+            connections: heapless::Vec::new(),
         }
     }
 
@@ -466,6 +501,94 @@ pub fn channel_secrets() -> heapless::Vec<(u8, [u8; 16]), { channels::SLOTS }> {
     })
 }
 
+/// Upstream `onContactPathUpdated`: a contact sent its path; kept, its
+/// record marked changed, and `PATH_UPDATED` pushed.
+pub fn learn_path(learned: &companion::LearnedPath) {
+    set_route(&learned.key, learned.path_len, &learned.path);
+    let now = state::epoch_now().unwrap_or(0);
+    crate::jc_companion::with_companion(|companion| {
+        if let Some(contact) = companion.contacts.by_key_mut(&learned.key) {
+            contact.lastmod = now;
+        }
+    });
+    with(|live| live.push(reply::push_path_updated(&learned.key)));
+}
+
+/// Keeps `key`'s path (the oldest goes when the table is full).
+fn set_route(key: &[u8; 32], path_len: u8, path: &[u8]) {
+    let Ok(path) = heapless::Vec::from_slice(path) else {
+        return;
+    };
+    with(|live| {
+        live.routes.retain(|route| &route.key != key);
+        if live.routes.len() >= ROUTES {
+            live.routes.remove(0);
+        }
+        live.routes.push(Route {
+            key: *key,
+            path_len,
+            path,
+        });
+    });
+}
+
+/// Forgets `key`'s path (`RESET_PATH`, a removed contact). True when there
+/// was one.
+fn forget_route(key: &[u8; 32]) -> bool {
+    with(|live| {
+        let before = live.routes.len();
+        live.routes.retain(|route| &route.key != key);
+        live.routes.len() != before
+    })
+}
+
+/// `key`'s path: its length byte and hashes.
+fn route_of(
+    key: &[u8; 32],
+) -> Option<(u8, heapless::Vec<u8, { oximesh_meshcore::MAX_PATH_BYTES }>)> {
+    with(|live| {
+        live.routes
+            .iter()
+            .find(|route| &route.key == key)
+            .map(|route| (route.path_len, route.path.clone()))
+    })
+}
+
+/// The contacts file's path of `key` into `out`: its length byte, `0xFF`
+/// for none.
+pub fn copy_route(key: &[u8; 32], out: &mut [u8]) -> u8 {
+    match route_of(key) {
+        Some((path_len, path)) if path.len() <= out.len() => {
+            out[..path.len()].copy_from_slice(&path);
+            path_len
+        }
+        _ => OUT_PATH_UNKNOWN,
+    }
+}
+
+/// A path read back from the contacts file.
+pub fn restore_route(key: &[u8; 32], path_len: u8, path: &[u8]) {
+    set_route(key, path_len, path);
+}
+
+/// What the learned paths are, to tell when the contacts file needs a
+/// write.
+pub fn routes_fingerprint() -> u32 {
+    with(|live| {
+        live.routes.iter().fold(0u32, |sum, route| {
+            let hash = route
+                .key
+                .iter()
+                .chain(&[route.path_len])
+                .chain(route.path.iter())
+                .fold(2_166_136_261u32, |h, &b| {
+                    (h ^ u32::from(b)).wrapping_mul(16_777_619)
+                });
+            sum.wrapping_add(hash)
+        })
+    })
+}
+
 /// An app connected.
 pub fn session_started() {
     with(|live| {
@@ -647,27 +770,46 @@ pub fn observe(event: &Event, frame: &[u8], signal: &Signal, jc_key: Option<&[u8
             key,
             text,
             timestamp,
+            txt_type,
+            author,
+            ack,
             ..
         } => {
             let received = received(frame, signal, *timestamp);
             let mut prefix = [0u8; 6];
             prefix.copy_from_slice(&key[..6]);
+            #[cfg(feature = "mcapp-full")]
+            servers::mark_active(key);
+            let extra: &[u8] = if *txt_type == companion::TXT_FLAGS_SIGNED {
+                author
+            } else {
+                &[]
+            };
             with(|live| {
                 let message = reply::contact_message(
                     live.app_version,
                     &prefix,
-                    code::TXT_TYPE_PLAIN,
+                    *txt_type,
                     received,
+                    extra,
                     text.as_bytes(),
                 );
                 queue_message(live, message);
             });
-            false
+            // Room posts and CLI replies are the MeshCore app's only (Jenny,
+            // 2026-12-11); a post's ACK leaves from here then.
+            if *txt_type == companion::TXT_FLAGS_PLAIN {
+                return false;
+            }
+            if let Some(ack) = ack {
+                crate::jencore::queue_own(ack);
+            }
+            true
         }
         Event::Node {
             key,
             name,
-            repeater: false,
+            kind,
             new_contact,
             kept,
             position,
@@ -679,7 +821,7 @@ pub fn observe(event: &Event, frame: &[u8], signal: &Signal, jc_key: Option<&[u8
                 // Upstream: a node not added is still shown as new (the app
                 // can add it), then CONTACTS_FULL when that was why.
                 let mut record = ContactRecord::new(*key, name.as_str());
-                record.kind = ADV_TYPE_CHAT;
+                record.kind = *kind;
                 record.last_advert = *advert_timestamp;
                 if let Some((lat, lon)) = position {
                     record.lat = *lat;
@@ -713,7 +855,6 @@ pub fn observe(event: &Event, frame: &[u8], signal: &Signal, jc_key: Option<&[u8
             false
         }
         Event::Delivery { .. } => takes_delivery(event),
-        _ => false,
     }
 }
 
@@ -751,7 +892,11 @@ pub fn takes_delivery(event: &Event) -> bool {
 
 fn record_of(contact: &companion::Contact) -> ContactRecord {
     let mut record = ContactRecord::new(contact.public_key, contact.name.as_str());
-    record.kind = ADV_TYPE_CHAT;
+    record.kind = contact.kind;
+    if let Some((path_len, path)) = route_of(&contact.public_key) {
+        record.out_path_len = path_len;
+        record.out_path[..path.len()].copy_from_slice(&path);
+    }
     record.flags = contact.app_flags;
     record.last_advert = contact.last_advert;
     if let Some((lat, lon)) = contact.position {
@@ -908,6 +1053,21 @@ impl From<Frame> for Reply {
     }
 }
 
+/// Upstream `Dispatcher::_err_flags` (`ERR_EVENT_*`), reported in the core
+/// stats and never cleared, as upstream (only a restart clears them).
+static ERROR_FLAGS: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
+/// `ERR_EVENT_FULL`: the TX queue dropped a frame.
+pub const ERR_EVENT_FULL: u16 = 1 << 0;
+/// `ERR_EVENT_STARTRX_TIMEOUT`: the radio did not go back to receiving.
+/// (`ERR_EVENT_CAD_TIMEOUT`, bit 1, never happens: OxiMesh retries channel
+/// access instead of giving up after a deadline.)
+pub const ERR_EVENT_STARTRX_TIMEOUT: u16 = 1 << 2;
+
+/// Records an upstream error event for the core stats.
+pub fn note_error(flag: u16) {
+    ERROR_FLAGS.fetch_or(flag, core::sync::atomic::Ordering::Relaxed);
+}
+
 /// Answers one frame from the app.
 pub fn handle(frame: &[u8]) -> Reply {
     if !crate::jencore::enabled() {
@@ -966,9 +1126,24 @@ pub fn handle(frame: &[u8]) -> Reply {
                     stored.position = (contact.lat != 0 || contact.lon != 0)
                         .then_some((contact.lat, contact.lon));
                     stored.lastmod = now;
+                    stored.kind = contact.kind;
                 }
                 Some(added.1)
             });
+            if added.is_some() {
+                if contact.out_path_len == OUT_PATH_UNKNOWN
+                    || !companion::valid_path_len(contact.out_path_len)
+                {
+                    forget_route(&contact.public_key);
+                } else {
+                    let n = companion::path_bytes(contact.out_path_len);
+                    set_route(
+                        &contact.public_key,
+                        contact.out_path_len,
+                        &contact.out_path[..n],
+                    );
+                }
+            }
             match added {
                 None => reply::err(code::ERR_CODE_TABLE_FULL).into(),
                 Some(replaced) => {
@@ -980,6 +1155,7 @@ pub fn handle(frame: &[u8]) -> Reply {
             }
         }
         Command::RemoveContact(key) => {
+            forget_route(&key);
             if crate::jc_companion::with_companion(|companion| companion.contacts.remove(&key))
                 || crate::ext_contacts::remove(&key)
             {
@@ -988,8 +1164,9 @@ pub fn handle(frame: &[u8]) -> Reply {
                 reply::err(code::ERR_CODE_NOT_FOUND).into()
             }
         }
-        // OxiCore floods every message; there is no stored route to forget.
+        // The learned path goes; requests flood until a new one comes.
         Command::ResetPath(key) => {
+            forget_route(&key);
             if crate::jc_companion::with_companion(|companion| {
                 companion.contacts.by_key(&key).is_some()
             }) || crate::ext_contacts::holds(&key)
@@ -1038,6 +1215,20 @@ pub fn handle(frame: &[u8]) -> Reply {
                 None => reply::err(code::ERR_CODE_TABLE_FULL).into(),
             }
         }
+        // Upstream `CMD_IMPORT_PRIVATE_KEY` (ENABLE_PRIVATE_KEY_IMPORT): a
+        // key `validatePrivateKey` refuses is ILLEGAL_ARG; contacts' secrets
+        // are worked out again for the new key.
+        Command::ImportPrivateKey(key) => {
+            if crate::jencore::import_key(key) {
+                reply::ok().into()
+            } else {
+                reply::err(code::ERR_CODE_ILLEGAL_ARG).into()
+            }
+        }
+        Command::SendRawData(args) => send_raw_data(args).into(),
+        Command::SendControlData(payload) => send_direct(0x0B, 0, &[], payload).into(),
+        Command::SendRawPacket { packet, .. } => send_raw_packet(packet).into(),
+        Command::SendChannelData(args) => send_channel_data(args).into(),
         Command::ExportPrivateKey => crate::jencore::peek(|repeater| {
             repeater
                 .and_then(|repeater| repeater.identity.as_ref())
@@ -1052,8 +1243,16 @@ pub fn handle(frame: &[u8]) -> Reply {
             reply::ok().into()
         }
         Command::GetBatteryAndStorage => {
+            // Upstream `getStorageUsedKb`/`getStorageTotalKb`: the settings
+            // filesystem, as last measured by the storage task.
             let millivolts = state::device_telemetry().voltage_mv.unwrap_or(0);
-            reply::battery_and_storage(millivolts.min(u32::from(u16::MAX)) as u16, 0, 0).into()
+            let (used, total) = state::storage_usage();
+            reply::battery_and_storage(
+                millivolts.min(u32::from(u16::MAX)) as u16,
+                used / 1024,
+                total / 1024,
+            )
+            .into()
         }
         Command::GetChannel(index) => with(|live| {
             live.channels
@@ -1076,8 +1275,7 @@ pub fn handle(frame: &[u8]) -> Reply {
         }
         // No sensor settings.
         Command::GetCustomVars => reply::custom_vars("").into(),
-        // Stored as the app sent them; OxiCore keeps chat contacts only, so
-        // the repeater, room and sensor bits change nothing yet.
+        // Stored as the app sent them and applied to every kind of node.
         Command::GetAutoAddConfig => with(|live| {
             reply::autoadd_config(live.settings.autoadd, live.settings.autoadd_max_hops)
         })
@@ -1219,6 +1417,34 @@ pub fn handle(frame: &[u8]) -> Reply {
             reply::err(code::ERR_CODE_UNSUPPORTED_CMD).into()
         }
         Command::RunCli(line) => run_cli(line).into(),
+        #[cfg(feature = "mcapp-full")]
+        command @ (Command::SendLogin { .. }
+        | Command::SendAnonRequest { .. }
+        | Command::SendStatusRequest(_)
+        | Command::SendTelemetryRequest(_)
+        | Command::SendBinaryRequest { .. }
+        | Command::SendPathDiscovery(_)
+        | Command::HasConnection(_)
+        | Command::Logout(_)) => servers::handle(command).into(),
+        // Built without the server commands (no `mcapp-full`).
+        #[cfg(not(feature = "mcapp-full"))]
+        Command::SendLogin { .. }
+        | Command::SendAnonRequest { .. }
+        | Command::SendStatusRequest(_)
+        | Command::SendTelemetryRequest(_)
+        | Command::SendBinaryRequest { .. }
+        | Command::SendPathDiscovery(_)
+        | Command::HasConnection(_)
+        | Command::Logout(_) => reply::err(code::ERR_CODE_UNSUPPORTED_CMD).into(),
+        Command::SetFloodScope(scope) => {
+            let scope = match scope {
+                command::FloodScope::Default => repeater::OwnScope::Home,
+                command::FloodScope::Key(key) => repeater::OwnScope::Key(key),
+                command::FloodScope::Unscoped => repeater::OwnScope::Unscoped,
+            };
+            with(|live| live.scope = scope);
+            reply::ok().into()
+        }
         Command::Unsupported(_) => reply::err(code::ERR_CODE_UNSUPPORTED_CMD).into(),
     }
 }
@@ -1309,6 +1535,88 @@ pub fn trace_heard(frame: &[u8], info: &FrameInfo, snr: f32) {
     }
 }
 
+/// What a frame brought for the app: the path a contact sent and (with
+/// the server commands) a server's answer.
+#[inline(never)]
+pub fn after_frame() {
+    let (learned, response) = crate::jc_companion::with_companion(|companion| {
+        (companion.take_learned_path(), companion.take_response())
+    });
+    #[cfg(feature = "mcapp-full")]
+    servers::after_frame_with(learned, response);
+    #[cfg(not(feature = "mcapp-full"))]
+    {
+        let _ = response;
+        if let Some(learned) = learned {
+            learn_path(&learned);
+        }
+    }
+}
+
+/// Radio-loop tick: the repeater/room-server sessions' keep-alives.
+pub fn tick(now: u32) {
+    #[cfg(feature = "mcapp-full")]
+    servers::tick(now);
+    #[cfg(not(feature = "mcapp-full"))]
+    let _ = now;
+}
+
+/// The scope the app set for its own floods (`SET_FLOOD_SCOPE_KEY`).
+fn app_scope() -> repeater::OwnScope {
+    with(|live| live.scope)
+}
+
+/// Upstream `onRawDataRecv` / `onControlDataRecv`: a RAW_CUSTOM packet
+/// that reached us at the end of its path (once), or a zero-hop CONTROL
+/// packet with bit 7 set, pushed to a connected app with its signal.
+pub fn data_heard(frame: &[u8], info: &FrameInfo, snr: f32, rssi: i32) {
+    use oximesh_meshcore::PayloadType;
+    if info.payload_type == PayloadType::Ack && info.payload_len >= 4 {
+        #[cfg(feature = "mcapp-full")]
+        if let Some(ack) = servers::tag_of(&frame[info.header_len..]) {
+            servers::keep_alive_acked(ack);
+        }
+        return;
+    }
+    let direct = matches!(
+        info.route_type,
+        RouteType::Direct | RouteType::TransportDirect
+    );
+    if !direct || info.path_hash_count != 0 {
+        return;
+    }
+    let payload = &frame[info.header_len..];
+    let snr_q4 = (snr * 4.0).clamp(-128.0, 127.0) as i8;
+    let rssi = rssi.clamp(-128, 127) as i8;
+    with(|live| {
+        let push = match info.payload_type {
+            PayloadType::RawCustom => {
+                let hash = repeater::hash_frame(frame, info);
+                if hash == live.last_raw {
+                    return;
+                }
+                live.last_raw = hash;
+                reply::push_data(code::PUSH_CODE_RAW_DATA, snr_q4, rssi, 0xFF, payload)
+            }
+            PayloadType::Control if payload.first().is_some_and(|byte| byte & 0x80 != 0) => {
+                // Zero hop: the path byte is the hash size alone.
+                let path_len = info.path_hash_size.saturating_sub(1) << 6;
+                reply::push_data(
+                    code::PUSH_CODE_CONTROL_DATA,
+                    snr_q4,
+                    rssi,
+                    path_len,
+                    payload,
+                )
+            }
+            _ => None,
+        };
+        if let Some(push) = push {
+            live.push(push);
+        }
+    });
+}
+
 /// Upstream `CMD_GET_STATS`, from OxiCore's MeshCore traffic (the radio's
 /// noise floor and receive errors are the whole radio's).
 fn stats(kind: u8) -> Frame {
@@ -1320,7 +1628,7 @@ fn stats(kind: u8) -> Frame {
             reply::stats_core(
                 millivolts.min(u32::from(u16::MAX)) as u16,
                 (state::now_ms64() / 1000) as u32,
-                0,
+                ERROR_FLAGS.load(core::sync::atomic::Ordering::Relaxed),
                 queued.min(255) as u8,
             )
         }
@@ -1443,7 +1751,7 @@ fn device_info() -> Frame {
         ble_pin,
         build_date: board.build_date,
         manufacturer: board.env,
-        version: crate::FIRMWARE_VERSION,
+        version: crate::MESHCORE_VERSION,
         repeat: config.relay,
         path_hash_mode: config.path_hash_size.saturating_sub(1),
     })
@@ -1451,7 +1759,7 @@ fn device_info() -> Frame {
 
 /// The link OxiCore transmits on: the node's, at the MeshCore tier's SF
 /// with TIER on.
-fn meshcore_link() -> oximesh_radio::LinkConfig {
+pub(crate) fn meshcore_link() -> oximesh_radio::LinkConfig {
     let link = state::link_config();
     crate::tier_radio::raw_link(link, oximesh_hybrid::multi_sf::protocol::MESHCORE).unwrap_or(link)
 }
@@ -1497,8 +1805,16 @@ fn self_info() -> Frame {
 }
 
 fn send_text(txt_type: u8, attempt: u8, timestamp: u32, prefix: &[u8; 6], text: &[u8]) -> Frame {
-    if txt_type != code::TXT_TYPE_PLAIN {
-        return reply::err(code::ERR_CODE_UNSUPPORTED_CMD);
+    match txt_type {
+        code::TXT_TYPE_PLAIN => {}
+        // Upstream `sendCommandData`: a command line for a repeater or
+        // room server, no ACK expected; it floods as texts do (Jenny,
+        // 2026-12-11: learned paths for requests only).
+        #[cfg(feature = "mcapp-full")]
+        servers::TXT_TYPE_CLI_DATA | servers::TXT_TYPE_CLI_COMMAND => {
+            return servers::send_command_data(txt_type, attempt, timestamp, prefix, text);
+        }
+        _ => return reply::err(code::ERR_CODE_UNSUPPORTED_CMD),
     }
     // A contact on the external flash comes back to be written to.
     let in_ram = crate::jc_companion::with_companion(|companion| {
@@ -1527,7 +1843,7 @@ fn send_text(txt_type: u8, attempt: u8, timestamp: u32, prefix: &[u8; 6], text: 
     if let Some(event) = given_up {
         crate::jc_companion::report(event);
     }
-    if !crate::jencore::queue_own(&out[..len]) {
+    if !crate::jencore::queue_own_scoped(&out[..len], app_scope()) {
         crate::jc_companion::with_companion(|companion| companion.cancel_pending(ack));
         return reply::err(code::ERR_CODE_TABLE_FULL);
     }
@@ -1577,13 +1893,99 @@ fn send_channel_text(txt_type: u8, channel: u8, timestamp: u32, text: &[u8]) -> 
     ) else {
         return reply::err(code::ERR_CODE_TABLE_FULL);
     };
-    if !crate::jencore::queue_own(&out[..len]) {
+    if !crate::jencore::queue_own_scoped(&out[..len], app_scope()) {
         return reply::err(code::ERR_CODE_TABLE_FULL);
     }
     // Upstream remembers its own frame: an echo from a repeater is not news.
     crate::jc_companion::with_companion(|companion| companion.remember_own(&out[..len]));
     state::log(format_args!("meshcore app: TX channel {channel} len={len}"));
     reply::ok()
+}
+
+/// Queues one of our frames; TABLE_FULL when the relay cannot take it.
+fn queue(frame: &[u8]) -> Frame {
+    if crate::jencore::queue_own(frame) {
+        reply::ok()
+    } else {
+        reply::err(code::ERR_CODE_TABLE_FULL)
+    }
+}
+
+/// Upstream `sendDirect`/`sendZeroHop` of a raw payload.
+fn send_direct(payload_type: u8, path_len: u8, path: &[u8], payload: &[u8]) -> Frame {
+    let mut out = [0u8; repeater::MAX_FRAME_LEN];
+    match companion::encode_direct(payload_type, path_len, path, payload, &mut out) {
+        Some(len) => queue(&out[..len]),
+        None => reply::err(code::ERR_CODE_TABLE_FULL),
+    }
+}
+
+/// Upstream `CMD_SEND_RAW_DATA`: a `RAW_CUSTOM` payload (4 bytes at least)
+/// along the app's path; flooding it is not supported upstream either.
+fn send_raw_data(args: &[u8]) -> Frame {
+    let path_len = args[0];
+    if !companion::valid_path_len(path_len) {
+        return reply::err(code::ERR_CODE_UNSUPPORTED_CMD);
+    }
+    let at = 1 + companion::path_bytes(path_len);
+    match args.get(at..) {
+        Some(payload) if payload.len() >= 4 => send_direct(0x0F, path_len, &args[1..at], payload),
+        _ => reply::err(code::ERR_CODE_ILLEGAL_ARG),
+    }
+}
+
+/// Upstream `CMD_SEND_RAW_PACKET`: a packet that parses goes on the air as
+/// it is (OxiCore's queue has no per-frame priority; the app's is ignored).
+fn send_raw_packet(packet: &[u8]) -> Frame {
+    if oximesh_meshcore::FrameInfo::parse(packet).is_none() {
+        return reply::err(code::ERR_CODE_ILLEGAL_ARG);
+    }
+    queue(packet)
+}
+
+/// Upstream `CMD_SEND_CHANNEL_DATA`: a `GRP_DATA` datagram on one of the
+/// app's channels, flooded (path length 0xFF) or along a path.
+fn send_channel_data(args: &[u8]) -> Frame {
+    let [channel, path_len, rest @ ..] = args else {
+        return reply::err(code::ERR_CODE_ILLEGAL_ARG);
+    };
+    let flood = *path_len == companion::FLOOD_PATH;
+    if !flood && !companion::valid_path_len(*path_len) {
+        return reply::err(code::ERR_CODE_ILLEGAL_ARG);
+    }
+    let path_len_bytes = if flood {
+        0
+    } else {
+        companion::path_bytes(*path_len)
+    };
+    let (Some(path), Some(&[low, high])) = (
+        rest.get(..path_len_bytes),
+        rest.get(path_len_bytes..path_len_bytes + 2),
+    ) else {
+        return reply::err(code::ERR_CODE_ILLEGAL_ARG);
+    };
+    let data = &rest[path_len_bytes + 2..];
+    let data_type = u16::from_le_bytes([low, high]);
+    let Some(secret) = with(|live| {
+        live.channels
+            .get(*channel)
+            .filter(|slot| slot.is_set())
+            .map(|slot| slot.secret)
+    }) else {
+        return reply::err(code::ERR_CODE_NOT_FOUND);
+    };
+    // DATA_TYPE_RESERVED, or too long for a datagram.
+    if data_type == 0 || data.len() > companion::MAX_GROUP_DATA_LEN {
+        return reply::err(code::ERR_CODE_ILLEGAL_ARG);
+    }
+    let own_path_len =
+        state::with_nexus_vault(|vault| oximesh_nexus::jencore::config(vault).own_path_len_byte());
+    let route = (!flood).then_some((*path_len, path));
+    let mut out = [0u8; repeater::MAX_FRAME_LEN];
+    match companion::encode_group_data(&secret, data_type, data, route, own_path_len, &mut out) {
+        Some(len) => queue(&out[..len]),
+        None => reply::err(code::ERR_CODE_TABLE_FULL),
+    }
 }
 
 /// `RUN_CLI_COMMAND`: upstream's MeshCore CLI commands first (so apps that
@@ -1646,11 +2048,7 @@ fn bandwidth_code(bw_hz: u32) -> u16 {
 /// (applied 5 s later, after the answer); with TIER only the SF, as a
 /// choice of MeshCore tier.
 fn set_radio(freq_khz: u32, bw_hz: u32, sf: u8, cr: u8) -> Frame {
-    let valid = (150_000..=2_500_000).contains(&freq_khz)
-        && (5..=12).contains(&sf)
-        && (5..=8).contains(&cr)
-        && (7_000..=500_000).contains(&bw_hz);
-    if !valid {
+    if !radio_valid(freq_khz, bw_hz, sf, cr) {
         return reply::err(code::ERR_CODE_ILLEGAL_ARG);
     }
     if crate::tier_radio::active().is_some() {
@@ -1661,27 +2059,52 @@ fn set_radio(freq_khz: u32, bw_hz: u32, sf: u8, cr: u8) -> Frame {
             reply::err(code::ERR_CODE_ILLEGAL_ARG)
         };
     }
-    let mut lora = state::config().lora.clone();
-    lora.set_use_preset(false);
-    lora.set_override_frequency(freq_khz as f32 / 1000.0);
-    lora.set_bandwidth(bandwidth_code(bw_hz));
-    lora.set_spread_factor(u32::from(sf));
-    lora.set_coding_rate(cr);
-    state::stage_lora(lora);
+    state::stage_lora(lora_with(freq_khz, bw_hz, sf, cr));
     state::log(format_args!(
         "meshcore app: radio {freq_khz} kHz BW {bw_hz} Hz SF{sf} CR{cr} in 5 s"
     ));
     reply::ok()
 }
 
-/// `SET_RADIO_TX_POWER`: the node's LoRa power without TIER; ignored with
-/// it.
-fn set_tx_power(dbm: i8) -> Frame {
+/// Upstream's ranges for the radio settings (`SET_RADIO_PARAMS`, the CLI's
+/// `set radio`).
+pub(crate) fn radio_valid(freq_khz: u32, bw_hz: u32, sf: u8, cr: u8) -> bool {
+    (150_000..=2_500_000).contains(&freq_khz)
+        && (5..=12).contains(&sf)
+        && (5..=8).contains(&cr)
+        && (7_000..=500_000).contains(&bw_hz)
+}
+
+/// The node's LoRa config with these radio settings in place of a preset.
+pub(crate) fn lora_with(
+    freq_khz: u32,
+    bw_hz: u32,
+    sf: u8,
+    cr: u8,
+) -> oximesh_proto::meshtastic::Config_::LoRaConfig {
+    let mut lora = state::config().lora.clone();
+    lora.set_use_preset(false);
+    lora.set_override_frequency(freq_khz as f32 / 1000.0);
+    lora.set_bandwidth(bandwidth_code(bw_hz));
+    lora.set_spread_factor(u32::from(sf));
+    lora.set_coding_rate(cr);
+    lora
+}
+
+/// The TX power range the node takes (upstream's -9 dBm up to the
+/// region's limit, 22 without one).
+pub(crate) fn tx_power_valid(dbm: i8) -> bool {
     let limit = match state::region_tx_limit_dbm() {
         0 => 22,
         limit => limit,
     };
-    if !(-9..=limit).contains(&dbm) {
+    (-9..=limit).contains(&dbm)
+}
+
+/// `SET_RADIO_TX_POWER`: the node's LoRa power without TIER; ignored with
+/// it.
+fn set_tx_power(dbm: i8) -> Frame {
+    if !tx_power_valid(dbm) {
         return reply::err(code::ERR_CODE_ILLEGAL_ARG);
     }
     if crate::tier_radio::active().is_none() {
@@ -1820,6 +2243,214 @@ mod tests {
         let lora = cli("LRS");
         assert!(lora.starts_with("OM LORA Status:"));
         assert!(lora.len() < oximesh_meshcore_companion::MAX_FRAME_SIZE);
+    }
+
+    /// A room server as the app manages it: login (and its keep-alive
+    /// session), a status request, a signed post, logout.
+    #[cfg(all(feature = "persona-oxicore", feature = "mcapp-full"))]
+    #[test]
+    fn a_room_server_session_as_upstream() {
+        use oximesh_proto::meshtastic::Config_::LoRaConfig_::RegionCode;
+        let _nodes = state::node_test_lock();
+        let saved = state::config();
+        let mut config = saved.clone();
+        let mut lora = config.lora().cloned().unwrap_or_default();
+        lora.region = RegionCode::Eu868;
+        config.set_lora(lora);
+        state::set_config(config);
+        state::with_nexus_vault(|vault| {
+            oximesh_nexus::jencore::update(vault, |config| config.enabled = true)
+        });
+        session_started();
+        while take_push().is_some() {}
+        let signal = Signal {
+            snr: 5.0,
+            rssi: -70,
+            frequency_error: 0.0,
+            coding_rate: 5,
+        };
+
+        let ours = repeater::Identity::from_seed(&[3; 32]).unwrap();
+        crate::jc_companion::with_companion(|companion| {
+            companion.set_identity(ours.private_key(), ours.public_key)
+        });
+        // The room server's ADVERT: a room contact (no manual add).
+        let mut server = repeater::Repeater::new();
+        server.identity = repeater::Identity::from_seed(&[70; 32]);
+        server.node_type = repeater::ADV_TYPE_ROOM;
+        let mut advert = [0u8; repeater::MAX_FRAME_LEN];
+        let len = server
+            .build_advert(&mut advert, "Salon", 1_764_633_600, false)
+            .unwrap();
+        crate::jc_companion::handle_frame(&advert[..len], signal);
+        let room = server.identity.as_ref().unwrap();
+        let key = room.public_key;
+        let mut get = [0u8; 33];
+        get[0] = code::CMD_GET_CONTACT_BY_KEY;
+        get[1..].copy_from_slice(&key);
+        assert_eq!(handle(&get).frame[33], repeater::ADV_TYPE_ROOM);
+        // The server's side, to answer.
+        let mut theirs = companion::Companion::new();
+        theirs.set_identity(room.private_key(), room.public_key);
+        theirs.contacts.upsert(&ours.public_key, "me");
+        let answer = |theirs: &mut companion::Companion, payload_type: u8, data: &[u8]| {
+            let mut out = [0u8; repeater::MAX_FRAME_LEN];
+            let len = theirs
+                .contact_datagram(&ours.public_key, payload_type, data, None, 0, &mut out)
+                .unwrap();
+            crate::jc_companion::handle_frame(&out[..len], signal);
+        };
+
+        // SEND_LOGIN: flooded, matched by the server's key prefix.
+        let mut login = [0u8; 1 + 32 + 2];
+        login[0] = code::CMD_SEND_LOGIN;
+        login[1..33].copy_from_slice(&key);
+        login[33..].copy_from_slice(b"pw");
+        let sent = handle(&login).frame;
+        assert_eq!(&sent[..2], &[code::RESP_CODE_SENT, 1]);
+        assert_eq!(&sent[2..6], &key[..4]);
+        assert!(handle(&{
+            let mut has = [0u8; 33];
+            has[0] = code::CMD_HAS_CONNECTION;
+            has[1..].copy_from_slice(&key);
+            has
+        })
+        .frame
+        .starts_with(&[1]));
+        // The server accepts: keep-alive 2 x 16 s, admin, ACL 3, level 9.
+        let mut ok = [0u8; 13];
+        ok[..4].copy_from_slice(&77u32.to_le_bytes());
+        ok[4..8].copy_from_slice(&[0, 2, 1, 3]);
+        ok[12] = 9;
+        while take_push().is_some() {}
+        answer(&mut theirs, 0x01, &ok);
+        let push = take_push().unwrap();
+        assert_eq!(push[0], code::PUSH_CODE_LOGIN_SUCCESS);
+        assert_eq!(push[1], 1);
+        assert_eq!(&push[2..8], &key[..6]);
+        assert_eq!(&push[8..14], &[77, 0, 0, 0, 3, 9]);
+        let mut has = [0u8; 33];
+        has[0] = code::CMD_HAS_CONNECTION;
+        has[1..].copy_from_slice(&key);
+        assert_eq!(handle(&has).frame.as_slice(), &[0]);
+
+        // A status request and its answer.
+        let mut status = [0u8; 33];
+        status[0] = code::CMD_SEND_STATUS_REQ;
+        status[1..].copy_from_slice(&key);
+        let sent = handle(&status).frame;
+        assert_eq!(sent[0], code::RESP_CODE_SENT);
+        let tag: [u8; 4] = sent[2..6].try_into().unwrap();
+        let mut stats = [0u8; 8];
+        stats[..4].copy_from_slice(&tag);
+        stats[4..].copy_from_slice(b"STAT");
+        answer(&mut theirs, 0x01, &stats);
+        let push = take_push().unwrap();
+        assert_eq!(
+            &push[..8],
+            &[&[code::PUSH_CODE_STATUS_RESPONSE, 0][..], &key[..6]].concat()[..]
+        );
+        assert!(push[8..].starts_with(b"STAT"));
+
+        // A signed post: to the app only, with its author.
+        while with(|live| live.queue.pop()).is_some() {}
+        let mut post = [0u8; 4 + 1 + 4 + 5];
+        post[..4].copy_from_slice(&1_764_633_700u32.to_le_bytes());
+        post[4] = companion::TXT_FLAGS_SIGNED << 2;
+        post[5..9].copy_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]);
+        post[9..].copy_from_slice(b"hello");
+        answer(&mut theirs, 0x02, &post);
+        let message = handle(&[code::CMD_SYNC_NEXT_MESSAGE]).frame;
+        assert_eq!(message[0], code::RESP_CODE_CONTACT_MSG_RECV);
+        assert_eq!(message[8], companion::TXT_FLAGS_SIGNED);
+        assert!(message.ends_with(&[0xAA, 0xBB, 0xCC, 0xDD, b'h', b'e', b'l', b'l', b'o']));
+
+        // A command line for the server: flooded, no ACK expected.
+        let mut cli = heapless::Vec::<u8, 32>::new();
+        cli.extend_from_slice(&[code::CMD_SEND_TXT_MSG, servers::TXT_TYPE_CLI_DATA, 0])
+            .unwrap();
+        cli.extend_from_slice(&1_764_633_800u32.to_le_bytes())
+            .unwrap();
+        cli.extend_from_slice(&key[..6]).unwrap();
+        cli.extend_from_slice(b"ver").unwrap();
+        let sent = handle(&cli).frame;
+        assert_eq!(&sent[..6], &[code::RESP_CODE_SENT, 1, 0, 0, 0, 0]);
+
+        // A path discovery's answer: pushed with both paths; the contact
+        // does not take the path (upstream).
+        while take_push().is_some() {}
+        with(|live| live.pending.discovery = 0x1234);
+        let mut data = heapless::Vec::new();
+        data.extend_from_slice(&[0x34, 0x12, 0, 0, 1, 2]).unwrap();
+        servers::after_frame_with(
+            Some(companion::LearnedPath {
+                key,
+                path_len: 1,
+                path: heapless::Vec::from_slice(&[0x55]).unwrap(),
+            }),
+            Some(companion::Response {
+                key,
+                data,
+                route: Some((1, heapless::Vec::from_slice(&[0x55]).unwrap())),
+                came_along: (2, heapless::Vec::from_slice(&[9, 8]).unwrap()),
+            }),
+        );
+        let push = take_push().unwrap();
+        assert_eq!(&push[..2], &[code::PUSH_CODE_PATH_DISCOVERY_RESPONSE, 0]);
+        assert_eq!(&push[2..8], &key[..6]);
+        assert_eq!(&push[8..], &[1, 0x55, 2, 9, 8]);
+        assert_eq!(handle(&get).frame[35], OUT_PATH_UNKNOWN);
+
+        // Silent for 2.5 keep-alives: the session is gone.
+        tick(state::now_ms().wrapping_add(81_000));
+        assert_eq!(
+            handle(&has).frame.as_slice(),
+            &[1, code::ERR_CODE_NOT_FOUND]
+        );
+        // Our own telemetry: the battery as Cayenne LPP.
+        let own = handle(&[code::CMD_SEND_TELEMETRY_REQ, 0, 0, 0]).frame;
+        assert_eq!(&own[..2], &[code::PUSH_CODE_TELEMETRY_RESPONSE, 0]);
+        assert_eq!(&own[2..8], &ours.public_key[..6]);
+        assert_eq!(&own[8..10], &[1, 116]);
+        let mut logout = has;
+        logout[0] = code::CMD_LOGOUT;
+        assert_eq!(handle(&logout).frame.as_slice(), &[0]);
+
+        session_ended();
+        state::with_nexus_vault(|vault| {
+            oximesh_nexus::jencore::update(vault, |config| config.enabled = false)
+        });
+        state::set_config(saved);
+    }
+
+    /// The raw sends refuse what upstream refuses.
+    #[cfg(feature = "persona-oxicore")]
+    #[test]
+    fn raw_sends_check_their_arguments_as_upstream() {
+        let _nodes = state::node_test_lock();
+        state::with_nexus_vault(|vault| {
+            oximesh_nexus::jencore::update(vault, |config| config.enabled = true)
+        });
+        let err = |code: u8| [1u8, code];
+        // RAW_DATA: flooding is not supported upstream; a short payload is
+        // an illegal argument.
+        let flood = handle(&[code::CMD_SEND_RAW_DATA, 0xFF, 1, 2, 3, 4]).frame;
+        assert_eq!(flood.as_slice(), &err(code::ERR_CODE_UNSUPPORTED_CMD));
+        let short = handle(&[code::CMD_SEND_RAW_DATA, 1, 0xAA, 1, 2, 3]).frame;
+        assert_eq!(short.as_slice(), &err(code::ERR_CODE_ILLEGAL_ARG));
+        // CONTROL_DATA without bit 7 is not a control command at all.
+        let plain = handle(&[code::CMD_SEND_CONTROL_DATA, 0x01]).frame;
+        assert_eq!(plain.as_slice(), &err(code::ERR_CODE_UNSUPPORTED_CMD));
+        // RAW_PACKET that does not parse (payload version 1).
+        let bad = handle(&[code::CMD_SEND_RAW_PACKET, 0, 0x41 | 0x40, 0, 1]).frame;
+        assert_eq!(bad.as_slice(), &err(code::ERR_CODE_ILLEGAL_ARG));
+        // CHANNEL_DATA: reserved data type, unknown channel, bad path.
+        let reserved = handle(&[code::CMD_SEND_CHANNEL_DATA, 0, 0xFF, 0, 0, 1]).frame;
+        assert_eq!(reserved.as_slice(), &err(code::ERR_CODE_ILLEGAL_ARG));
+        let unknown = handle(&[code::CMD_SEND_CHANNEL_DATA, 7, 0xFF, 1, 0, 1]).frame;
+        assert_eq!(unknown.as_slice(), &err(code::ERR_CODE_NOT_FOUND));
+        let path = handle(&[code::CMD_SEND_CHANNEL_DATA, 0, 0xC0, 1, 0]).frame;
+        assert_eq!(path.as_slice(), &err(code::ERR_CODE_ILLEGAL_ARG));
     }
 
     /// A session as the app runs it, on a node with OxiCore on.
@@ -1987,7 +2618,7 @@ mod tests {
         state::attach_internal_slots();
         let ours = repeater::Identity::from_seed(&[3; 32]).unwrap();
         crate::jc_companion::with_companion(|companion| {
-            companion.set_identity([3; 32], ours.public_key)
+            companion.set_identity(ours.private_key(), ours.public_key)
         });
         let mut friend = repeater::Repeater::new();
         friend.identity = repeater::Identity::from_seed(&[9; 32]);
@@ -2024,8 +2655,9 @@ mod tests {
             &[1, code::ERR_CODE_ILLEGAL_ARG]
         );
 
-        // The app marks Dawn a favourite: GET_CONTACT shows it, and the
-        // contacts file (version 2) keeps the flag and her ADVERT.
+        // The app marks Dawn a favourite with a zero-hop path: GET_CONTACT
+        // shows both, and the contacts file (version 3) keeps the flag, her
+        // kind, the path and her ADVERT.
         let mut update = [0u8; 136];
         update[0] = code::CMD_ADD_UPDATE_CONTACT;
         update[1..33].copy_from_slice(&key);
@@ -2037,14 +2669,37 @@ mod tests {
         get[0] = code::CMD_GET_CONTACT_BY_KEY;
         get[1..].copy_from_slice(&key);
         assert_eq!(handle(&get).frame[34], 0x01);
+        assert_eq!(handle(&get).frame[35], 0, "the zero-hop path");
         let mut files = MemFiles::default();
         assert!(crate::jc_companion::save(&mut files));
         let image = &files.file;
-        assert_eq!(&image[..4], b"MCC\x02");
+        assert_eq!(&image[..4], b"MCC\x03");
         assert_eq!(&image[5..37], &key, "the favourite comes first");
-        assert_eq!(image[5 + 72], 0x01);
-        let advert_len = usize::from(image[5 + 73]);
-        assert_eq!(&image[5 + 74..5 + 74 + advert_len], &advert[2..len]);
+        assert_eq!(
+            &image[5 + 72..5 + 75],
+            &[0x01, oximesh_meshcore_companion::ADV_TYPE_CHAT, 0]
+        );
+        let advert_len = usize::from(image[5 + 75]);
+        assert_eq!(&image[5 + 76..5 + 76 + advert_len], &advert[2..len]);
+
+        // Dawn sends her path: PATH_UPDATED, and the record shows it.
+        while take_push().is_some() {}
+        learn_path(&companion::LearnedPath {
+            key,
+            path_len: 2,
+            path: heapless::Vec::from_slice(&[0xA1, 0xB2]).unwrap(),
+        });
+        let push = take_push().unwrap();
+        assert_eq!(push[0], code::PUSH_CODE_PATH_UPDATED);
+        assert_eq!(&push[1..], &key);
+        let record = handle(&get).frame;
+        assert_eq!(&record[35..38], &[2, 0xA1, 0xB2]);
+        // RESET_PATH forgets it.
+        let mut reset = [0u8; 33];
+        reset[0] = code::CMD_RESET_PATH;
+        reset[1..].copy_from_slice(&key);
+        assert_eq!(handle(&reset).frame.as_slice(), &[0]);
+        assert_eq!(handle(&get).frame[35], OUT_PATH_UNKNOWN);
 
         // EXPORT_CONTACT of the imported friend: its ADVERT as a flood.
         let mut export = [0u8; 33];
@@ -2219,6 +2874,51 @@ mod tests {
         trace_heard(&halfway[..14], &info, 3.5);
         assert!(take_push().is_none());
 
+        // RAW_CUSTOM at the end of its path: pushed once, with the signal.
+        let raw = [(0x0F << 2) | 0x02, 0, 0xDE, 0xAD];
+        let info = FrameInfo::parse(&raw).unwrap();
+        data_heard(&raw, &info, 2.5, -70);
+        assert_eq!(
+            take_push().unwrap().as_slice(),
+            &[0x84, 10, (-70i8) as u8, 0xFF, 0xDE, 0xAD]
+        );
+        data_heard(&raw, &info, 2.5, -70);
+        assert!(take_push().is_none(), "the same packet again");
+        // Flooded raw data is not upstream's to push.
+        let flooded = [(0x0F << 2) | 0x01, 0, 0xBE, 0xEF];
+        let info = FrameInfo::parse(&flooded).unwrap();
+        data_heard(&flooded, &info, 2.5, -70);
+        assert!(take_push().is_none());
+        // Zero-hop CONTROL with bit 7: pushed; without it: not.
+        let control = [(0x0B << 2) | 0x02, 0, 0x81, 7];
+        let info = FrameInfo::parse(&control).unwrap();
+        data_heard(&control, &info, -1.0, -100);
+        assert_eq!(
+            take_push().unwrap().as_slice(),
+            &[0x8E, (-4i8) as u8, (-100i8) as u8, 0, 0x81, 7]
+        );
+        let quiet = [(0x0B << 2) | 0x02, 0, 0x01, 7];
+        let info = FrameInfo::parse(&quiet).unwrap();
+        data_heard(&quiet, &info, -1.0, -100);
+        assert!(take_push().is_none());
+
+        // SET_FLOOD_SCOPE_KEY: a key, unscoped, and back to the default.
+        let mut scope = [0u8; 18];
+        scope[0] = code::CMD_SET_FLOOD_SCOPE_KEY;
+        scope[2..].copy_from_slice(&[7; 16]);
+        assert_eq!(handle(&scope).frame.as_slice(), &[0]);
+        assert_eq!(app_scope(), repeater::OwnScope::Key([7; 16]));
+        assert_eq!(
+            handle(&[code::CMD_SET_FLOOD_SCOPE_KEY, 1]).frame.as_slice(),
+            &[0]
+        );
+        assert_eq!(app_scope(), repeater::OwnScope::Unscoped);
+        assert_eq!(
+            handle(&[code::CMD_SET_FLOOD_SCOPE_KEY, 0]).frame.as_slice(),
+            &[0]
+        );
+        assert_eq!(app_scope(), repeater::OwnScope::Home);
+
         // GET_STATS: each type, and a bad one.
         assert_eq!(&handle(&[code::CMD_GET_STATS, 0]).frame[..2], &[24, 0]);
         assert_eq!(handle(&[code::CMD_GET_STATS, 0]).frame.len(), 11);
@@ -2335,7 +3035,7 @@ mod tests {
             ext_contacts::service();
             // The friend's side: knows us from our ADVERT, writes to us.
             let mut theirs = companion::Companion::new();
-            theirs.set_identity(friend.seed(), friend.public_key);
+            theirs.set_identity(friend.private_key(), friend.public_key);
             let mut ours = repeater::Repeater::new();
             ours.identity = repeater::Identity::from_seed(&[3; 32]);
             ours.node_type = repeater::ADV_TYPE_CHAT;

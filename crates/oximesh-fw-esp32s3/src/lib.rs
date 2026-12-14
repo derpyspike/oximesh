@@ -39,15 +39,14 @@ pub mod gpio;
 ))]
 pub mod gps_task;
 #[cfg(feature = "firmware")]
+pub mod heap;
+#[cfg(feature = "firmware")]
 pub mod ota;
 #[cfg(feature = "firmware")]
 pub mod phone_task;
 #[cfg(all(
     feature = "firmware",
-    any(
-        feature = "module-environment-telemetry",
-        feature = "module-power-telemetry"
-    )
+    any(feature = "sensor-bme280", feature = "sensor-ina")
 ))]
 pub mod sensor_task;
 #[cfg(feature = "firmware")]
@@ -122,7 +121,7 @@ pub fn init_stack_guard() {
     let static_used = (core::ptr::addr_of!(_bss_end) as usize)
         .saturating_sub(core::ptr::addr_of!(_data_start) as usize);
     let stack_total = top.saturating_sub(base);
-    let heap_total = esp_alloc::HEAP.stats().size;
+    let heap_total = heap::internal().1;
     let app_total = static_used
         .saturating_add(stack_total)
         .saturating_add(heap_total);
@@ -228,6 +227,8 @@ pub fn init_state_platform() {
         esp_hal::system::software_reset()
     });
     oximesh_node::state::set_ota_hooks(ota::HOOKS);
+    #[cfg(feature = "radio-ota")]
+    oximesh_node::ota_update::set_slot_hooks(ota::SLOT_HOOKS);
     oximesh_node::state::set_board_info(board_info());
     oximesh_node::state::set_boot_reason(reset_reason());
     oximesh_node::state::set_cpu_clock_hooks(oximesh_node::state::CpuClockHooks {
@@ -249,6 +250,7 @@ fn board_info() -> oximesh_node::state::BoardInfo {
         radio: board::RADIO_CHIP,
         radio_tcxo: board::RADIO_TCXO_MV != 0,
         build_date: built.get(..10).unwrap_or(built),
+        hw_model: board::HW_MODEL.0,
         flags: &[
             (cfg!(feature = "wifi"), "WIFI"),
             (cfg!(feature = "ble"), "BLE"),
@@ -262,6 +264,9 @@ fn board_info() -> oximesh_node::state::BoardInfo {
             (cfg!(feature = "module-serial"), "SERIAL"),
             (cfg!(feature = "module-remote-hardware"), "REMOTEHW"),
             (cfg!(feature = "module-mesh-beacon"), "BEACON"),
+            (cfg!(feature = "radio-ota"), "RADIOOTA"),
+            (cfg!(feature = "oxicore-repeater-admin"), "REPEATERADMIN"),
+            (cfg!(feature = "oxicore-room-server"), "ROOMSERVER"),
             (cfg!(feature = "module-key-verification"), "KEYVERIFY"),
             (cfg!(feature = "module-tak"), "TAK"),
             (cfg!(feature = "module-store-forward"), "SF"),

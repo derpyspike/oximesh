@@ -232,7 +232,8 @@ C++ nodes.
   header shows the UTC clock, page position and U/B/W transport flags; SYS
   shows heap usage and chip temperature where available; RAM shows static
   RAM, stack high-water and heap peak. Buttons, the Wio D-pad and the display
-  are interrupt-driven, with an opt-in screen timeout (a111b22).
+  are interrupt-driven, with a screen timeout (a111b22; always applied,
+  on nRF too, since 2026-12-13).
 - [x] CHAN history is channel-aware; long-press on GPIO0 selects the next
   enabled channel and jumps to CHAN.
 - [x] BLE pairing with a random or configured fixed six-digit PIN; bonds are
@@ -475,7 +476,7 @@ match. Nexus command replies match C++ word for word (`JT` becomes `OM`); see
 | 2026-11-15 | Added Seeed XIAO ESP32S3 and nRF52 ProMicro DIY SX1262 manifests, board specs, ESP32 profile and nRF52 smoke profile. Both build. |
 | 2026-11-15 | Vendored lora-phy and added SX126x frequency-error and RX coding-rate reads. V3 reported 54/407 Hz error and CR 4/5 on live packets. |
 | 2026-11-15 | Extracted `oximesh-node` with platform-neutral state/defaults, admin handling, a generic `Radio`-driven radio task, chat history and phone API data source. ESP32 now re-exports these modules. |
-| 2026-11-15 | Finished the `oximesh-node` core move with reusable platform hooks (clock, logger, RNG, device ID) and a firmware data source shared by serial/BLE/WiFi. V3 reflashed and still traceroutes `!43dcd467`; latest image sha256 `839e8fcb…`. |
+| 2026-11-15 | Finished the `oximesh-node` core move with reusable platform hooks (clock, logger, RNG, device ID) and a firmware data source shared by serial/BLE/WiFi. V3 reflashed and still traceroutes `!0a1b2c67`; latest image sha256 `839e8fcb…`. |
 | 2026-11-15 | Added the shared `PhoneSession` in `oximesh-node`; serial, BLE and WiFi now only move bytes and frames in and out. Serial info/traceroute and BLE info/text were re-verified on V3 after the refactor. |
 | 2026-11-15 | Made BLE connections bondable and persisted the host bond list in `/prefs/ble_bonds.bin`. A reset restored the bond and reconnected with `EncryptedAuthenticated` without a new PIN. |
 | 2026-11-15 | Required encryption on the Meshtastic GATT attributes. An unpaired client is now rejected instead of reading the phone API; a restored bond still reconnects silently. |

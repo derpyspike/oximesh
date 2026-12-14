@@ -71,6 +71,27 @@ impl micropb::PbWrite for BufWriter<'_> {
     }
 }
 
+/// Every message's slice decoder and [`BufWriter`] encoder, compiled once,
+/// here.
+///
+/// micropb's `decode`/`encode` are generic, so each crate calling them
+/// compiled its own copy of the whole message tree: the config messages
+/// sat in the image three times (admin in oximesh-mesh, `/prefs` in
+/// oximesh-store, `FromRadio` in oximesh-phone), about 18 KB on the X1.
+/// These methods are not generic, so they exist once; call them instead of
+/// `decode_from_bytes` / `encode` with a `BufWriter`. `cargo xtask proto`
+/// implements the trait for every message.
+pub trait Codec {
+    /// `MessageDecode::decode_from_bytes`.
+    fn decode_slice(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<(), micropb::DecodeError<core::convert::Infallible>>;
+    /// `MessageEncode::encode` into a [`BufWriter`] (its error is `()`).
+    #[allow(clippy::result_unit_err)]
+    fn encode_buf(&self, encoder: &mut micropb::PbEncoder<BufWriter<'_>>) -> Result<(), ()>;
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -19,6 +19,8 @@ pub mod trace;
 
 use core::cell::RefCell;
 
+use crate::slot::Slot;
+
 use critical_section::Mutex;
 use oximesh_nexus::{commands, CommandTable, Origin, Response};
 use oximesh_proto::meshtastic::{MeshPacket, MeshPacket_, PortNum};
@@ -44,16 +46,16 @@ pub struct Request {
     pub signature: oximesh_nexus::context::RequestSignature,
 }
 
-static REQUEST: Mutex<RefCell<Option<Request>>> = Mutex::new(RefCell::new(None));
+static REQUEST: Mutex<RefCell<Slot<Request>>> = Mutex::new(RefCell::new(Slot::new()));
 
 /// Records the command packet before a dispatch.
 pub fn set_request(request: Request) {
-    critical_section::with(|cs| *REQUEST.borrow(cs).borrow_mut() = Some(request));
+    critical_section::with(|cs| REQUEST.borrow(cs).borrow_mut().set(request));
 }
 
 /// The recorded command packet.
 pub fn current_request() -> Option<Request> {
-    critical_section::with(|cs| REQUEST.borrow(cs).borrow().clone())
+    critical_section::with(|cs| REQUEST.borrow(cs).borrow().as_ref().cloned())
 }
 
 /// C++ `findFirstNexusChannel`: the lowest slot that is a Nexus channel,

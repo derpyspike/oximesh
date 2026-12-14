@@ -26,7 +26,7 @@ command!(
     run
 );
 
-const USAGE: &str = "OM JENCORE: Usage: JENCORE [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
+const USAGE: &str = "OM JENCORE: Usage: JENCORE [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
 
 const fn on_off(on: bool) -> &'static str {
     if on {
@@ -64,6 +64,17 @@ fn run(
     let policy = view.policy;
     let is = |name: &str| sub.eq_ignore_ascii_case(name);
 
+    #[cfg(feature = "jencore-room")]
+    if let Some(arg) = word(sub, "ROOM") {
+        return room(arg, context, out);
+    }
+    #[cfg(feature = "jencore-admin")]
+    if let Some((role, arg)) = word(sub, "ADMIN")
+        .map(|arg| (Role::Admin, arg))
+        .or_else(|| word(sub, "GUEST").map(|arg| (Role::Guest, arg)))
+    {
+        return remote_admin(role, arg, context, out);
+    }
     if sub.is_empty() || is("STATUS") {
         status(&view, &config, context, &owner, out)?;
     } else if is("POLICY") {
@@ -230,6 +241,234 @@ fn run(
         stats(&view, out)?;
     } else {
         write!(out, "{USAGE}")?;
+    }
+    Ok(())
+}
+
+/// Which password `JC ADMIN` / `JC GUEST` is about.
+#[cfg(feature = "jencore-admin")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Admin,
+    Guest,
+}
+
+/// `ADMIN` / `GUEST` `[ON|OFF|PW [<password>]]`: MeshCore remote admin of
+/// this node, as an upstream repeater's passwords, each with its enable
+/// bit. Saved at once (its own file); any change logs every client out.
+/// A reply never shows a password.
+#[cfg(feature = "jencore-admin")]
+fn remote_admin(
+    role: Role,
+    arg: &str,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let Some((mut access, clients)) = context.jencore_admin() else {
+        write!(
+            out,
+            "OM JENCORE: remote admin is not built into this firmware"
+        )?;
+        return Ok(());
+    };
+    if arg.is_empty() {
+        let password = |text: &str, none: &'static str| if text.is_empty() { none } else { "set" };
+        write!(
+            out,
+            "OM JENCORE: remote admin: ADMIN {} (password {}) | GUEST {} (password {}) | {clients} client(s)",
+            on_off(access.admin_enabled),
+            password(&access.admin_password, "none"),
+            on_off(access.guest_enabled),
+            password(&access.guest_password, "none: open"),
+        )?;
+        return Ok(());
+    }
+    let name = if role == Role::Admin {
+        "ADMIN"
+    } else {
+        "GUEST"
+    };
+    if let Some(on) = parse_on_off(arg) {
+        if on && role == Role::Admin && access.admin_password.is_empty() {
+            write!(
+                out,
+                "OM JENCORE: set a password first (ADMIN PW <password>)"
+            )?;
+            return Ok(());
+        }
+        match role {
+            Role::Admin => access.admin_enabled = on,
+            Role::Guest => access.guest_enabled = on,
+        }
+        context.set_jencore_admin(access);
+        write!(out, "OM JENCORE: remote {name} {} (saved)", on_off(on))?;
+    } else if let Some(text) = word(arg, "PW").or_else(|| word(arg, "PASSWORD")) {
+        let Some(new) = oximesh_meshcore::admin::password(text) else {
+            write!(out, "OM JENCORE: a password has at most 15 characters")?;
+            return Ok(());
+        };
+        if new.is_empty() && role == Role::Admin {
+            // No password, no admin logins.
+            access.admin_enabled = false;
+        }
+        let cleared = new.is_empty();
+        match role {
+            Role::Admin => access.admin_password = new,
+            Role::Guest => access.guest_password = new,
+        }
+        let enabled = match role {
+            Role::Admin => access.admin_enabled,
+            Role::Guest => access.guest_enabled,
+        };
+        context.set_jencore_admin(access);
+        write!(
+            out,
+            "OM JENCORE: remote {name} password {} (saved); {name} is {}",
+            if cleared { "cleared" } else { "set" },
+            on_off(enabled)
+        )?;
+    } else {
+        write!(out, "OM JENCORE: usage: {name} [ON|OFF|PW [<password>]]")?;
+    }
+    Ok(())
+}
+
+/// `ROOM [ON|OFF|OPEN ON|OFF|NAME <name>|PW [<password>]|ADMIN PW
+/// [<password>]|POST <text>|ADVERT [LOCAL]|RESET]`: the OxiCore room
+/// server, a MeshCore room on this node with an identity of its own.
+/// Settings are saved at once (their own file). A reply never shows a
+/// password.
+#[cfg(feature = "jencore-room")]
+fn room(arg: &str, context: &mut dyn NexusContext, out: &mut Response) -> Result<(), CommandError> {
+    use oximesh_meshcore::room::StartError;
+
+    let Some(view) = context.jencore_room() else {
+        write!(
+            out,
+            "OM JENCORE: the room server is not built into this firmware"
+        )?;
+        return Ok(());
+    };
+    let mut settings = view.settings.clone();
+    if arg.is_empty() {
+        write!(out, "OM JENCORE: room {}", on_off(settings.on))?;
+        if !settings.name.is_empty() {
+            write!(out, " | name \"{}\"", settings.name)?;
+        }
+        match view.key {
+            Some(key) => write!(
+                out,
+                " | key {:02x}{:02x}{:02x}{:02x}",
+                key[0], key[1], key[2], key[3]
+            )?,
+            None => write!(out, " | no key yet")?,
+        }
+        let password = |text: &str| if text.is_empty() { "none" } else { "set" };
+        write!(
+            out,
+            " | password {} | admin password {} | open {} | {} member(s) | {} post(s)",
+            password(&settings.password),
+            password(&settings.admin_password),
+            if settings.open { "yes" } else { "no" },
+            view.members,
+            view.posts
+        )?;
+        return Ok(());
+    }
+    // What a change answers once it is stored.
+    let mut done: heapless::String<96> = heapless::String::new();
+    if let Some(on) = parse_on_off(arg) {
+        settings.on = on;
+        let _ = write!(done, "room {} (saved)", on_off(on));
+    } else if let Some(on) = word(arg, "OPEN").and_then(parse_on_off) {
+        settings.open = on;
+        // A room that is neither open nor has a password lets nobody in.
+        settings.on &= settings.can_switch_on();
+        let _ = write!(
+            done,
+            "room open {} (saved); the room is {}",
+            if on { "yes" } else { "no" },
+            on_off(settings.on)
+        );
+    } else if let Some(text) = word(arg, "NAME") {
+        let Some(name) = oximesh_meshcore::room::name(text).filter(|name| !name.is_empty()) else {
+            write!(out, "OM JENCORE: a room name has 1 to 31 bytes")?;
+            return Ok(());
+        };
+        settings.name = name;
+        let _ = write!(done, "room name \"{}\" (saved)", settings.name);
+    } else if let Some((admin, text)) = word(arg, "ADMIN")
+        .and_then(|rest| word(rest, "PW").or_else(|| word(rest, "PASSWORD")))
+        .map(|text| (true, text))
+        .or_else(|| {
+            word(arg, "PW")
+                .or_else(|| word(arg, "PASSWORD"))
+                .map(|text| (false, text))
+        })
+    {
+        let Some(new) = oximesh_meshcore::admin::password(text) else {
+            write!(out, "OM JENCORE: a password has at most 15 characters")?;
+            return Ok(());
+        };
+        let cleared = new.is_empty();
+        if admin {
+            settings.admin_password = new;
+        } else {
+            settings.password = new;
+            settings.on &= settings.can_switch_on();
+        }
+        let _ = write!(
+            done,
+            "room {}password {} (saved); the room is {}",
+            if admin { "admin " } else { "" },
+            if cleared { "cleared" } else { "set" },
+            on_off(settings.on)
+        );
+    } else if let Some(text) = word(arg, "POST") {
+        if text.is_empty() {
+            write!(out, "OM JENCORE: usage: ROOM POST <text>")?;
+        } else if context.jencore_room_post(text) {
+            write!(out, "OM JENCORE: posted to the room")?;
+        } else {
+            write!(out, "OM JENCORE: the room is off")?;
+        }
+        return Ok(());
+    } else if let Some(kind) = word(arg, "ADVERT") {
+        let flood = !kind.eq_ignore_ascii_case("LOCAL");
+        if !kind.is_empty() && flood {
+            write!(out, "OM JENCORE: usage: ROOM ADVERT [LOCAL]")?;
+        } else if context.jencore_room_advert(flood) {
+            write!(
+                out,
+                "OM JENCORE: room {} ADVERT queued",
+                if flood { "flood" } else { "local" }
+            )?;
+        } else {
+            write!(
+                out,
+                "OM JENCORE: room ADVERT not queued (room off, no clock or queue full)"
+            )?;
+        }
+        return Ok(());
+    } else if arg.eq_ignore_ascii_case("RESET") {
+        context.jencore_room_reset();
+        write!(out, "OM JENCORE: room members and posts cleared")?;
+        return Ok(());
+    } else {
+        write!(
+            out,
+            "OM JENCORE: usage: ROOM [ON|OFF|OPEN ON|OFF|NAME <name>|PW [<password>]|ADMIN PW [<password>]|POST <text>|ADVERT [LOCAL]|RESET]"
+        )?;
+        return Ok(());
+    }
+    match context.set_jencore_room(settings) {
+        Ok(()) => write!(out, "OM JENCORE: {done}")?,
+        Err(StartError::NoPassword) => write!(
+            out,
+            "OM JENCORE: set a room password first (ROOM PW <password>) or ROOM OPEN ON"
+        )?,
+        Err(StartError::NoMemory) => write!(out, "OM JENCORE: the room needs a board with PSRAM")?,
+        Err(StartError::NoIdentity) => write!(out, "OM JENCORE: could not make the room's key")?,
     }
     Ok(())
 }
@@ -1143,6 +1382,148 @@ mod tests {
         assert_eq!(
             run("/nexus-local JC ADVERT"),
             "OM JENCORE: flood ADVERT queued"
+        );
+    }
+
+    #[cfg(feature = "jencore-admin")]
+    #[test]
+    fn remote_admin_passwords_and_enable_bits() {
+        let mut context = context();
+        assert!(run(&mut context, &JENCORE, "/nexus JC ADMIN").contains("not built"));
+        context.jencore_admin = Some(Default::default());
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ADMIN"),
+            "OM JENCORE: remote admin: ADMIN OFF (password none) | GUEST OFF (password none: open) | 2 client(s)"
+        );
+        // No admin logins without a password.
+        assert!(run(&mut context, &JENCORE, "/nexus JC ADMIN ON").contains("set a password first"));
+        assert!(run(
+            &mut context,
+            &JENCORE,
+            "/nexus JC ADMIN PW 0123456789abcdef"
+        )
+        .contains("at most 15"));
+        let reply = run(&mut context, &JENCORE, "/nexus JC ADMIN PW secreto");
+        assert_eq!(
+            reply,
+            "OM JENCORE: remote ADMIN password set (saved); ADMIN is OFF"
+        );
+        assert!(!reply.contains("secreto"));
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ADMIN ON"),
+            "OM JENCORE: remote ADMIN ON (saved)"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC GUEST ON"),
+            "OM JENCORE: remote GUEST ON (saved)"
+        );
+        assert!(run(&mut context, &JENCORE, "/nexus JC guest pw hola").contains("GUEST is ON"));
+        let access = context.jencore_admin.clone().unwrap();
+        assert!(access.admin_enabled && access.guest_enabled);
+        assert_eq!(access.admin_password.as_str(), "secreto");
+        assert_eq!(access.guest_password.as_str(), "hola");
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC GUEST"),
+            "OM JENCORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | 2 client(s)"
+        );
+        // Clearing the admin password switches admin off.
+        assert!(run(&mut context, &JENCORE, "/nexus JC ADMIN PW")
+            .contains("cleared (saved); ADMIN is OFF"));
+        assert!(!context.jencore_admin.clone().unwrap().admin_enabled);
+        assert!(run(&mut context, &JENCORE, "/nexus JC ADMIN MAYBE").contains("usage: ADMIN"));
+    }
+
+    #[cfg(feature = "jencore-room")]
+    #[test]
+    fn the_room_needs_a_password_or_open_and_never_shows_one() {
+        let mut context = context();
+        assert!(run(&mut context, &JENCORE, "/nexus JC ROOM").contains("not built"));
+        context.jencore_room = Some(Default::default());
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM"),
+            "OM JENCORE: room OFF | no key yet | password none | admin password none | open no | 0 member(s) | 0 post(s)"
+        );
+        assert!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM ON").contains("set a room password first")
+        );
+        assert!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM PW 0123456789abcdef")
+                .contains("at most 15")
+        );
+        let reply = run(&mut context, &JENCORE, "/nexus JC ROOM PW hola");
+        assert_eq!(
+            reply,
+            "OM JENCORE: room password set (saved); the room is OFF"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM ON"),
+            "OM JENCORE: room ON (saved)"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC room admin pw secreto"),
+            "OM JENCORE: room admin password set (saved); the room is ON"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM NAME Sala de Jenny"),
+            "OM JENCORE: room name \"Sala de Jenny\" (saved)"
+        );
+        assert!(run(&mut context, &JENCORE, "/nexus JC ROOM NAME").contains("1 to 31"));
+        let status = run(&mut context, &JENCORE, "/nexus JC ROOM");
+        assert_eq!(
+            status,
+            "OM JENCORE: room ON | name \"Sala de Jenny\" | key 01020304 | password set | admin password set | open no | 0 member(s) | 0 post(s)"
+        );
+        assert!(!status.contains("hola") && !status.contains("secreto"));
+        // Without its password a room that is not open goes off.
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM PW"),
+            "OM JENCORE: room password cleared (saved); the room is OFF"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM OPEN ON"),
+            "OM JENCORE: room open yes (saved); the room is OFF"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM ON"),
+            "OM JENCORE: room ON (saved)"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM OPEN OFF"),
+            "OM JENCORE: room open no (saved); the room is OFF"
+        );
+        let settings = context.jencore_room.clone().unwrap().settings;
+        assert!(!settings.on && !settings.open && settings.password.is_empty());
+        assert_eq!(settings.admin_password.as_str(), "secreto");
+
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM POST hola a todos"),
+            "OM JENCORE: the room is off"
+        );
+        run(&mut context, &JENCORE, "/nexus JC ROOM OPEN ON");
+        run(&mut context, &JENCORE, "/nexus JC ROOM ON");
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM POST hola a todos"),
+            "OM JENCORE: posted to the room"
+        );
+        assert_eq!(context.jencore_room.clone().unwrap().posts, 1);
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM ADVERT LOCAL"),
+            "OM JENCORE: room local ADVERT queued"
+        );
+        assert!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM ADVERT NOW").contains("usage: ROOM ADVERT")
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM RESET"),
+            "OM JENCORE: room members and posts cleared"
+        );
+        assert_eq!(context.jencore_room.clone().unwrap().posts, 0);
+        assert!(run(&mut context, &JENCORE, "/nexus JC ROOM MAYBE").contains("usage: ROOM ["));
+        // A board without PSRAM says so.
+        context.jencore_room_no_memory = true;
+        run(&mut context, &JENCORE, "/nexus JC ROOM OFF");
+        assert!(
+            run(&mut context, &JENCORE, "/nexus JC ROOM ON").contains("needs a board with PSRAM")
         );
     }
 

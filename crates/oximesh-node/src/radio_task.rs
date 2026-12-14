@@ -28,13 +28,9 @@ use oximesh_module::{Ingress, ModuleBus, ModuleSink};
 use oximesh_persona::{ActionQueue, OxiCorePersona, PersonaAction, PersonaId, PersonaSet};
 use oximesh_policy::Protocol;
 use oximesh_proto::meshtastic::Config_::DeviceConfig_::RebroadcastMode;
+use oximesh_proto::meshtastic::Config_::DeviceConfig_::Role;
 #[cfg(feature = "module-status-message")]
 use oximesh_proto::meshtastic::StatusMessage;
-#[cfg(any(
-    feature = "module-power-telemetry",
-    feature = "module-environment-telemetry"
-))]
-use oximesh_proto::meshtastic::Telemetry;
 use oximesh_proto::meshtastic::{
     Data, MeshPacket, MeshPacket_, PortNum, Position, PositionLite, Routing_, Telemetry_,
 };
@@ -309,6 +305,27 @@ impl TxQueue {
             .count()
     }
 
+    /// Queues one of our Meshtastic frames on its own link and power (a
+    /// MeshBeacon copy for another preset): no SPLIT copy; into the
+    /// history and MQTT like any frame of ours.
+    fn push_on(&mut self, frame: &[u8], priority: u8, link: LinkConfig, power_dbm: i8) {
+        if !crate::MESHTASTIC {
+            return;
+        }
+        let Ok(frame) = heapless::Vec::from_slice(frame) else {
+            logln!("txq: frame too large");
+            return;
+        };
+        let mut entry = QueuedFrame::new(frame, TxSource::Local, priority);
+        entry.link = Some(link);
+        entry.power_dbm = Some(power_dbm);
+        if let Ok(header) = oximesh_mesh::PacketHeader::decode(&entry.frame) {
+            state::history_sighting(&header);
+            crate::mqtt::uplink_own(&entry.frame);
+        }
+        self.insert(entry);
+    }
+
     /// Queues a persona frame with its own link configuration.
     fn push_persona(&mut self, frame: &[u8], link: LinkConfig) {
         let Ok(frame) = heapless::Vec::from_slice(frame) else {
@@ -342,6 +359,7 @@ impl TxQueue {
                 }
                 None => {
                     state::PACKETS_TX_DROP.fetch_add(1, Ordering::Relaxed);
+                    crate::mc_companion::note_error(crate::mc_companion::ERR_EVENT_FULL);
                     logln!("txq: full, dropping frame");
                     return false;
                 }
@@ -837,6 +855,7 @@ where
             true
         }
         Err(error) => {
+            crate::mc_companion::note_error(crate::mc_companion::ERR_EVENT_STARTRX_TIMEOUT);
             logln!("radio: RX arm failed: {error:?}");
             recover_radio(radio, link, "RX arm", error).await;
             false
@@ -1021,12 +1040,20 @@ fn retarget(frame: &mut heapless::Vec<u8, 255>, next_hop: u8) {
     }
 }
 
-/// Runs the radio forever without ingress modules.
+/// Runs the radio forever with the modules every board has: the external
+/// notification on its configured GPIO pins (ESP32-S3; nRF52 boards
+/// register their own outputs and call [`run_with_modules`]).
 pub async fn run<R>(radio: R) -> !
 where
     R: Radio<Error = RadioError>,
 {
     let mut modules = ModuleBus::<MODULE_SLOTS>::new();
+    #[cfg(feature = "module-external-notification")]
+    if let Some(module) = crate::notification_pins::module() {
+        static NOTIFICATION: static_cell::StaticCell<oximesh_module::ExternalNotification> =
+            static_cell::StaticCell::new();
+        modules.register(NOTIFICATION.init(module));
+    }
     run_with_modules(radio, &mut modules).await
 }
 
@@ -1299,6 +1326,26 @@ where
                     logln!("radio: broadcast failed: {error:?}");
                 }
             }
+            Either4::Second(RadioCommand::SendOnChannel(data, channel)) => {
+                match state::channel_entry_for_index(usize::from(channel)) {
+                    Some(entry) => {
+                        let header = own_header(NodeNum::BROADCAST, entry.hash, false);
+                        if let Err(error) = send_data(&mut queue, &entry.key, &header, &data, true)
+                        {
+                            logln!("radio: broadcast on channel {channel} failed: {error:?}");
+                        }
+                    }
+                    None => logln!("radio: no channel {channel}"),
+                }
+            }
+            #[cfg(feature = "module-mesh-beacon")]
+            Either4::Second(RadioCommand::SendMeshBeacon) => send_mesh_beacon(&mut queue),
+            #[cfg(feature = "radio-ota")]
+            Either4::Second(RadioCommand::SendOta {
+                to,
+                channel,
+                payload,
+            }) => send_ota(&mut queue, to, channel, payload),
             Either4::Second(RadioCommand::ReloadLink) => {
                 let link = state::link_config();
                 if let Err(error) = radio.set_convolutional(crate::convolutional::raw()).await {
@@ -1341,6 +1388,10 @@ where
                 crate::jencore::tick();
                 crate::nexus::jctrace::tick(state::now_ms());
                 crate::jc_companion::tick(state::now_ms());
+                #[cfg(feature = "oxicore-repeater-admin")]
+                crate::jc_admin::tick(state::now_ms());
+                #[cfg(feature = "oxicore-room-server")]
+                crate::jc_room::tick(state::now_ms());
                 service_retries(&mut queue, &mut pending);
                 if crate::MESHTASTIC {
                     crate::mqtt::tick_map_report(state::now_ms());
@@ -1987,6 +2038,10 @@ pub async fn power_task() {
             if crate::jc_companion::flush_if_dirty() {
                 logln!("power: saving JenCore contacts first");
             }
+            #[cfg(feature = "oxicore-room-server")]
+            if crate::jc_room::flush_if_dirty() {
+                logln!("power: saving the room's members and posts first");
+            }
             for _ in 0..50 {
                 if !state::saves_pending() {
                     break;
@@ -2020,92 +2075,160 @@ pub async fn nodeinfo_task() {
     }
 }
 
-/// Rebroadcasts the last phone-supplied position on the configured interval.
+/// Our position: broadcasts on the channel that shares positions, cut to
+/// its precision, and a full-precision copy for the phone, as C++
+/// `PositionModule::runOnce` every 5 s (`crate::position`).
 #[embassy_executor::task]
 pub async fn position_task() {
+    let mut scheduler = crate::position::Scheduler::default();
     loop {
-        let interval = state::position_interval_secs();
-        if interval == 0 {
-            Timer::after(Duration::from_secs(30)).await;
-            continue;
+        Timer::after(Duration::from_secs(5)).await;
+        let now = state::now_ms();
+        let own = state::last_position();
+        let point = own
+            .as_ref()
+            .and_then(|p| Some((*p.latitude_i()?, *p.longitude_i()?)))
+            .filter(|&(lat, lon)| lat != 0 || lon != 0);
+
+        if scheduler.phone_due(now, point.is_some(), state::phone_streaming()) {
+            if let Some(position) = own.as_ref() {
+                queue_own_position_for_phone(position);
+            }
         }
-        Timer::after(Duration::from_secs(u64::from(interval.max(30)))).await;
-        let Some(position) = state::last_position() else {
+
+        let channels = state::channels().channels;
+        let Some(channel) = crate::position::position_channel(&channels) else {
+            continue;
+        };
+        let role = crate::routing::role();
+        let tracker = matches!(role, Role::Tracker | Role::TakTracker);
+        let settings = state::position_settings(
+            role,
+            crate::position::precision_for_channel(&channels, channel),
+            crate::position::configured_precision(&channels[channel]),
+        );
+        let (Some(position), Some(point)) = (own, point) else {
+            continue;
+        };
+        let util_ok = airtime::channel_util_allows(!tracker);
+        let Some(crate::position::Send::Broadcast { want_replies }) =
+            scheduler.tick(now, Some(point), settings, util_ok)
+        else {
             continue;
         };
         let mut data = Data::default();
-        if encode_position(&position, &mut data).is_ok() {
-            let _ = RADIO_COMMANDS.try_send(RadioCommand::SendBroadcast(data));
-        }
-    }
-}
-
-/// Broadcasts device telemetry on the configured interval.
-#[embassy_executor::task]
-pub async fn telemetry_task() {
-    loop {
-        let interval = state::telemetry_interval_secs();
-        if interval == 0 {
-            Timer::after(Duration::from_secs(30)).await;
+        if encode_position(&position, &mut data).is_err() {
             continue;
         }
-        Timer::after(Duration::from_secs(u64::from(interval.max(30)))).await;
-
-        let telemetry = crate::local_delivery::device_telemetry();
-        let mut data = Data::default();
-        if encode_telemetry(&telemetry, &mut data).is_ok() {
-            let _ = RADIO_COMMANDS.try_send(RadioCommand::SendBroadcast(data));
+        crate::position::cut_data(&mut data, settings.precision);
+        data.want_response = want_replies && role != Role::Tracker;
+        if RADIO_COMMANDS
+            .try_send(RadioCommand::SendOnChannel(data, channel as u8))
+            .is_ok()
+        {
+            scheduler.sent(now, point);
+            if role == Role::LostAndFound {
+                send_lost_and_found(point);
+            }
         }
     }
 }
 
-/// Broadcasts power telemetry on its own configured interval.
+/// C++ `sendOurPositionToPhone`: our position at full precision, for the
+/// phone only.
+fn queue_own_position_for_phone(position: &Position) {
+    let mut data = Data::default();
+    if encode_position(position, &mut data).is_err() {
+        return;
+    }
+    let packet = MeshPacket {
+        r#from: state::our_num(),
+        r#to: NodeNum::BROADCAST.as_u32(),
+        r#id: state::next_packet_id(),
+        r#payload_variant: Some(MeshPacket_::PayloadVariant::Decoded(data)),
+        ..MeshPacket::default()
+    };
+    state::queue_phone_packet(packet);
+}
+
+/// C++ `sendLostAndFoundText`: a text with our coordinates after each
+/// broadcast of a LOST_AND_FOUND node.
+fn send_lost_and_found(point: (i32, i32)) {
+    let mut text = heapless::String::<128>::new();
+    let _ = text.push_str("\u{1F6A8}I'm lost! Lat / Lon: ");
+    let _ = crate::position::write_degrees(&mut text, point.0);
+    let _ = text.push_str(", ");
+    let _ = crate::position::write_degrees(&mut text, point.1);
+    let _ = text.push('\u{7}');
+    let mut data = Data::default();
+    data.set_portnum(PortNum::TextMessageApp);
+    let _ = data.payload.extend_from_slice(text.as_bytes());
+    let _ = RADIO_COMMANDS.try_send(RadioCommand::SendBroadcast(data));
+}
+
+/// Device telemetry: the broadcast on the configured interval, and the
+/// metrics and LocalStats a connected phone gets in between (see
+/// [`crate::telemetry_schedule`]).
+#[embassy_executor::task]
+pub async fn telemetry_task() {
+    use crate::telemetry_schedule::{send_to_mesh, send_to_phone, Schedule, Step, TICK_SECS};
+    let mut schedule = Schedule::default();
+    loop {
+        Timer::after(Duration::from_secs(TICK_SECS)).await;
+        let now_s = (state::now_ms64() / 1000) as u32;
+        let interval = state::telemetry_interval_secs();
+        match schedule.step(now_s, interval, state::phone_streaming()) {
+            Step::Mesh => send_to_mesh(&crate::local_delivery::device_telemetry()),
+            Step::Phone { stats } => {
+                send_to_phone(&crate::local_delivery::device_telemetry());
+                if stats {
+                    send_to_phone(&crate::local_delivery::local_stats());
+                }
+            }
+            Step::Nothing => {}
+        }
+    }
+}
+
+/// Power telemetry: the broadcast on its own configured interval, and the
+/// readings a connected phone gets every minute in between.
 #[cfg(feature = "module-power-telemetry")]
 #[embassy_executor::task]
 pub async fn power_telemetry_task() {
+    use crate::telemetry_schedule::{sensor_tick, Schedule, TICK_SECS};
+    let mut schedule = Schedule::default();
     loop {
+        Timer::after(Duration::from_secs(TICK_SECS)).await;
         let interval = state::power_interval_secs();
-        if interval == 0 {
-            Timer::after(Duration::from_secs(30)).await;
-            continue;
-        }
-        Timer::after(Duration::from_secs(u64::from(interval.max(30)))).await;
-        let Some(metrics) = state::power_metrics() else {
-            continue;
-        };
-        let telemetry = Telemetry {
-            r#time: state::epoch_now().unwrap_or(0),
-            r#variant: Some(Telemetry_::Variant::PowerMetrics(metrics)),
-        };
-        let mut data = Data::default();
-        if encode_telemetry(&telemetry, &mut data).is_ok() {
-            let _ = RADIO_COMMANDS.try_send(RadioCommand::SendBroadcast(data));
-        }
+        let reading = (interval != 0 && state::power_measurement_enabled())
+            .then(state::power_metrics)
+            .flatten();
+        sensor_tick(
+            &mut schedule,
+            interval,
+            reading.map(Telemetry_::Variant::PowerMetrics),
+        );
     }
 }
 
-/// Broadcasts environment telemetry on its own configured interval.
+/// Environment telemetry: the broadcast on its own configured interval,
+/// and the readings a connected phone gets every minute in between.
 #[cfg(feature = "module-environment-telemetry")]
 #[embassy_executor::task]
 pub async fn environment_telemetry_task() {
+    use crate::telemetry_schedule::{sensor_tick, Schedule, TICK_SECS};
+    let mut schedule = Schedule::default();
     loop {
+        Timer::after(Duration::from_secs(TICK_SECS)).await;
         let interval = state::environment_interval_secs();
-        if interval == 0 {
-            Timer::after(Duration::from_secs(30)).await;
-            continue;
-        }
-        Timer::after(Duration::from_secs(u64::from(interval.max(30)))).await;
-        let Some(environment) = state::environment() else {
-            continue;
-        };
-        let telemetry = Telemetry {
-            r#time: state::epoch_now().unwrap_or(0),
-            r#variant: Some(Telemetry_::Variant::EnvironmentMetrics(environment)),
-        };
-        let mut data = Data::default();
-        if encode_telemetry(&telemetry, &mut data).is_ok() {
-            let _ = RADIO_COMMANDS.try_send(RadioCommand::SendBroadcast(data));
-        }
+        let reading = (interval != 0 && state::environment_measurement_enabled())
+            .then(state::environment)
+            .flatten();
+        sensor_tick(
+            &mut schedule,
+            interval,
+            reading.map(Telemetry_::Variant::EnvironmentMetrics),
+        );
     }
 }
 
@@ -2166,12 +2289,12 @@ pub async fn neighbor_info_task() {
     }
 }
 
-/// Sends the configured node status after boot and then every 12 hours.
+/// Sends the configured node status 2 minutes after boot and then every 12
+/// hours, as C++ `StatusMessageModule` (nothing while the status is empty).
 #[cfg(feature = "module-status-message")]
 #[embassy_executor::task]
 pub async fn status_message_task() {
-    // C++ schedules the first status send shortly after boot, then every 12 h.
-    Timer::after(Duration::from_secs(130)).await;
+    Timer::after(Duration::from_secs(120)).await;
     loop {
         if let Some(text) = state::status_message() {
             let mut message = StatusMessage::default();
@@ -2534,6 +2657,14 @@ fn handle_received(
             snr_q4,
         };
         observe(&rx, pending, queue, modules);
+        #[cfg(feature = "radio-ota")]
+        if data.portnum.0 == crate::ota_update::PORT {
+            crate::ota_update::from_radio(
+                header.from.as_u32(),
+                channel_index.unwrap_or(0) as u8,
+                &data.payload,
+            );
+        }
         nexus_text(&rx, queue)?;
         routing_feedback(&rx, queue, pending);
         let replied = answer_requests(&rx, queue, pending)?;
@@ -2644,6 +2775,7 @@ fn observe(
     );
     crate::nexus::trace::on_packet(header, data, snr_q4, rssi_dbm, info.frequency_error_hz);
 
+    let to_us = header.to == NodeNum::from_u32(state::our_num());
     let ingress = Ingress {
         channel: channel_index.unwrap_or(0) as u8,
         from: header.from.as_u32(),
@@ -2652,6 +2784,8 @@ fn observe(
         rssi_dbm,
         snr_q4: Some(snr_q4),
         now_ms: state::now_ms(),
+        to_us,
+        muted: state::muted_for_packet(header.from.as_u32(), to_us, channel_index.unwrap_or(0)),
     };
     let mut sink = RadioModuleSink { queue };
     let _ = modules.dispatch(&ingress, &mut sink);
@@ -2810,10 +2944,25 @@ fn answer_requests(
         if last != 0 && now.wrapping_sub(last) < 3 * 60 * 1000 {
             position_throttled = true;
         } else {
-            if let Some(position) = state::last_position() {
+            // C++ `allocReply`: the answer goes on the channel that shares
+            // positions, cut to its precision; none when no channel does.
+            let channels = state::channels().channels;
+            let target = crate::position::position_channel(&channels)
+                .and_then(state::channel_entry_for_index);
+            if let (Some(position), Some(entry)) = (state::last_position(), target) {
                 let mut reply = Data::default();
+                let precision = crate::position::precision_for_channel(&channels, entry.index);
+                let mut request = *header;
+                // A PKI request is answered with PKI as before.
+                let key = if pki_used {
+                    reply_key
+                } else {
+                    request.channel = entry.hash;
+                    &entry.key
+                };
                 if encode_position(&position, &mut reply).is_ok()
-                    && send_position_to(queue, reply_key, header, reply).is_ok()
+                    && crate::position::cut_data(&mut reply, precision)
+                    && send_position_to(queue, key, &request, reply).is_ok()
                 {
                     POSITION_LAST_REPLY_MS.store(now, Ordering::Relaxed);
                     replied = true;
@@ -3141,7 +3290,6 @@ enum TelemetryAnswer {
 /// `allocReply`: each answers its own variant. A multi-hop broadcast
 /// request is only answered by SENSOR, ROUTER and ROUTER_LATE.
 fn telemetry_answer(request: &PacketHeader, data: &Data) -> TelemetryAnswer {
-    use oximesh_proto::meshtastic::Config_::DeviceConfig_::Role;
     use oximesh_proto::meshtastic::Telemetry_::Variant;
 
     let multi_hop_broadcast =
@@ -3635,8 +3783,8 @@ fn phone_packet(
         ))),
         ..MeshPacket::default()
     };
-    // `rx_time` has explicit presence; the clock has no wall-time source
-    // yet, so it stays absent instead of lying.
+    // `rx_time` is stamped by `state::queue_phone_packet` (absent while the
+    // clock is not set, instead of lying).
     let mut packet = packet;
     rx_meta(snr_q4, rssi_dbm).apply(&mut packet);
     packet
@@ -3713,7 +3861,16 @@ fn record_node(
                     // C++ "Public Key mismatch": a stored key is never
                     // replaced or cleared from the air (review ND-01).
                     let stored = &record.user.public_key;
-                    if stored.len() == 32 && user.public_key != *stored {
+                    if header.from.as_u32() != state::our_num()
+                        && state::is_our_public_key(&user.public_key)
+                    {
+                        // C++ `updateUser`: our own key from another node.
+                        logln!(
+                            "nodeinfo: 0x{:08X} advertises our public key, NodeInfo dropped",
+                            header.from.as_u32()
+                        );
+                        state::warn_duplicate_public_key(&user.long_name);
+                    } else if stored.len() == 32 && user.public_key != *stored {
                         logln!(
                             "nodeinfo: 0x{:08X} public key mismatch, NodeInfo dropped",
                             header.from.as_u32()
@@ -3894,6 +4051,16 @@ fn send_local_packet(
     }
 
     let mut data = data;
+    // Our own position as the phone sent it (the node keeps it whole), then
+    // cut to the channel's precision for the air (C++ `Router::send`).
+    let own_position = (data.portnum == PortNum::PositionApp)
+        .then(|| decode_position(&data).ok())
+        .flatten();
+    if !injected && own_position.is_some() {
+        let precision =
+            crate::position::precision_for_channel(&state::channels().channels, channel_index);
+        crate::position::cut_data(&mut data, precision);
+    }
     let peer = pki_allowed(data.portnum).then(|| pki_peer(to)).flatten();
     // C++ `wouldEncryptWithPKC` + "refuse legacy DM": our own unicast that
     // should be PKI encrypted is not sent with the channel key when the
@@ -3961,10 +4128,8 @@ fn send_local_packet(
         packet.want_ack,
     );
     queue.push(&frame[..len], TxSource::Local, priority);
-    if data.portnum == PortNum::PositionApp {
-        if let Ok(position) = decode_position(&data) {
-            state::set_last_position(position);
-        }
+    if let Some(position) = own_position {
+        state::set_last_position(position);
     }
     logln!(
         "tx phone: to=0x{:08X} id=0x{:08X} port={} ch={}{}",
@@ -4335,6 +4500,25 @@ fn send_data(
     data: &Data,
     sign: bool,
 ) -> Result<(), oximesh_radio::RadioError> {
+    send_data_on(queue, key, header, data, sign, None)
+}
+
+/// A frame's own priority and radio (MeshBeacon copies on other presets).
+#[derive(Clone, Copy)]
+struct TxOverride {
+    priority: u8,
+    /// Link and power, or `None` for the home radio.
+    radio: Option<(LinkConfig, i8)>,
+}
+
+fn send_data_on(
+    queue: &mut TxQueue,
+    key: &oximesh_crypto::ChannelKey,
+    header: &PacketHeader,
+    data: &Data,
+    sign: bool,
+    tx: Option<TxOverride>,
+) -> Result<(), oximesh_radio::RadioError> {
     // `no-meshtastic`: nothing Meshtastic to do.
     if !crate::MESHTASTIC {
         return Ok(());
@@ -4375,8 +4559,144 @@ fn send_data(
         data.want_response,
         header.want_ack,
     );
-    queue.push(&frame[..len], TxSource::Local, priority);
+    match tx {
+        None => queue.push(&frame[..len], TxSource::Local, priority),
+        Some(TxOverride {
+            priority,
+            radio: None,
+        }) => queue.push(&frame[..len], TxSource::Local, priority),
+        Some(TxOverride {
+            priority,
+            radio: Some((link, power_dbm)),
+        }) => queue.push_on(&frame[..len], priority, link, power_dbm),
+    }
     Ok(())
+}
+
+/// C++ `MeshBeaconBroadcastModule::sendBeacon`: every packet of the beacon
+/// on every target, zero-hop at background priority; a target on another
+/// preset, region or slot goes out on its own link and power.
+#[cfg(feature = "module-mesh-beacon")]
+fn send_mesh_beacon(queue: &mut TxQueue) {
+    use crate::mesh_beacon;
+    /// C++ `MeshPacket_Priority_BACKGROUND`.
+    const BACKGROUND: u8 = 10;
+    let Some((config, lora, primary, licensed)) = state::mesh_beacon_setup() else {
+        return;
+    };
+    let payloads = mesh_beacon::payloads(&config, &lora);
+    if payloads.is_empty() {
+        return;
+    }
+    // C++ `legacyHopOverride`: hop_start 1 gets past pre-2.7.20 firmware.
+    let hop_start = u8::from(config.flags & mesh_beacon::FLAG_LEGACY_SPLIT != 0);
+    let home = mesh_beacon::Home {
+        lora: &lora,
+        primary,
+        licensed,
+    };
+    let targets = mesh_beacon::targets(&config, &home, |index| {
+        state::channel_entry_for_index(usize::from(index))
+            .filter(|entry| entry.role != oximesh_proto::meshtastic::Channel_::Role::Disabled)
+            .map(|entry| entry.settings)
+    });
+    for target in &targets {
+        let Some(entry) = state::channel_entry_for_index(usize::from(target.channel_index)) else {
+            continue;
+        };
+        let (hash, radio) = if target.radio_differs {
+            // A blank name hashes under the target preset's name there.
+            let hash = oximesh_mesh::channel::channel_hash(
+                &target.channel_name,
+                &entry.settings.psk,
+                entry.settings.use_aead,
+            )
+            .unwrap_or(entry.hash);
+            let link = state::lora_link(&target.lora, &target.channel_name);
+            (
+                hash,
+                Some((link, state::tx_power_dbm_in(target.lora.region))),
+            )
+        } else {
+            (entry.hash, None)
+        };
+        for data in &payloads {
+            let mut header = own_header(NodeNum::BROADCAST, hash, false);
+            header.hop_limit = HopLimit::new(0).expect("valid hop limit");
+            header.hop_start = HopStart::new(hop_start).expect("valid hop start");
+            let tx = TxOverride {
+                priority: BACKGROUND,
+                radio,
+            };
+            if let Err(error) = send_data_on(queue, &entry.key, &header, data, true, Some(tx)) {
+                logln!("beacon: send failed: {error:?}");
+            }
+        }
+        logln!(
+            "beacon: {} packet(s) on channel {}{}",
+            payloads.len(),
+            target.channel_index,
+            if target.radio_differs {
+                ", own radio"
+            } else {
+                ""
+            }
+        );
+    }
+}
+
+/// Queues an update message (`crate::ota_update`) for a direct neighbour:
+/// hop limit 0, no ACK, behind all mesh traffic.
+#[cfg(feature = "radio-ota")]
+fn send_ota(queue: &mut TxQueue, to: u32, channel: u8, payload: heapless::Vec<u8, 233>) {
+    let Some(entry) = state::channel_entry_for_index(channel as usize) else {
+        logln!("ota: no channel {}", channel);
+        return;
+    };
+    let data = Data {
+        r#portnum: PortNum(crate::ota_update::PORT),
+        payload,
+        ..Data::default()
+    };
+    let mut header = own_header(NodeNum::from_u32(to), entry.hash, false);
+    header.hop_limit = HopLimit::new(0).expect("valid hop limit");
+    header.hop_start = HopStart::new(0).expect("valid hop start");
+    let tx = TxOverride {
+        priority: 10,
+        radio: None,
+    };
+    if let Err(error) = send_data_on(queue, &entry.key, &header, &data, false, Some(tx)) {
+        logln!("ota: send failed: {error:?}");
+    }
+}
+
+/// Asks for a MeshBeacon when one is due, as C++
+/// `MeshBeaconBroadcastModule::runOnce`: 30 s after boot, then every
+/// interval (at least an hour), later while the duty cycle is used up.
+/// C++ also remembers the last send across reboots; OxiMesh does not write
+/// flash for it, so a beacon goes out 30 s after each boot.
+#[cfg(feature = "module-mesh-beacon")]
+#[embassy_executor::task]
+pub async fn mesh_beacon_task() {
+    Timer::after(Duration::from_secs(30)).await;
+    let mut last_sent: Option<embassy_time::Instant> = None;
+    loop {
+        let interval =
+            state::mesh_beacon_setup().map(|(config, ..)| crate::mesh_beacon::interval_ms(&config));
+        if let Some(interval) = interval {
+            let due = last_sent.is_none_or(|at| at.elapsed() >= Duration::from_millis(interval));
+            if due
+                && airtime::tx_allowed()
+                && RADIO_COMMANDS
+                    .try_send(RadioCommand::SendMeshBeacon)
+                    .is_ok()
+            {
+                last_sent = Some(embassy_time::Instant::now());
+            }
+        }
+        // A config change is picked up within a minute.
+        Timer::after(Duration::from_secs(60)).await;
+    }
 }
 
 fn scan_frame(

@@ -116,15 +116,17 @@ pub fn transmitted(start_ms: u32, end_ms: u32) {
     });
 }
 
+/// The average of the samples; `None` before the first one.
+pub fn measured_noise_floor() -> Option<i32> {
+    with(|stats| {
+        let samples = &stats.noise[..stats.noise_len];
+        (!samples.is_empty()).then(|| samples.iter().sum::<i32>() / samples.len() as i32)
+    })
+}
+
 /// C++ `getAverageNoiseFloor`.
 pub fn noise_floor() -> i32 {
-    with(|stats| {
-        if stats.noise_len == 0 {
-            NOISE_FLOOR_DEFAULT
-        } else {
-            stats.noise[..stats.noise_len].iter().sum::<i32>() / stats.noise_len as i32
-        }
-    })
+    measured_noise_floor().unwrap_or(NOISE_FLOOR_DEFAULT)
 }
 
 /// The `LCS` counts.
@@ -152,5 +154,20 @@ mod tests {
         // A short burst between samples counts nothing.
         transmitted(12_100, 12_400);
         assert_eq!(chip_counts()[TX], 2);
+    }
+
+    #[test]
+    fn the_noise_floor_is_the_average_of_the_samples() {
+        let before = with(|stats| (stats.noise, stats.noise_len));
+        with(|stats| stats.noise_len = 0);
+        assert_eq!(measured_noise_floor(), None);
+        assert_eq!(noise_floor(), NOISE_FLOOR_DEFAULT);
+        with(|stats| {
+            stats.noise[..2].copy_from_slice(&[-100, -110]);
+            stats.noise_len = 2;
+        });
+        assert_eq!(measured_noise_floor(), Some(-105));
+        assert_eq!(noise_floor(), -105);
+        with(|stats| (stats.noise, stats.noise_len) = before);
     }
 }

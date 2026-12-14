@@ -57,6 +57,10 @@ pub struct Ingress<'a> {
     pub snr_q4: Option<i16>,
     /// Receiver monotonic time in milliseconds.
     pub now_ms: u32,
+    /// Addressed to this node (not a broadcast).
+    pub to_us: bool,
+    /// C++ `isMutedForPacket`: a DM from a muted node, or on a muted channel.
+    pub muted: bool,
 }
 
 /// Result of module processing.
@@ -115,13 +119,20 @@ impl Output {
 }
 
 /// The C++ ExternalNotification module's message and bell path, on up to
-/// two outputs: the notification LED (C++ output 0) and the vibration
-/// motor (output 1). Each has its own alert switches; both toggle every
-/// `output_ms` while the alert nags, as C++ `runOnce`. Buzzer melodies for
-/// messages (output 2) are not here yet.
+/// three outputs: the notification LED (C++ output 0), the vibration motor
+/// (output 1) and the buzzer (output 2). Each has its own alert switches;
+/// LED, motor and a plain buzzer pin toggle every `output_ms` while the
+/// alert nags, as C++ `runOnce`; with `use_pwm` the board's buzzer plays
+/// the ringtone over and over instead, finishing the last one.
 pub struct ExternalNotification {
     led: Option<Output>,
     vibra: Option<Output>,
+    buzzer: Option<Output>,
+    use_pwm: bool,
+    alert_message_buzzer: bool,
+    alert_bell_buzzer: bool,
+    /// The buzzer takes part in this alert (C++ `buzzerShouldAlert`).
+    buzzing: bool,
     enabled: bool,
     output_ms: u32,
     alert_message: bool,
@@ -140,6 +151,50 @@ static RING_BELL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBoo
 static NAGGING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static STOP_NOW: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static MUTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// `config.device.buzzer_mode`, as its number (C++ `canBuzz`).
+static BUZZER_MODE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+/// The ringtone (C++ `/prefs/ringtone.proto`).
+static RINGTONE: critical_section::Mutex<core::cell::RefCell<String<231>>> =
+    critical_section::Mutex::new(core::cell::RefCell::new(String::new()));
+
+/// The device's buzzer mode and the ringtone changed (boot, admin): alerts
+/// use them from now on.
+pub fn configure_buzzer(
+    mode: oximesh_proto::meshtastic::Config_::DeviceConfig_::BuzzerMode,
+    ringtone: &str,
+) {
+    BUZZER_MODE.store(mode.0, core::sync::atomic::Ordering::Relaxed);
+    critical_section::with(|cs| {
+        let mut stored = RINGTONE.borrow(cs).borrow_mut();
+        stored.clear();
+        let _ = stored.push_str(ringtone.get(..ringtone.len().min(231)).unwrap_or(""));
+    });
+}
+
+/// C++ `canBuzz`: the buzzer is neither off nor kept for system sounds.
+fn can_buzz() -> bool {
+    use oximesh_proto::meshtastic::Config_::DeviceConfig_::BuzzerMode;
+    let mode = BuzzerMode(BUZZER_MODE.load(core::sync::atomic::Ordering::Relaxed));
+    mode != BuzzerMode::Disabled && mode != BuzzerMode::SystemOnly
+}
+
+fn direct_messages_only() -> bool {
+    use oximesh_proto::meshtastic::Config_::DeviceConfig_::BuzzerMode;
+    BuzzerMode(BUZZER_MODE.load(core::sync::atomic::Ordering::Relaxed)) == BuzzerMode::DirectMsgOnly
+}
+
+/// Starts the ringtone (the C++ default without one).
+fn play_ringtone() {
+    critical_section::with(|cs| {
+        let ringtone = RINGTONE.borrow(cs).borrow();
+        rtttl::play(if ringtone.is_empty() {
+            rtttl::DEFAULT_RINGTONE
+        } else {
+            ringtone.as_str()
+        });
+    });
+}
+
 /// A changed module config, for the module's next tick.
 static NEW_CONFIG: critical_section::Mutex<
     core::cell::RefCell<Option<ModuleConfig_::ExternalNotificationConfig>>,
@@ -193,11 +248,27 @@ impl ExternalNotification {
         vibra: Option<&'static mut dyn NotificationOutput>,
         config: &ModuleConfig_::ExternalNotificationConfig,
     ) -> Self {
+        Self::with_buzzer(led, vibra, None, config)
+    }
+
+    /// As [`Self::new`], with a plain buzzer pin (C++ `output_buzzer`
+    /// without `use_pwm`).
+    pub fn with_buzzer(
+        led: Option<&'static mut dyn NotificationOutput>,
+        vibra: Option<&'static mut dyn NotificationOutput>,
+        buzzer: Option<&'static mut dyn NotificationOutput>,
+        config: &ModuleConfig_::ExternalNotificationConfig,
+    ) -> Self {
         NOTIFICATION_PRESENT.store(true, core::sync::atomic::Ordering::Relaxed);
         let output = |output| Output { output, on: false };
         let mut module = Self {
             led: led.map(output),
             vibra: vibra.map(output),
+            buzzer: buzzer.map(output),
+            use_pwm: false,
+            alert_message_buzzer: false,
+            alert_bell_buzzer: false,
+            buzzing: false,
             enabled: false,
             output_ms: 1_000,
             alert_message: false,
@@ -226,6 +297,9 @@ impl ExternalNotification {
         self.alert_bell = config.alert_bell;
         self.alert_message_vibra = config.alert_message_vibra;
         self.alert_bell_vibra = config.alert_bell_vibra;
+        self.alert_message_buzzer = config.alert_message_buzzer;
+        self.alert_bell_buzzer = config.alert_bell_buzzer;
+        self.use_pwm = config.use_pwm;
         self.nag_timeout_secs = u32::from(config.nag_timeout);
         if self.active && !self.enabled {
             self.stop();
@@ -247,7 +321,29 @@ impl ExternalNotification {
     /// `armNagCycle`, `setExternalState(0, true)`, `triggerVibraOutput`
     /// for a message or `setExternalState(1, true)` for a bell).
     fn trigger(&mut self, now_ms: u32, led: bool, vibra: bool, message_alert: bool) {
-        if self.active || notification_muted() || !(led || vibra) {
+        self.trigger_all(now_ms, led, vibra, false, message_alert);
+    }
+
+    fn trigger_all(
+        &mut self,
+        now_ms: u32,
+        led: bool,
+        vibra: bool,
+        buzzer: bool,
+        message_alert: bool,
+    ) {
+        if buzzer && !self.buzzing && !notification_muted() {
+            // C++ triggerBuzzerOutput: the pin, or the ringtone.
+            self.buzzing = true;
+            if self.use_pwm {
+                if rtttl::buzzer_present() {
+                    play_ringtone();
+                }
+            } else if let Some(output) = self.buzzer.as_mut() {
+                output.set(true);
+            }
+        }
+        if self.active || notification_muted() || !(led || vibra || buzzer) {
             return;
         }
         self.active = true;
@@ -273,12 +369,17 @@ impl ExternalNotification {
     }
 
     fn stop(&mut self) {
-        for output in [self.led.as_mut(), self.vibra.as_mut()]
+        for output in [self.led.as_mut(), self.vibra.as_mut(), self.buzzer.as_mut()]
             .into_iter()
             .flatten()
         {
             output.set(false);
         }
+        if self.buzzing && self.use_pwm {
+            // C++ rtttl::stop: an empty melody silences the buzzer.
+            rtttl::play("");
+        }
+        self.buzzing = false;
         self.active = false;
         NAGGING.store(false, core::sync::atomic::Ordering::Relaxed);
     }
@@ -296,12 +397,17 @@ impl Module for ExternalNotification {
     fn on_data(&mut self, input: &Ingress<'_>, _sink: &mut dyn ModuleSink) -> ModuleResult {
         let payload = input.data.payload.as_slice();
         let bell = payload.contains(&0x07);
-        let message = !payload.is_empty();
-        // C++ handleReceived: each output has its own condition.
+        // C++ handleReceived: each output has its own condition; a muted
+        // sender or channel only rings for a bell.
+        let message = !payload.is_empty() && !input.muted;
         let led = (self.alert_bell && bell) || (self.alert_message && message);
         let vibra = (self.alert_bell_vibra && bell) || (self.alert_message_vibra && message);
-        if led || vibra {
-            self.trigger(input.now_ms, led, vibra, true);
+        let buzzer = can_buzz()
+            && ((self.alert_bell_buzzer && bell) || (self.alert_message_buzzer && message))
+            // DIRECT_MSG_ONLY: a DM to us or a bell.
+            && (!direct_messages_only() || input.to_us || bell);
+        if led || vibra || buzzer {
+            self.trigger_all(input.now_ms, led, vibra, buzzer, true);
             ModuleResult::Handled
         } else {
             ModuleResult::Ignored
@@ -327,18 +433,31 @@ impl Module for ExternalNotification {
         if !self.active || !deadline_passed(now_ms, self.next_toggle_ms) {
             return;
         }
+        let melody_playing = self.buzzing && self.use_pwm && rtttl::is_playing();
         if deadline_passed(now_ms, self.active_until_ms) {
-            self.stop();
+            // C++: the window is over once the song in progress ends.
+            if !melody_playing {
+                self.stop();
+            }
             return;
         }
+        if self.buzzing && self.use_pwm && !melody_playing && rtttl::buzzer_present() {
+            // Time left: the ringtone again.
+            play_ringtone();
+        }
         // C++ runOnce toggles outputs 0 and 1 every output_ms; the motor
-        // only with a vibration alert configured.
+        // only with a vibration alert configured; a plain buzzer pin too.
         let vibra = if self.vibra_configured() {
             self.vibra.as_mut()
         } else {
             None
         };
-        for output in [self.led.as_mut(), vibra].into_iter().flatten() {
+        let buzzer = if self.buzzing && !self.use_pwm {
+            self.buzzer.as_mut()
+        } else {
+            None
+        };
+        for output in [self.led.as_mut(), vibra, buzzer].into_iter().flatten() {
             let on = !output.on;
             output.set(on);
         }
@@ -447,13 +566,95 @@ impl ModuleSink for VecSink {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_buzzer_follows_its_alerts_the_mode_and_mutes() {
+        use oximesh_proto::meshtastic::Config_::DeviceConfig_::BuzzerMode;
+        let mut config = ModuleConfig_::ExternalNotificationConfig::default();
+        config
+            .set_enabled(true)
+            .set_alert_message_buzzer(true)
+            .set_use_pwm(false)
+            .set_output_ms(100)
+            .set_nag_timeout(1);
+        let log = std::rc::Rc::new(core::cell::RefCell::new(std::vec::Vec::new()));
+        struct Pin(std::rc::Rc<core::cell::RefCell<std::vec::Vec<bool>>>);
+        impl NotificationOutput for Pin {
+            fn set(&mut self, on: bool) {
+                self.0.borrow_mut().push(on);
+            }
+        }
+        let pin: &'static mut dyn NotificationOutput =
+            std::boxed::Box::leak(std::boxed::Box::new(Pin(log.clone())));
+        let mut module = ExternalNotification::with_buzzer(None, None, Some(pin), &config);
+        let mut data = Data::default();
+        data.set_portnum(PortNum::TextMessageApp);
+        data.set_payload(heapless::Vec::from_slice(b"hola").unwrap());
+        let input = |to_us, muted| Ingress {
+            channel: 0,
+            from: 1,
+            to: 2,
+            data: &data,
+            rssi_dbm: -60,
+            snr_q4: None,
+            now_ms: 1_000,
+            to_us,
+            muted,
+        };
+        let mut sink = VecSink::new();
+
+        configure_buzzer(BuzzerMode::AllEnabled, "");
+        // A muted sender or channel: no buzz for a plain message.
+        assert_eq!(
+            module.on_data(&input(false, true), &mut sink),
+            ModuleResult::Ignored
+        );
+        // Not muted: the pin goes on and toggles while it nags.
+        assert_eq!(
+            module.on_data(&input(false, false), &mut sink),
+            ModuleResult::Handled
+        );
+        assert_eq!(log.borrow().as_slice(), &[true]);
+        module.tick(1_100);
+        assert_eq!(log.borrow().as_slice(), &[true, false]);
+        module.tick(2_100);
+        assert_eq!(
+            log.borrow().last(),
+            Some(&false),
+            "off after the nag timeout"
+        );
+
+        // DIRECT_MSG_ONLY: a broadcast does not buzz, a DM does.
+        configure_buzzer(BuzzerMode::DirectMsgOnly, "");
+        log.borrow_mut().clear();
+        assert_eq!(
+            module.on_data(&input(false, false), &mut sink),
+            ModuleResult::Ignored
+        );
+        assert_eq!(
+            module.on_data(&input(true, false), &mut sink),
+            ModuleResult::Handled
+        );
+        assert_eq!(log.borrow().as_slice(), &[true]);
+        module.tick(3_000);
+
+        // Buzzer off or system sounds only: never.
+        configure_buzzer(BuzzerMode::SystemOnly, "");
+        log.borrow_mut().clear();
+        assert_eq!(
+            module.on_data(&input(true, false), &mut sink),
+            ModuleResult::Ignored
+        );
+        assert!(log.borrow().is_empty());
+        configure_buzzer(BuzzerMode::AllEnabled, "");
+    }
     use std::boxed::Box;
 
     use oximesh_proto::meshtastic::{Data, ModuleConfig_, PortNum};
 
     use super::{
-        ExternalNotification, Ingress, Module, ModuleBus, ModuleId, ModuleResult, ModuleSink,
-        NotificationOutput, VecSink,
+        configure_buzzer, ExternalNotification, Ingress, Module, ModuleBus, ModuleId, ModuleResult,
+        ModuleSink, NotificationOutput, VecSink,
     };
 
     struct FakeModule {
@@ -502,6 +703,8 @@ mod tests {
             rssi_dbm: -60,
             snr_q4: Some(20),
             now_ms: 1_000,
+            to_us: false,
+            muted: false,
         };
         let mut sink = VecSink::new();
         assert!(bus.dispatch(&input, &mut sink));
@@ -544,6 +747,8 @@ mod tests {
             rssi_dbm: 0,
             snr_q4: None,
             now_ms: 2_000,
+            to_us: false,
+            muted: false,
         };
         let mut sink = VecSink::new();
         assert!(!bus.dispatch(&input, &mut sink));
@@ -590,6 +795,8 @@ mod tests {
             rssi_dbm: -60,
             snr_q4: None,
             now_ms: 1_000,
+            to_us: false,
+            muted: false,
         };
         let mut sink = VecSink::new();
         assert_eq!(module.on_data(&input, &mut sink), ModuleResult::Handled);
@@ -639,6 +846,8 @@ mod tests {
             rssi_dbm: -60,
             snr_q4: None,
             now_ms,
+            to_us: false,
+            muted: false,
         };
         let mut sink = VecSink::new();
         assert_eq!(
@@ -714,6 +923,8 @@ mod tests {
             rssi_dbm: -60,
             snr_q4: Some(20),
             now_ms: 1_000,
+            to_us: false,
+            muted: false,
         };
         let mut sink = VecSink::new();
         assert_eq!(module.on_data(&input, &mut sink), ModuleResult::Handled);

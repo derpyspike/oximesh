@@ -483,7 +483,7 @@ mod tests {
             reply(&mut context, "/nexus-local ZH DEL 0"),
             "OM: ZH ID 0x00 REMOVED"
         );
-        // The test NodeDB: Uxie !43dcd467, Vulp !dead7cf0.
+        // The test NodeDB: Uxie !0a1b2c67, Vulp !2c3d4ef0.
         assert_eq!(
             reply(&mut context, "/nexus-local ZH LIST"),
             "ZH List (manual):\n[67] Uxie\n[F0] Vulp\n"

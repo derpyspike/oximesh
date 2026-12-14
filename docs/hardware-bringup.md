@@ -19,6 +19,11 @@ firmware on the bench every day. On the V3 that is (2026-11-28):
 - The Nexus console (178 commands) and the C++ Nexus firewall.
 - `/prefs`, `/nexus.bin` and `/oximesh.bin` on LittleFS, drop-in with C++.
 - Wi-Fi OTA both ways with C++ and OxiMesh A/B updates.
+- The clock from the configured NTP server as C++: when Wi-Fi comes up,
+  then every 12 hours; a try without an answer comes again after five
+  minutes. An empty `network.ntp_server` switches it off. Verified on a
+  XIAO S3 with a static address (2026-12-13): the time was set 26 s after
+  boot and matched the test machine's to the second.
 - C++-style TX scheduler with CAD, contention windows and airtime/duty cycle.
 - SSD1306 status screen with 12 tabs.
 
@@ -341,6 +346,11 @@ discarded stage 1 and never connected. It now echoes both special nonces.
   C++ (`bin/readprops.py`); a compile-time check keeps the string within 17.
   (Until 2026-12-01 it was `2.8.2-OxiMesh_0.1.0`, 19 characters, with the Rust
   field widened to 32: over the upstream limit.)
+  A release built by the GitHub workflow carries its version number in
+  place of the commit (`2.8.2-Oxi_0.2.0`; `OXIMESH_VERSION`, at most 7
+  characters after the `v`), and Nexus `COMPILATION` then adds a `Commit:`
+  line. The MeshCore app sees the same without the Meshtastic prefix:
+  `Oxi_<commit>` or `Oxi_0.2.0`.
 - `device_state_version` is 25, matching `/prefs/nodes.proto`.
 - `hasPKC` and `has_xeddsa` are true.
 - `GetDeviceMetadataRequest` is handled over local admin as well as the
@@ -419,11 +429,11 @@ LORA  TIER  FIREWALL  SAVE
 Examples:
 
 ```sh
-meshtastic --port /dev/ttyUSB0 --dest '!9ab8bde4' \
+meshtastic --port /dev/ttyUSB0 --dest '!1b2c3de4' \
   --sendtext '/nexus-local INFO' --listen
-meshtastic --port /dev/ttyUSB0 --dest '!9ab8bde4' \
+meshtastic --port /dev/ttyUSB0 --dest '!1b2c3de4' \
   --sendtext '/jent-local HELP' --listen
-meshtastic --port /dev/ttyUSB0 --dest '!9ab8bde4' \
+meshtastic --port /dev/ttyUSB0 --dest '!1b2c3de4' \
   --sendtext '/jent-local TIER STATUS' --listen
 ```
 
@@ -504,7 +514,7 @@ The first boot without a private key generates a Curve25519 identity from the
 hardware RNG and stores it in `config.security`. The node number is
 `CRC32(public_key)`, and the owner record carries the matching public key.
 `--info` reports `hasPKC: true`. The identity survives reboots; the current
-bench node is `0x9AB8BDE4`.
+bench node is `0x1B2C3DE4`.
 
 Unicast text and admin packets are PKI-encrypted when the destination public key
 is known from its NodeInfo. NodeInfo, Routing, Position and Traceroute remain
@@ -519,7 +529,7 @@ byte-for-byte, and relayed copies of our signed NodeInfo verify on receive.
 Invalid signatures are dropped. Unsigned packets are accepted under the
 default Compatible policy; Strict rejects unsigned signable packets.
 
-Remote admin accepts requests only from a public key in
+Meshtastic remote admin accepts requests only from a public key in
 `security.admin_key` and requires the short-lived session passkey returned by
 admin getters. Local admin from serial/BLE/WiFi is unauthenticated. Admin-key
 rotation is not implemented yet.
@@ -608,16 +618,30 @@ The V3 SSD1306 is powered by `VEXT` (GPIO36, active low), reset on GPIO21, and
 talks I2C at address `0x3C` on SDA GPIO17 / SCL GPIO18. A display init failure
 is non-fatal and leaves the node headless.
 
-Screen timeout (ESP32-S3 boards) is part of power saving and off by default.
-With `power.is_power_saving` enabled, the panel switches off after
-`display.screen_on_secs` (0 means the upstream default of 600 s) without
-activity. A button press on a dark screen only wakes it; a received text
+Screen timeout: an OLED always switches off after a while without
+activity, on ESP32-S3 and nRF52 boards, with or without power saving. A
+panel that stays lit for good burns in.
+
+| `display.screen_on_secs` | The panel goes dark after |
+|---|---|
+| set (not 0) | that many seconds, at most 1 hour |
+| 0, power saving off | 1 hour |
+| 0, power saving on | 600 s (the upstream default) |
+
+One hour is the limit for every setting: the apps' "Always on" (a very
+large `screen_on_secs`) switches the panel off after an hour too.
+
+A button or D-pad press on a dark screen only wakes it; a received text
 message or a new BLE pairing PIN also wakes it. The panel uses its own
 display-off command, not `Vext`: Heltec's `variant.h` says Vext also powers
 the LoRa antenna boost, and the C++ firmware only cuts it before deep sleep.
-Verified on the V3 (a111b22): with power saving on and `screen_on_secs` 15 the
-panel switched off after 15 s. Waking by button, message or PIN is not yet
-tested on hardware.
+The e-paper panel of the Vision Master E290 has no timeout (it does not
+burn in).
+
+Verified on the V3 (a111b22) with power saving on and `screen_on_secs` 15:
+the panel switched off after 15 s. Not yet tested on hardware: the timeout
+without power saving, the timeout on nRF52, and waking by button, message
+or PIN.
 
 The screen now has twelve tabs, each with an inverted 12-pixel header bar:
 
@@ -716,7 +740,7 @@ phone owns the UART.
 - Destination-side Traceroute response; relays append their hop.
 - SX126x frequency error and received LoRa coding rate are available in
   `RxInfo`; live SF6 packets reported 54/407 Hz and CR 4/5.
-- Persisted PKI-derived node number (`0x9AB8BDE4` on the bench unit).
+- Persisted PKI-derived node number (`0x1B2C3DE4` on the bench unit).
 
 ## Verification checklist
 
@@ -775,7 +799,7 @@ phone owns the UART.
 - [x] Traceroute from the V3 to a real SF6 node returns the route and SNR.
 - [x] The router uses the persisted node number, so unicast packets addressed to
       us are delivered instead of only relayed.
-- [ ] A real node accepts remote admin from the V3.
+- [ ] A real node accepts Meshtastic remote admin from the V3.
 - [ ] A multi-hop next-hop route is observed end to end.
 - [x] WiFi associates and serves `--host <ip> --info` over TCP with static IPv4.
 - [x] WiFi DHCP gets a lease from a normal router.

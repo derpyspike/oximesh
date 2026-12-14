@@ -39,5 +39,8 @@ pub async fn run(mut pwm: SimplePwm<'static>) {
             }
         }
         pwm.set_duty(0, SILENT);
+        if next.is_none() {
+            rtttl::finished();
+        }
     }
 }

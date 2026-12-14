@@ -220,6 +220,11 @@ fn compilation(
     let info = context.system();
     writeln!(out, "OM COMPILATION:")?;
     writeln!(out, "Ver: {}", info.firmware_version)?;
+    // A release's version names no commit (not in C++, whose version
+    // always carries it).
+    if !info.firmware_version.ends_with(info.commit) {
+        writeln!(out, "Commit: {}", info.commit)?;
+    }
     writeln!(out, "Tgt: {} ({})", info.board.env, info.board.arch)?;
     // C++ prints its APP_REPO build variable here; OxiMesh names the project
     // rather than sending a private git remote over the mesh.
@@ -333,6 +338,17 @@ mod tests {
         assert_eq!(
             text,
             "OM COMPILATION:\nVer: 2.8.2-Oxi_7bddacf\nTgt: heltec-v3 (esp32)\nRepo: OxiMesh\nBuilt: 2026-11-27\nFlags: WIFI+OXICORE\n"
+        );
+    }
+
+    #[test]
+    fn a_release_names_its_commit_too() {
+        let mut context = TestContext::default();
+        context.system.firmware_version = "2.8.2-Oxi_0.2.0";
+        let text = run(COMPILATION, "/nexus-local COMPILATION", &mut context);
+        assert!(
+            text.starts_with("OM COMPILATION:\nVer: 2.8.2-Oxi_0.2.0\nCommit: 7bddacf\nTgt: "),
+            "{text}"
         );
     }
 }

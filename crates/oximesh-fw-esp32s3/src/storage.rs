@@ -14,7 +14,6 @@ use esp_storage::FlashStorage;
 use littlefs_rust::{
     BlockDevice, Config as LfsConfig, Error as LfsError, Filesystem, FilesystemMut,
 };
-use micropb::MessageEncode;
 use oximesh_node::admin_state;
 use oximesh_node::defaults;
 use oximesh_node::oxi_backup::Parts;
@@ -652,7 +651,7 @@ impl Storage {
         self.read_bounded(paths::NEXUS_VAULT, buf)
     }
 
-    fn write_message<M: MessageEncode>(
+    fn write_message<M: oximesh_proto::Codec>(
         &mut self,
         path: &str,
         message: &M,
@@ -684,7 +683,7 @@ fn load_or_default<M, F>(
     out: &mut M,
 ) -> Result<bool, StorageError>
 where
-    M: Default + MessageEncode,
+    M: Default + oximesh_proto::Codec,
     F: Fn(&[u8], &mut M) -> Result<(), prefs::PrefsDecodeError>,
 {
     match fs.read_file(path) {

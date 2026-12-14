@@ -12,8 +12,12 @@ pub async fn run(mut storage: Storage) {
     oximesh_node::jencore::load(&mut storage.files());
     oximesh_node::jc_companion::load(&mut storage.files());
     oximesh_node::mc_companion::load(&mut storage.files());
+    state::note_storage_usage(&mut storage.files());
     loop {
         let request = SAVE_REQUESTS.receive().await;
+        // The update engine gives its heap back for the save.
+        #[cfg(feature = "radio-ota")]
+        oximesh_node::ota_update::make_room().await;
         // A save that cannot get its memory panics inside LittleFS and
         // reboots the node: wait for room, else report and skip it.
         if !wait_for_heap_room().await {
@@ -88,6 +92,27 @@ pub async fn run(mut storage: Storage) {
                 }
                 Ok(())
             }
+            #[cfg(feature = "oxicore-repeater-admin")]
+            SaveRequest::JenCoreAdmin => {
+                if !oximesh_node::jc_admin::save(&mut storage.files()) {
+                    crate::logln!("storage: remote admin passwords save failed");
+                }
+                Ok(())
+            }
+            #[cfg(feature = "oxicore-room-server")]
+            SaveRequest::OxiCoreRoom => {
+                if !oximesh_node::jc_room::save_settings(&mut storage.files()) {
+                    crate::logln!("storage: room settings save failed");
+                }
+                Ok(())
+            }
+            #[cfg(feature = "oxicore-room-server")]
+            SaveRequest::OxiCoreRoomData => {
+                if !oximesh_node::jc_room::save_data(&mut storage.files()) {
+                    crate::logln!("storage: room members and posts save failed");
+                }
+                Ok(())
+            }
             SaveRequest::MeshCoreAppChannels => {
                 if !oximesh_node::mc_companion::save(&mut storage.files()) {
                     crate::logln!("storage: MeshCore app channels save failed");
@@ -102,6 +127,11 @@ pub async fn run(mut storage: Storage) {
                 oximesh_node::nexus::deferred::run_file_jobs(&mut storage.files());
                 Ok(())
             }
+            #[cfg(feature = "xmodem")]
+            SaveRequest::Xmodem => {
+                state::run_xmodem(&mut storage.files());
+                Ok(())
+            }
             #[cfg(feature = "ble")]
             SaveRequest::BleBonds => storage.save_ble_bonds(&state::ble_bonds()),
             SaveRequest::OxiBackup => {
@@ -113,6 +143,7 @@ pub async fn run(mut storage: Storage) {
         match &result {
             Ok(()) => {
                 crate::logln!("storage: saved {request:?}");
+                state::note_storage_usage(&mut storage.files());
                 // Saving works again.
                 oximesh_node::faults::clear(oximesh_node::faults::Subsystem::Saves);
             }

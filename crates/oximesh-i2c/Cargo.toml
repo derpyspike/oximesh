@@ -10,11 +10,11 @@ description = "Shared, multi-bus I2C device access for OxiMesh"
 
 [dependencies]
 embassy-sync.workspace = true
+heapless.workspace = true
 embedded-hal.workspace = true
 embedded-hal-async.workspace = true
 
 [dev-dependencies]
-heapless.workspace = true
 critical-section = { workspace = true, features = ["std"] }
 futures.workspace = true
 

@@ -59,6 +59,26 @@ over the old file) on both board geometries.
      saves) pass. What is left at the peak is mostly pairs in real use and
      `parse`'s `shrink_to_fit` copy (keeping whole blocks would cost more).
 
+## Size, again
+
+8. **A sorted-Vec map instead of BTreeMap** (2026-12-12): `src/small_map.rs`
+   (`SmallMap`, imported as `BTreeMap` in fs.rs, writer.rs and metadata.rs)
+   keeps the entries sorted in a `Vec`, with the part of BTreeMap's API the
+   crate uses and the same semantics (key order, `insert` keeps the stored
+   key, later entries win in `extend`/`collect`). The maps hold one pair's
+   records or one directory's names, where a vector is as fast, and the
+   seven BTreeMap instantiations were about 16 KB of flash: the X1 with
+   every feature went from 3,324 B over to 11,644 B free.
+   - Checked: vendor tests (plus one comparing it with BTreeMap
+     operation by operation), the long run (3 seeds x 20,000 saves, 490 s),
+     and by hand three real V3 images (`phantump-…/spiffs.bin`,
+     `spiffs-after-oximesh.bin`, `xerneas-…/spiffs.bin`): mounted, every
+     file listed with its checksum, then a new file, a rewrite, a removal
+     and 20 rewrites, remounted and listed again; old and new output
+     identical.
+   - Heap of a 230-byte save on those images: 26,272 -> 26,112 B and
+     23,050 -> 22,890 B (host, counting allocator).
+
 ## Tests (src/fs/mutable/tests.rs)
 
 - `small_blocks_rewrite_the_same_file_many_times`
@@ -75,6 +95,6 @@ rewrites and a remount.
 
 ## Not done yet
 
-The crate still allocates on every operation (BTreeMap/Vec per call, a
+The crate still allocates on every operation (map/Vec per call, a
 block-sized Vec per read; measured 4.7–16 KB peaks on the V3 geometry,
 1–2.3 KB on the Wio's, up to ~550 allocations per write).

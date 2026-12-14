@@ -593,7 +593,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local DM Uxie hi there"),
-            "OM: DM sent to !43dcd467"
+            "OM: DM sent to !0a1b2c67"
         );
         assert_eq!(
             run(&mut context, "/nexus-local DM nobody hi"),
@@ -604,7 +604,7 @@ mod tests {
             &[
                 StdString::from("text to=ffffffff ch=0 ack=false hello mesh"),
                 StdString::from("text to=ffffffff ch=1 ack=false hi"),
-                StdString::from("text to=43dcd467 ch=0 ack=true hi there"),
+                StdString::from("text to=0a1b2c67 ch=0 ack=true hi there"),
             ]
         );
         assert_eq!(
@@ -651,15 +651,15 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local SNHM 2 5 Uxie"),
-            "OM: NodeInfo injected for !43dcd467 on Ch:0 (NarrowPlus) [MQTT]"
+            "OM: NodeInfo injected for !0a1b2c67 on Ch:0 (NarrowPlus) [MQTT]"
         );
         assert_eq!(
             context.sent.last().unwrap(),
-            "nodeinfo from=43dcd467 ch=0 hops=2/5 mqtt=true"
+            "nodeinfo from=0a1b2c67 ch=0 hops=2/5 mqtt=true"
         );
         assert_eq!(
             run(&mut context, "/nexus-local SNC nexus Uxie"),
-            "OM: NodeInfo injected for !43dcd467 on Ch:1 (Nexus)"
+            "OM: NodeInfo injected for !0a1b2c67 on Ch:1 (Nexus)"
         );
         assert_eq!(
             run(&mut context, "/nexus-local SN nobody"),

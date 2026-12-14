@@ -166,13 +166,28 @@ export_keys() {
     done
 }
 
-# boards/<family>/<name>/board.toml for a board name (empty when unknown).
+# boards/<family>/<name>/board.toml for a board name or one of its
+# `aliases` (a path that does not exist when unknown).
 board_manifest() {
     local found
     for found in boards/*/"$1"/board.toml; do
         [[ -f "$found" ]] && { echo "$found"; return; }
     done
+    for found in boards/*/*/board.toml; do
+        board_aliases_in "$found" | grep -qx -- "$1" && { echo "$found"; return; }
+    done
     echo "boards/unknown/$1/board.toml"
+}
+
+# A manifest's top-level `aliases = ["a", "b"]` (before its first
+# [table]), one per line.
+board_aliases_in() {
+    sed -n '/^\[/q; s/^aliases *= *\[\(.*\)\]/\1/p' "$1" | tr -d '" ' | tr ',' '\n' | grep -v '^$' || true
+}
+
+# The board's own name, for a name or an alias.
+board_name() {
+    sed -n '/^\[/q; s/^name = "\(.*\)"/\1/p' "$(board_manifest "$1")"
 }
 
 board_mcu() {
@@ -181,8 +196,14 @@ board_mcu() {
 
 build_board() {
     local builder="$1" board="$2" channel_1="$3" channel_2="$4"
-    [[ -f "$(board_manifest "$board")" ]] || { echo "❌ Unknown board '$board'" >&2; return 1; }
+    local manifest
+    manifest="$(board_manifest "$board")"
+    [[ -f "$manifest" ]] || { echo "❌ Unknown board '$board'" >&2; return 1; }
+    # An alias builds its board; the images come out under both names.
+    board="$(board_name "$board")"
     local mcu features out_dir version
+    local -a names=("$board")
+    mapfile -t -O 1 names < <(board_aliases_in "$manifest")
     mcu="$(board_mcu "$board")"
     features="${FEATURES_OVERRIDE:-$(features_for "$board")}"
     out_dir="$OUT_ROOT/$builder"
@@ -210,6 +231,7 @@ build_board() {
     if [[ "$DRY_RUN" == true ]]; then
         echo "🔍 DRY-RUN: cargo xtask build --board $board --release $feature_args $defaults_args" \
              "--nexus-channel $channel_1 --nexus-channel2 $channel_2; cargo xtask $image_step"
+        [[ ${#names[@]} -gt 1 ]] && echo "   images also as: ${names[*]:1}"
         return 0
     fi
 
@@ -226,15 +248,19 @@ build_board() {
     local src="out/$board/release" copied=0 file
     for file in firmware-app.bin firmware-factory.bin firmware.uf2 firmware.zip; do
         [[ -f "$src/$file" ]] || continue
-        local name="oximesh-$board$suffix-$version"
+        local ext
         case "$file" in
-            firmware-app.bin) name+="-app.bin" ;;
-            firmware-factory.bin) name+="-factory.bin" ;;
-            firmware.uf2) name+=".uf2" ;;
-            firmware.zip) name+=".zip" ;;
+            firmware-app.bin) ext="-app.bin" ;;
+            firmware-factory.bin) ext="-factory.bin" ;;
+            firmware.uf2) ext=".uf2" ;;
+            firmware.zip) ext=".zip" ;;
         esac
-        cp "$src/$file" "$out_dir/$name"
-        echo "  📦 $name"
+        local each name
+        for each in "${names[@]}"; do
+            name="oximesh-$each$suffix-$version$ext"
+            cp "$src/$file" "$out_dir/$name"
+            echo "  📦 $name"
+        done
         copied=$((copied + 1))
     done
     [[ $copied -gt 0 ]] || { echo "⚠️  No images found in $src" >&2; return 1; }

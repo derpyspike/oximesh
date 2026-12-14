@@ -307,6 +307,15 @@ async fn gatt_session<C: Controller, P: PacketPool>(
                 session.phone.push_log(text.as_str());
                 notify_if_changed(server, conn, &mut session).await;
             }
+            embassy_futures::select::Either::Second(PhoneEvent::Notice(notice)) => {
+                session.phone.push_notification(notice);
+                notify_if_changed(server, conn, &mut session).await;
+            }
+            #[cfg(feature = "xmodem")]
+            embassy_futures::select::Either::Second(PhoneEvent::Xmodem(packet)) => {
+                session.phone.push_xmodem(packet);
+                notify_if_changed(server, conn, &mut session).await;
+            }
         }
     }
     crate::state::set_ble_pin(None);

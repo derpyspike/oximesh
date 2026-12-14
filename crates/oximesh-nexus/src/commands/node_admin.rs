@@ -1,5 +1,5 @@
 //! Node actions with the C++ texts: `REBOOT`, `TX ON|OFF`, `NAME`, `OWNER`,
-//! `FIXMYINFO`/`FMI`, `GOODPRACTICES`, `BSAVE` and `BLOAD`.
+//! `FIXMYINFO`/`FMI`, `FAKEHW`, `GOODPRACTICES`, `BSAVE` and `BLOAD`.
 
 use core::fmt::Write as _;
 
@@ -48,6 +48,14 @@ command!(
     "FIXMYINFO",
     "Copy the owner into our own NodeDB record",
     fix_my_info
+);
+command!(
+    FAKEHW,
+    ["FAKEHW"],
+    Unlisted,
+    "FAKEHW [<model 0-254>]",
+    "Show or set the hardware model NodeInfo names (0 = the board's own); saved",
+    fake_hw
 );
 command!(
     GOODPRACTICES,
@@ -192,6 +200,41 @@ fn fix_my_info(
     Ok(())
 }
 
+/// C++ `FAKEHW` (private build): `owner.hw_model` lives in the device
+/// state, not in the vault, and survives a reboot. C++ stores 0 and names
+/// the board's own model from the next boot on; here 0 takes it at once.
+fn fake_hw(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let arg = invocation.args.trim_start_matches(' ');
+    let real = context.system().board.hw_model;
+    let old = context.owner_hw_model();
+    if arg.is_empty() {
+        write!(
+            out,
+            "OM FAKEHW: owner.hw_model={old} (real={real}). Persisted in device state. /nexus FAKEHW <int> to change."
+        )?;
+        return Ok(());
+    }
+    match arg.parse::<i32>() {
+        Ok(model @ 0..=254) => {
+            let model = if model == 0 { real } else { model };
+            context.set_owner_hw_model(model);
+            write!(
+                out,
+                "OM FAKEHW: hw_model {old} -> {model} (persisted in device state)"
+            )?;
+        }
+        _ => write!(
+            out,
+            "OM FAKEHW: invalid model '{arg}' (valid 0..254, 0=real)"
+        )?,
+    }
+    Ok(())
+}
+
 fn good_practices(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -328,6 +371,41 @@ mod tests {
         let mut response = Response::new();
         let _ = (spec.run)(&invocation, context, &mut response);
         response.reply().into()
+    }
+
+    #[test]
+    fn fakehw_shows_sets_and_reverts() {
+        let mut context = TestContext::default();
+        assert_eq!(
+            run(&mut context, &FAKEHW, "/nexus-local FAKEHW"),
+            "OM FAKEHW: owner.hw_model=43 (real=43). Persisted in device state. /nexus FAKEHW <int> to change."
+        );
+        assert_eq!(
+            run(&mut context, &FAKEHW, "/nexus-local FAKEHW 110"),
+            "OM FAKEHW: hw_model 43 -> 110 (persisted in device state)"
+        );
+        assert_eq!(context.owner_hw_model, 110);
+        assert_eq!(
+            run(&mut context, &FAKEHW, "/nexus-local FAKEHW"),
+            "OM FAKEHW: owner.hw_model=110 (real=43). Persisted in device state. /nexus FAKEHW <int> to change."
+        );
+        for bad in ["255", "-1", "12x", "4 4", "x", "99999999999"] {
+            assert_eq!(
+                run(
+                    &mut context,
+                    &FAKEHW,
+                    &std::format!("/nexus-local FAKEHW {bad}")
+                ),
+                std::format!("OM FAKEHW: invalid model '{bad}' (valid 0..254, 0=real)")
+            );
+        }
+        assert_eq!(context.owner_hw_model, 110);
+        // 0 names the board's own model again, at once.
+        assert_eq!(
+            run(&mut context, &FAKEHW, "/nexus-local FAKEHW 0"),
+            "OM FAKEHW: hw_model 110 -> 43 (persisted in device state)"
+        );
+        assert_eq!(context.owner_hw_model, 43);
     }
 
     #[test]

@@ -5,6 +5,10 @@
 //! and a C++ vault's table survives OxiMesh. The radio side (switching the
 //! main LoRa link for a preset, `APPLY`, clearing the side detectors) goes
 //! through [`NexusContext::tier_radio`].
+//!
+//! The command itself is built only with the `tier` feature (LR2021
+//! boards); the vault hook always is.
+#![cfg_attr(not(any(test, feature = "tier")), allow(dead_code, unused_imports))]
 
 use core::fmt::Write as _;
 
@@ -153,11 +157,29 @@ fn tier(
         return super::chutil::chutil(context, out);
     }
     // C++ compiles TIER only for LR2021 boards (`#if USE_LR2021`); anywhere
-    // else it is an unknown command.
-    if context.system().board.radio != "LR2021" {
+    // else it is an unknown command. Builds without the `tier` feature (the
+    // other radios) leave the code out too.
+    if !cfg!(any(test, feature = "tier")) || context.system().board.radio != "LR2021" {
         writeln!(out, "OM: Unknown command '{}'", invocation.line)?;
         return Err(CommandError::UnknownCommand);
     }
+    #[cfg(any(test, feature = "tier"))]
+    {
+        tier_lr2021(invocation, context, out)
+    }
+    #[cfg(not(any(test, feature = "tier")))]
+    {
+        unreachable!()
+    }
+}
+
+/// TIER on an LR2021 board.
+#[cfg(any(test, feature = "tier"))]
+fn tier_lr2021(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
     let sub = invocation.args.trim_start_matches(' ');
     let is = |word: &str| sub.eq_ignore_ascii_case(word);
     let (main_sf, bw_khz) = context.tier_link();

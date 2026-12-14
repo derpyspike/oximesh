@@ -2061,15 +2061,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
-name = "ina219"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0bf6fbccad9bbc5de949ead40a0fcf94b77d676c27fed74d8d37fc7a30000dc"
-dependencies = [
- "embedded-hal 1.0.0",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2537,7 +2528,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oximesh-aprs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
  "oximesh-meshcore",
@@ -2545,11 +2536,11 @@ dependencies = [
 
 [[package]]
 name = "oximesh-boards"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "oximesh-crypto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "ccm",
@@ -2562,11 +2553,11 @@ dependencies = [
 
 [[package]]
 name = "oximesh-firewall"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "oximesh-fw-esp32s3"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bme280",
  "bt-hci 0.9.0",
@@ -2594,7 +2585,6 @@ dependencies = [
  "esp-rtos",
  "esp-storage",
  "heapless 0.9.1",
- "ina219",
  "littlefs2-rust",
  "micropb",
  "nb 1.1.0",
@@ -2623,8 +2613,9 @@ dependencies = [
 
 [[package]]
 name = "oximesh-fw-nrf52"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "bme280",
  "bt-hci 0.10.1",
  "cortex-m",
  "cortex-m-rt",
@@ -2639,6 +2630,7 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embedded-graphics",
+ "embedded-hal 1.0.0",
  "embedded-hal-async",
  "embedded-hal-bus",
  "embedded-storage",
@@ -2673,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "oximesh-hybrid"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "oximesh-meshcore",
  "oximesh-policy",
@@ -2682,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "oximesh-i2c"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "critical-section",
  "embassy-sync 0.7.2",
@@ -2694,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "oximesh-mesh"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
  "micropb",
@@ -2705,7 +2697,7 @@ dependencies = [
 
 [[package]]
 name = "oximesh-meshcore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "curve25519-dalek",
@@ -2716,14 +2708,14 @@ dependencies = [
 
 [[package]]
 name = "oximesh-meshcore-companion"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
 ]
 
 [[package]]
 name = "oximesh-module"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "critical-section",
  "heapless 0.9.1",
@@ -2732,11 +2724,11 @@ dependencies = [
 
 [[package]]
 name = "oximesh-mqtt"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "oximesh-nexus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
  "oximesh-crypto",
@@ -2750,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "oximesh-node"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "critical-section",
  "embassy-executor",
@@ -2767,6 +2759,7 @@ dependencies = [
  "oximesh-meshcore-companion",
  "oximesh-module",
  "oximesh-nexus",
+ "oximesh-ota",
  "oximesh-persona",
  "oximesh-phone",
  "oximesh-policy",
@@ -2775,12 +2768,21 @@ dependencies = [
  "oximesh-rnode",
  "oximesh-store",
  "oximesh-time",
+ "static_cell",
  "toml",
 ]
 
 [[package]]
+name = "oximesh-ota"
+version = "0.2.0"
+dependencies = [
+ "oximesh-crypto",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "oximesh-persona"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
  "oximesh-hybrid",
@@ -2792,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "oximesh-phone"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
  "micropb",
@@ -2801,11 +2803,11 @@ dependencies = [
 
 [[package]]
 name = "oximesh-policy"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "oximesh-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
  "micropb",
@@ -2813,11 +2815,11 @@ dependencies = [
 
 [[package]]
 name = "oximesh-radio"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "oximesh-radio-sx126x"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embassy-futures",
  "embedded-hal 1.0.0",
@@ -2829,11 +2831,11 @@ dependencies = [
 
 [[package]]
 name = "oximesh-rnode"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "oximesh-sim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "oximesh-boards",
  "oximesh-crypto",
@@ -2843,7 +2845,7 @@ dependencies = [
 
 [[package]]
 name = "oximesh-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
  "littlefs2-rust",
@@ -2853,18 +2855,18 @@ dependencies = [
 
 [[package]]
 name = "oximesh-time"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "oximesh-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heapless 0.9.1",
 ]
 
 [[package]]
 name = "oximesh-ui-ssd1306"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "display-interface",
  "embedded-graphics",
@@ -4042,7 +4044,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "micropb-gen",
  "oximesh-proto",

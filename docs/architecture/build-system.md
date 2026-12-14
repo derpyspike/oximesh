@@ -83,6 +83,7 @@ choose a target and initialize the board.
 ```toml
 name = "heltec-v4"
 display_name = "Heltec V4"
+aliases = []                   # optional: other names, e.g. a product name
 mcu = "esp32s3"
 target = "xtensa-esp32s3-none-elf"
 firmware_crate = "oximesh-fw-esp32s3"
@@ -121,6 +122,14 @@ button = 0
 battery = 1
 vext = 36
 ```
+
+`aliases` are other names for the board: every command that takes a board
+name takes them too (`--board`, `--boards`, `build-oximesh.sh --targets`),
+and `cargo xtask release` and `build-oximesh.sh` copy each image under every
+alias as well, with any variant and defaults suffix (`oximesh-derpywatt-s3-spain-…`
+beside `oximesh-cutretech-esp32s3-lr2021-spain-…`; the same bytes).
+Names and aliases share one namespace: lowercase letters, digits and `-`,
+each used once across all boards.
 
 Pin values are either an integer (ESP32 GPIO number) or a string (nRF52 port
 pin such as `"P1_14"`). That keeps one schema for both MCU families.

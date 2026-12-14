@@ -415,7 +415,7 @@ mod tests {
     use super::*;
     use crate::packet::{HopLimit, HopStart, NodeNum, PacketId};
 
-    const US: u32 = 0x9ab8_bde4;
+    const US: u32 = 0x1b2c_3de4;
 
     fn header(from: u32, id: u32, hop_limit: u8, relay: u8) -> PacketHeader {
         PacketHeader {

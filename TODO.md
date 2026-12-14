@@ -77,9 +77,11 @@ plan live in [`docs/nexus-port-plan.md`](docs/nexus-port-plan.md).
 - [ ] nRF52 size flags (`-Zlocation-detail=none`, `-Zfmt-debug=none`,
       `aes_compact`, compact SHA-2) need RUSTC_BOOTSTRAP: revisit if the
       toolchain moves to nightly or the image shrinks.
-- [ ] RNode KISS host link on TCP 7633 behind `persona-rnode`, served with
-      TCP 4403 from the WiFi task: implemented, unverified on hardware; host
-      backpressure and RNode framing are incomplete.
+- [x] RNode KISS host link on TCP 7633 (ESP32-S3) and BLE Nordic UART
+      (nRF52) behind `persona-rnode`: RNode framing, split packets and
+      `READY` backpressure as RNode_Firmware 1.85 (docs/rnode/README.md);
+      checked against `rnsd` 1.6.0, and LXMF both ways against an upstream
+      RNode on the Wio (2026-12-04). Still to try: Columba.
 - [x] RAM tab with static RAM, heap and stack high-water on ESP32-S3 and nRF52.
 - [x] Shrink the admin and state stack frames that overflowed (3c7bb65): Wio
       `admin::handle` 57,600 -> 4,128 bytes. With Wi-Fi off the V3 stays
@@ -331,7 +333,8 @@ plan live in [`docs/nexus-port-plan.md`](docs/nexus-port-plan.md).
 - [x] `RAM`/`MEM`
 - [x] `TA`/`TR_ALERT`, `META_ALERT`/`MA` and their alerts
 - [x] `WIFIOTA`/`OTA`/`OTAINFO`, plus OxiMesh `OTAMODE` and `ROLLBACK`
-- [ ] Seeed X1 board manifest: build it with `nodes-60` (C++ `-DMAX_NUM_NODES=60`).
+- [x] Seeed X1 board manifest. It keeps 50 nodes, as every nRF board since
+      673ce3f (the RAM went to the RNode host queue), not C++'s 60.
 - [ ] Phone warning (`ClientNotification`) when the protected-node limit refuses
       a favourite/ignore from the phone; OxiMesh only logs it so far.
 
@@ -393,10 +396,18 @@ stub first so `HELP` and the command index are complete.
 - [x] Wio battery monitor (P0.31 SAADC, header voltage) and five-way D-pad
       work on hardware (Jenny, 2026-11-27).
 
+- [x] nRF stack guard (d8e1fb5, 2026-12-11): MPU region 0 makes the
+      stack's lowest 256 bytes read-only, so an overflow faults (HardFault,
+      recorded by `crash-capture`) or resets as `LOCKUP` instead of
+      corrupting `.uninit` and the statics. Not made to fire on purpose
+      (Jenny: no deliberate crashes on nRF); runs on the RAK3401 1W and the
+      no-screen ProMicro.
 - [ ] Future: make the crash-streak safe mode survive a stack overflow.
       Its counter (`crash::STREAK`) sits at the top of `.uninit`, right
       below the stack, so the overflow that crashed the T1000-E
-      (2026-11-30) wiped it first and safe mode never triggered. Idea: keep
+      (2026-11-30) wiped it first and safe mode never triggered. The stack
+      guard above now stops an overflow before `.uninit`; only a frame
+      larger than 256 bytes could still reach it. Idea: keep
       the count in `POWER->GPREGRET2`, which survives a soft reset. The
       Adafruit 0.10.0 and RAK bootloaders only use `GPREGRET` (DFU magic)
       in `src/main.c`; check the Seeed bootloader (T1000-E, Wio L1, X1,
@@ -477,4 +488,6 @@ stub first so `HELP` and the command index are complete.
 - [x] App-only `.bin`, `.hex`, `.uf2` and Adafruit/S140 DFU `.zip` generation.
 - [x] UF2 family `0xADA52840` at app base `0x27000`; DFU `--sd-req 0x0123`.
 - [x] DFU CRC16 and manifest match `adafruit-nrfutil` output.
-- [ ] Hardware-test UF2 drag-drop and DFU upload on Wio/ProMicro.
+- [x] UF2 drag-drop works on hardware (how every nRF board is flashed).
+- [ ] Hardware-test the Adafruit DFU `.zip` upload, and `meshtastic --enter-dfu`
+      (`GPREGRET` 0x57) on Wio/ProMicro.

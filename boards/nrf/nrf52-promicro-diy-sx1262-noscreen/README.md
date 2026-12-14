@@ -4,7 +4,8 @@ The same board and pins as `nrf52-promicro-diy-sx1262`, built without the
 display, as C++ env `nrf52_promicro_diy_sx1262-noscreen` (which differs from
 the base env only by `MESHTASTIC_EXCLUDE_DISPLAY/SCREEN`).
 
-Status: builds; the screen build runs on Jenny's ProMicro.
+Status: runs on Jenny's no-screen ProMicro (2026-12-11, image `d8e1fb5`),
+as the screen build does on hers.
 
 ## Quirks
 

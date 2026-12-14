@@ -4,6 +4,8 @@
 
 use alloc::boxed::Box;
 use core::cell::RefCell;
+
+use crate::slot::Slot;
 use core::fmt::Write as _;
 
 use critical_section::Mutex;
@@ -453,7 +455,7 @@ pub struct NoiseJob {
     pub request: Request,
 }
 
-static NOISE: Mutex<RefCell<Option<NoiseJob>>> = Mutex::new(RefCell::new(None));
+static NOISE: Mutex<RefCell<Slot<NoiseJob>>> = Mutex::new(RefCell::new(Slot::new()));
 static NOISE_RUNNING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Queues a noise snapshot; false while one is waiting or running.
@@ -464,7 +466,12 @@ pub fn start_noise(scan: Option<(f32, u16)>) -> bool {
     if NOISE_RUNNING.swap(true, core::sync::atomic::Ordering::AcqRel) {
         return false;
     }
-    critical_section::with(|cs| *NOISE.borrow(cs).borrow_mut() = Some(NoiseJob { scan, request }));
+    critical_section::with(|cs| {
+        NOISE
+            .borrow(cs)
+            .borrow_mut()
+            .set(NoiseJob { scan, request })
+    });
     true
 }
 

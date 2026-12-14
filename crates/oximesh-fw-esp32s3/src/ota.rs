@@ -217,7 +217,7 @@ fn start(hash: &[u8; 32], method: u8) -> OtaStart {
     }
     if !cfg!(feature = "wifi") || method != 2 {
         log("ota: A/B mode takes Wi-Fi uploads only");
-        return OtaStart::Refused;
+        return OtaStart::Refused("OTA Loader does not support BLE");
     }
     critical_section::with(|cs| EXPECTED_HASH.borrow(cs).set(Some(*hash)));
     log("ota: A/B upload armed on TCP 3232");
@@ -228,12 +228,12 @@ fn start(hash: &[u8; 32], method: u8) -> OtaStart {
 fn start_loader(hash: &[u8; 32], method: u8) -> OtaStart {
     if Layout::read().is_some_and(|layout| layout.booted_app1) {
         log("ota: running from app1, the loader cannot run");
-        return OtaStart::Refused;
+        return OtaStart::Refused(state::OTA_LOADER_INVALID);
     }
     let network = state::config().network().cloned().unwrap_or_default();
     let Some(mut nvs) = nvs() else {
         log("ota: NVS init failed");
-        return OtaStart::Refused;
+        return OtaStart::Refused(state::OTA_SWITCH_FAILED);
     };
     let namespace = esp_nvs::Key::from_str(OTA_NS);
     let key = esp_nvs::Key::from_str;
@@ -250,13 +250,77 @@ fn start_loader(hash: &[u8; 32], method: u8) -> OtaStart {
         && nvs.set(&namespace, &key("updated"), false).is_ok();
     if !written {
         log("ota: NVS write failed");
-        return OtaStart::Refused;
+        return OtaStart::Refused(state::OTA_SWITCH_FAILED);
     }
     if boot_next(AppPartitionSubType::Ota1, OtaImageState::New).is_none() {
         log("ota: activate app1 failed");
-        return OtaStart::Refused;
+        return OtaStart::Refused(state::OTA_SWITCH_FAILED);
     }
     OtaStart::Reboot
+}
+
+/// Slot access for `oximesh_node::ota_update`.
+#[cfg(feature = "radio-ota")]
+pub const SLOT_HOOKS: oximesh_node::ota_update::SlotHooks = oximesh_node::ota_update::SlotHooks {
+    capacity: |which| slot_span(which).map_or(0, |(_, len)| len),
+    read: |which, offset, out| {
+        slot_span(which).is_some_and(|(address, len)| {
+            offset as usize + out.len() <= len as usize
+                && flash().read(address + offset, out).is_ok()
+        })
+    },
+    erase_block: |offset| {
+        slot_span(oximesh_node::ota_update::Which::Other).is_some_and(|(address, len)| {
+            let at = address + offset;
+            offset % SECTOR == 0 && offset + SECTOR <= len && flash().erase(at, at + SECTOR).is_ok()
+        })
+    },
+    write: |offset, bytes| {
+        // The flash takes whole 4-byte words; the fill is erased flash.
+        let mut words = [0xFFu8; 200];
+        let padded = bytes.len().next_multiple_of(4);
+        let Some(room) = words.get_mut(..padded) else {
+            return false;
+        };
+        room[..bytes.len()].copy_from_slice(bytes);
+        slot_span(oximesh_node::ota_update::Which::Other).is_some_and(|(address, len)| {
+            offset % 4 == 0
+                && offset as usize + padded <= len as usize
+                && flash()
+                    .write_nor(address + offset, &words[..padded])
+                    .is_ok()
+        })
+    },
+    ab_mode: || status().mode == OtaMode::AB,
+    boot_other: || {
+        Layout::read()
+            .is_some_and(|layout| boot_next(layout.other().0, OtaImageState::New).is_some())
+    },
+};
+
+/// Address and size of an app slot. The partition table is read once.
+#[cfg(feature = "radio-ota")]
+fn slot_span(which: oximesh_node::ota_update::Which) -> Option<(u32, u32)> {
+    static LAYOUT: Mutex<Cell<Option<Layout>>> = Mutex::new(Cell::new(None));
+    let layout = match critical_section::with(|cs| LAYOUT.borrow(cs).get()) {
+        Some(layout) => layout,
+        None => {
+            let layout = Layout::read()?;
+            critical_section::with(|cs| LAYOUT.borrow(cs).set(Some(layout)));
+            layout
+        }
+    };
+    let (_, address, len) = layout.other();
+    let other = (address, len);
+    let running = if other == layout.app0 {
+        layout.app1
+    } else {
+        layout.app0
+    };
+    Some(match which {
+        oximesh_node::ota_update::Which::Running => running,
+        oximesh_node::ota_update::Which::Other => other,
+    })
 }
 
 /// Makes `slot` boot next with `state`, as IDF `esp_ota_set_boot_partition`

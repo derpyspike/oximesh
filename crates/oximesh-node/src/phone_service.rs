@@ -113,6 +113,11 @@ impl PhoneSession {
                     self.update_presence();
                     return;
                 }
+                #[cfg(feature = "radio-ota")]
+                if crate::ota_update::from_phone(&outgoing) {
+                    self.update_presence();
+                    return;
+                }
                 if crate::admin::is_local_admin(&outgoing) {
                     if let Some(reply) = crate::admin::handle(&outgoing) {
                         state::queue_phone_packet(reply);
@@ -150,6 +155,13 @@ impl PhoneSession {
                 }
                 self.update_presence();
             }
+            #[cfg(feature = "xmodem")]
+            Ok(ToRadioEvent::Xmodem) => {
+                if let Some(packet) = self.api.take_xmodem() {
+                    state::queue_xmodem(packet);
+                }
+                self.update_presence();
+            }
             Ok(ToRadioEvent::Disconnected) => {
                 self.disconnect_requested = true;
                 self.update_presence();
@@ -172,6 +184,28 @@ impl PhoneSession {
         if !self.api.push_packet(packet) {
             return false;
         }
+        self.bump();
+        true
+    }
+
+    /// Queues the node's XModem answer; false while no session is active.
+    #[cfg(feature = "xmodem")]
+    pub fn push_xmodem(&mut self, packet: oximesh_proto::meshtastic::XModem) -> bool {
+        if !self.api.is_active() {
+            return false;
+        }
+        self.api.push_xmodem(packet);
+        self.bump();
+        true
+    }
+
+    /// Queues a warning for the app (a `ClientNotification`); false while
+    /// no session is active, as [`Self::push_log`].
+    pub fn push_notification(&mut self, notification: oximesh_phone::Notification) -> bool {
+        if !self.api.is_active() {
+            return false;
+        }
+        self.api.push_notification(notification);
         self.bump();
         true
     }

@@ -40,82 +40,104 @@
 OxiMesh is a full rewrite of [Nexus](https://github.com/derpyspike/jentastic),
 the Meshtastic-based C++ firmware, in `no_std` Rust on the
 [Embassy](https://embassy.dev) async runtime. One node speaks several mesh
-protocols at once:
+protocols at once, on one radio:
 
 - **Meshtastic.** The full node: routing, NodeDB, PKI direct messages,
   telemetry, MQTT, admin and the phone API over USB, BLE and Wi-Fi. The
   upstream Meshtastic apps work unchanged.
-- **MeshCore (OxiCore).** Relay, adverts, discovery, trace and
-  ping, channels and direct messages, interoperable on air with C++ JenCore
-  and MeshCore. Works integrated in the Meshtastic app. **MeshCore phone apps** connect to the node too, over BLE
-  (next to Meshtastic) or Wi-Fi. You can also use the [Jentastic Android App](https://github.com/derpyspike/nexus-android)
-- **RNode (OxiRNode).** Early: KISS framing over TCP for Reticulum hosts. (Still to implement)
+- **MeshCore (OxiCore).** A MeshCore/JenCore repeater and client,
+  interoperable on air with C++ JenCore and MeshCore. Works integrated in
+  the Meshtastic app, and **MeshCore phone apps** connect to the node too.
+  You can also use the [Jentastic Android App](https://github.com/derpyspike/nexus-android).
+- **RNode (OxiRNode).** The node works as an RNode for Reticulum hosts
+  (`rnsd`, Sideband, NomadNet).
 - **TIER.** Several spreading factors on one LR2021 radio at once, each
   protocol on its own tier.
+- **ADS-B.** On LR2021 boards the radio can be switched to 1090 MHz to
+  receive aircraft position broadcasts (`/nexus-local SETADSB ON`); whole
+  Mode S frames go to the phone over the raw tunnel. The mesh pauses while
+  it is on. See the [quick start](docs/quick-start.md#8-ads-b).
 
 And around them the **Nexus console** (`/nexus …`): firewall, node lists,
 storage and vault, OTA, TIER, relay statistics and much more, with the same
 replies as C++.
 
-## Boards
+New in 0.2.0:
 
-| Board | MCU | Radio | On hardware |
-|---|---|---|---|
-| Heltec V3 | ESP32-S3 | SX1262 | ✅ |
-| Heltec V4 | ESP32-S3 | SX1262 | ✅ |
-| Heltec Vision Master E290 | ESP32-S3 | SX1262 | ✅ |
-| Seeed Wio Tracker L1 | nRF52840 | SX1262 | ✅ |
-| Seeed SenseCAP Mesh-Tracker X1 | nRF52840 | LR2021 (TIER) | ✅ |
-| Station G2 | ESP32-S3 | SX1262 | ✅ |
-| Seeed XIAO ESP32S3 | ESP32-S3 | SX1262 | ✅ |
-| CutreTech ESP32-S3 | ESP32-S3 | SX1262 | ✅ |
-| CutreTech ESP32-S3 LR2021 | ESP32-S3 | LR2021 (TIER) | ✅ |
-| Seeed XIAO ESP32-S3 NiceRF LR2021 | ESP32-S3 | LR2021 (TIER) | ✅ (Javi) |
-| Seeed T1000-E | nRF52840 | LR1110 | ✅ |
-| RAK WisMesh Tag | nRF52840 | SX1262 | ✅ |
-| nRF52 ProMicro DIY SX1262 | nRF52840 | SX1262 | ✅ |
-| nRF52 ProMicro NiceRF LR2021 | nRF52840 | LR2021 (TIER) | ✅ |
-| Station G3 | ESP32-S3 | SX1262 | builds |
-| RAK3401 1W, XIAO nRF52840 Kit, nRF52 ProMicro DIY TCXO (radio detected), ProMicro SX1262 no-screen | nRF52840 | SX1262 | builds |
+- **MeshCore apps do more.** They manage other repeaters and room servers,
+  an OxiMesh node can be logged in to as a repeater
+  ([repeater admin](docs/oxicore-repeater-admin.md)), and boards with PSRAM
+  can host a [room](docs/oxicore-room-server.md) with an identity of its own.
+- **Three images per nRF52 board**: plain, `-oxicore` and
+  `-oxicore-rnode-all`; ESP32-S3 boards with PSRAM carry everything in one.
+- **Updates.** A/B slots with fallback next to the Wi-Fi OTA loader
+  (`OTAMODE AB`), and signed updates in checked blocks over USB and the
+  radio (build feature `radio-ota`, in no release image yet):
+  [plan](docs/ota-plan.md), [protocol](docs/ota-protocol.md).
+- **Clock from NTP** on Wi-Fi nodes, screens that always time out, and the
+  [LEDs explained](docs/leds.md).
 
-Each board is one manifest in [`boards/`](boards/), similar to the PlatformIO
-environment and variant of the C++ firmware.
+## Start here
 
-### What works currently on the nRF52 trackers
+- **[Quick start](docs/quick-start.md)**: pick an image, flash it, and use
+  the Nexus console, OxiCore, the MeshCore apps, OxiRNode, ADS-B and the
+  Oxi Backup.
+- **[Hardware support](docs/hardware-support.md)**: 19 boards, ESP32-S3 and
+  nRF52840, and which ones have run on hardware.
+- **[Feature support](docs/feature-support.md)**: what each image carries,
+  the `-oxicore…` image tiers, and the flash left on nRF52.
 
-nRF52840 boards have 780 KB for the app and 256 KB of RAM, so their release
-builds carry a chosen set of features. ✅ works · ❌ not yet · — not on this
-board.
+## Build
 
-| Feature | Wio Tracker L1 | Mesh-Tracker X1 |
-|---|---|---|
-| **Radio** | SX1262 | LR2021, with TIER (several SFs at once) |
-| Meshtastic core: routing, NodeDB, PKI DMs, traceroute, position, device telemetry, admin, HopScaling | ✅ 50 nodes | ✅ 50 nodes |
-| MQTT (through the phone app's proxy) | ✅ | ✅ |
-| Nexus console, firewall, `/nexus FAULTS` | ✅ | ✅ |
-| OxiCore (MeshCore / JenCore relay, `JC` channels and DMs) | ✅ | ✅ |
-| MeshCore phone apps over BLE | in the `-meshcoreapp` release image (`meshcore-app`) | ✅ in the `-meshcoreapp` release image (`meshcore-app`) |
-| OxiRNode | in the `-rnode` release image (`persona-rnode`; not with the MeshCore app: flash) | ❌ not in the release set |
-| Phone API over BLE and USB | ✅ | ✅ |
-| Two BLE apps at once (e.g. Meshtastic + MeshCore) | ❌ | ❌ |
-| Wi-Fi | — | — |
-| Screen | ✅ SH1106 status tabs | — |
-| Buttons | ✅ button and D-pad | ✅ button (2/3/4 presses, 4 s hold) |
-| GPS | ✅ L76K | ✅ |
-| Buzzer: Nexus `BELL`/ringtone melodies, boot/shutdown/GPS sounds | ✅ | ✅ |
-| Buzzer melody on a message alert (`alert_message_buzzer`) | ❌ | ❌ |
-| LED | ✅ status and notification | ✅ RGB: power, charging, TX/RX, faults |
-| External notification module | ✅ LED | ✅ vibration motor |
-| External QSPI flash (Nexus `EXT`) | ✅ | ✅ |
-| Vibration motor (DRV2605) | — | ✅ message and bell alerts |
-| Temperature / pressure sensor (SPA06) | — | ✅ environment telemetry |
-| Environment telemetry | ❌ no sensor | ✅ (SPA06) |
-| Power telemetry, NeighborInfo, StatusMessage | ❌ not in the nRF build (flash) | ❌ not in the nRF build (flash) |
-| Canned messages, Store & Forward, TrafficManagement, RangeTest, DetectionSensor, RemoteHardware, TAK | ❌ | ❌ |
-| Crash capture (reset reason and PC/LR, readable over BLE) | ✅ | ✅ |
-| USB log trace build (`boot-delay`) | ✅ without the external notification | ❌ does not fit with `meshcore-app` |
-| Updates | UF2 | UF2 |
-| Flash left in the release image (830ab30) | 23.4 KB (13.2 KB with `meshcore-app`) | 30.6 KB with `meshcore-app` |
+Everything builds inside the repo's Nix shell (`flake.nix`), the same on a
+laptop and in CI:
+
+```sh
+nix develop                                   # the build shell
+esp-toolchain                                 # once: the Xtensa toolchain for ESP32-S3
+cargo xtask release --defaults spain          # every board, generic and -spain, into dist/
+cargo xtask release --boards heltec-v3        # one board
+cargo xtask release-plan                      # what would be built
+```
+
+Every image comes **generic** (region UNSET, LONG_FAST, the default
+channel, as C++) and as **`-spain`** (SFNarrow built in, from
+[`defaults/spain.toml`](defaults/spain.toml)); nodes that already have
+settings keep them. A board's release features and variants live in its
+`board.toml` (`[release]`); the GitHub workflow
+(`.github/workflows/release.yml`) runs the same `cargo xtask release`, one
+job per board.
+
+Images per builder, with the builder's Nexus channels and master keys
+(`OXIMESH_NEXUS_MASTER_KEY_1..4`, never printed), into `outbuilds/<builder>/`:
+
+```sh
+./build-oximesh.sh jenny --dry-run                    # show the plan
+./build-oximesh.sh jenny --targets heltec-v3          # one board
+./build-oximesh.sh jenny --defaults spain             # with SFNarrow built in
+```
+
+One board by hand: `cargo xtask build --board <board> --release --features
+<list>` (the list replaces the release set). nRF52 builds write `.uf2`,
+`.hex`, `.bin` and an Adafruit DFU `.zip`.
+
+## Flashing
+
+> [!WARNING]
+> **Back up your settings before you switch firmware, in either direction**
+> (`meshtastic --export-config > backup.yaml`). On nRF52 the filesystem is
+> converted once, and going back to C++ reformats it. A lost private key
+> means a new identity on the mesh.
+
+- **nRF52:** double-tap reset and drag the `.uf2` onto the bootloader drive.
+- **ESP32-S3 over USB** (keeps settings and vaults):
+  `espflash write-bin --port /dev/ttyUSB0 --baud 921600 0x10000 firmware-app.bin`
+- **ESP32-S3 over Wi-Fi**, both ways between C++ and OxiMesh:
+  `meshtastic --host <node IP> --ota-update firmware-app.bin`.
+
+More in the [quick start](docs/quick-start.md#2-back-up-flash-first-boot);
+first installs and bring-up details in
+[`docs/hardware-bringup.md`](docs/hardware-bringup.md).
 
 ## Why Rust, and why this shape
 In short, more modular, less hacky and patched than the Nexus firmware, more maintainable, and hopefully in the future just as stable as the Nexus nodes that are the backbone of the Spanish mesh.
@@ -129,86 +151,12 @@ So that means:
 - **Rust all the way down**, apart from what the chip vendors ship closed:
   Nordic's SoftDevice and Espressif's radio libraries. `unsafe` used as least as possible.
 
-## Quick start
-
-Everything builds inside the repo's Nix shell (`flake.nix`), the same on a
-laptop and in CI:
-
-```sh
-nix develop                                   # the build shell
-esp-toolchain                                 # once: the Xtensa toolchain for ESP32-S3
-cargo xtask release --defaults spain          # every board, generic and -spain, into dist/
-cargo xtask release --boards heltec-v3        # one board
-cargo xtask release-plan                      # what would be built
-```
-
-Every image comes in two flavours:
-
-- **generic**: a fresh node starts as C++ Meshtastic/Nexus does, region
-  UNSET (it neither sends nor listens until you set one), LONG_FAST and the
-  default channel;
-- **`-spain`**: SFNarrow built in (EU868, 869.618 MHz, BW 62.5, SF7), from
-  [`defaults/spain.toml`](defaults/spain.toml).
-
-Nodes that already have settings keep them. Other hardcoded defaults work
-the same way, like upstream's `userPrefs.jsonc`: see
-[`defaults/README.md`](defaults/README.md). A board's release features and
-subvariants (`-meshcoreapp`, …) live in its `board.toml` (`[release]`).
-The GitHub workflow (`.github/workflows/release.yml`) runs the same
-`cargo xtask release` and drafts a release.
-
-Release images per builder, like the C++ `build-nexus.sh`:
-
-```sh
-./build-oximesh.sh jenny --dry-run                    # show the plan
-./build-oximesh.sh jenny --targets heltec-v3          # one board
-./build-oximesh.sh admins --targets seeed-wio-tracker-l1
-./build-oximesh.sh jenny --defaults spain             # with SFNarrow built in
-```
-
-Images land in `outbuilds/<builder>/`, named with the commit they were built
-from. Master keys reach the firmware at build time
-(`OXIMESH_NEXUS_MASTER_KEY_1..4`); the script never prints them.
-
-One board by hand:
-
-```sh
-cargo xtask build --board heltec-v3 --release --features wifi,ble,persona-oxicore
-cargo xtask build --board seeed-mesh-tracker-x1 --release \
-  --features ble-s140,crash-capture,module-position-gps,module-external-notification,persona-oxicore,meshcore-app
-```
-
-ESP32-S3 boards need the esp-rs Xtensa toolchain (`espup install --targets
-esp32s3`); `cargo xtask build` selects it. nRF52 boards use the normal Rust
-toolchain and write `.uf2`, `.hex`, `.bin` and an Adafruit DFU `.zip`.
-
-### Flashing and updates
-
-> [!WARNING]
-> **Back up your settings before you switch firmware, in either direction:**
-> from upstream Meshtastic or Nexus to OxiMesh, and from OxiMesh back to
-> them. Export the configuration with the Meshtastic app or
-> `meshtastic --export-config > backup.yaml` (channels, settings and the
-> node's keys), and note your Nexus settings. OxiMesh reads the C++ files on
-> flash, but a switch can still lose settings: on nRF52 the filesystem is
-> converted once, and going back to C++ there reformats it. A lost private
-> key means a new identity on the mesh.
-
-- **nRF52:** double-tap reset and drag the `.uf2` onto the bootloader drive.
-- **ESP32-S3 over USB** (keeps settings and vaults):
-  `espflash write-bin --port /dev/ttyUSB0 --baud 921600 0x10000 firmware-app.bin`
-- **ESP32-S3 over Wi-Fi:** the stock Meshtastic CLI works both ways between
-  C++ and OxiMesh: `meshtastic --host <node IP> --ota-update firmware-app.bin`.
-  `/nexus OTAMODE AB` switches to A/B updates with a health check and
-  `/nexus ROLLBACK`.
-
-First installs and the details: [`docs/hardware-bringup.md`](docs/hardware-bringup.md).
-
 ## Development
 
 ```sh
 ./scripts/check.sh        # fmt, check, test and clippy, in that order
 cargo test --workspace
+cargo xtask stack --board seeed-wio-tracker-l1   # after a build: worst-case stack chain and margin
 ```
 
 ```text
@@ -235,6 +183,10 @@ docs/                           plans, architecture, ADRs, bring-up notes
 
 ## Where to read on
 
+- [`docs/quick-start.md`](docs/quick-start.md),
+  [`docs/hardware-support.md`](docs/hardware-support.md) and
+  [`docs/feature-support.md`](docs/feature-support.md): using it, and what
+  runs where.
 - [`docs/parity-plan.md`](docs/parity-plan.md): where OxiMesh stands against
   C++ Nexus, goal by goal.
 - [`TODO.md`](TODO.md): the working list.
@@ -243,8 +195,19 @@ docs/                           plans, architecture, ADRs, bring-up notes
 - [`docs/nexus-coverage.md`](docs/nexus-coverage.md) and
   [`docs/meshtastic-modules.md`](docs/meshtastic-modules.md): command and
   module parity.
-- [`docs/meshcore-app.md`](docs/meshcore-app.md): MeshCore phone apps on
-  OxiMesh.
+- [`docs/meshcore-app.md`](docs/meshcore-app.md) and
+  [`docs/rnode/`](docs/rnode/README.md): the MeshCore phone apps and
+  OxiRNode in depth.
+- [`docs/leds.md`](docs/leds.md): what the status LED and the X1's RGB LED
+  show.
+- [`docs/ota-plan.md`](docs/ota-plan.md) and
+  [`docs/ota-protocol.md`](docs/ota-protocol.md): A/B updates and signed
+  updates over the radio.
+- [`docs/oxicore-room-server.md`](docs/oxicore-room-server.md): a MeshCore
+  room hosted on the node, with an identity of its own (boards with PSRAM).
+- [`docs/oxicore-repeater-admin.md`](docs/oxicore-repeater-admin.md): logging
+  in to an OxiMesh node from the MeshCore app, as to a MeshCore repeater
+  (optional feature).
 - [`docs/architecture/storage-migration.md`](docs/architecture/storage-migration.md):
   how existing nodes keep their config, keys and NodeDB.
 - [`docs/oracle.md`](docs/oracle.md): the pinned C++ reference.

@@ -207,28 +207,31 @@ pub fn tx_utilization_percent() -> f32 {
     critical_section::with(|cs| AIRTIME.borrow(cs).borrow_mut().tx_percent(now))
 }
 
-/// Regional duty cycle, with the C++ EU868 router/mobile split.
+/// The duty cycle limit that applies to this node, in percent.
 pub fn effective_duty_cycle_percent() -> f32 {
     let config = crate::state::config();
-    let lora = config.lora();
-    let region = lora.map(|lora| lora.region);
-    match region {
-        Some(Config_::LoRaConfig_::RegionCode::Eu868) => {
-            let role = crate::state::our_user().role;
-            if role == Config_::DeviceConfig_::Role::Router
-                || role == Config_::DeviceConfig_::Role::RouterClient
-            {
-                10.0
-            } else {
-                2.5
-            }
+    match config.lora().map(|lora| lora.region) {
+        Some(region) => duty_cycle_percent(region, crate::state::our_user().role),
+        None => 100.0,
+    }
+}
+
+/// C++ `getEffectiveDutyCycle()`: the region's table value, except EU_866,
+/// which is 10 % for routers and 2.5 % for everyone else.
+fn duty_cycle_percent(
+    region: Config_::LoRaConfig_::RegionCode,
+    role: Config_::DeviceConfig_::Role,
+) -> f32 {
+    use Config_::DeviceConfig_::Role;
+
+    if region == Config_::LoRaConfig_::RegionCode::Eu866 {
+        if role == Role::Router || role == Role::RouterLate {
+            10.0
+        } else {
+            2.5
         }
-        Some(Config_::LoRaConfig_::RegionCode::Eu433)
-        | Some(Config_::LoRaConfig_::RegionCode::EuN868)
-        | Some(Config_::LoRaConfig_::RegionCode::Th)
-        | Some(Config_::LoRaConfig_::RegionCode::Ua433) => 10.0,
-        Some(Config_::LoRaConfig_::RegionCode::Eu866) => 2.5,
-        _ => 100.0,
+    } else {
+        oximesh_mesh::region::region_info(region).duty_cycle_percent
     }
 }
 
@@ -377,6 +380,38 @@ pub fn slot_time_ms(link: &LinkConfig) -> u32 {
 mod tests {
     use super::*;
     use oximesh_radio::{PacketConfig, SyncWord};
+
+    #[test]
+    fn the_duty_cycle_is_the_regions_and_only_eu866_depends_on_the_role() {
+        use Config_::DeviceConfig_::Role;
+        use Config_::LoRaConfig_::RegionCode;
+
+        // EU_868 is 10 % for every role (C++ `RDEF(EU_868, ..., 10, ...)`).
+        for role in [
+            Role::Client,
+            Role::ClientMute,
+            Role::Router,
+            Role::RouterLate,
+        ] {
+            assert_eq!(duty_cycle_percent(RegionCode::Eu868, role), 10.0);
+            assert_eq!(duty_cycle_percent(RegionCode::EuN868, role), 10.0);
+            assert_eq!(duty_cycle_percent(RegionCode::Eu433, role), 10.0);
+            assert_eq!(duty_cycle_percent(RegionCode::Us, role), 100.0);
+            assert_eq!(duty_cycle_percent(RegionCode::Unset, role), 100.0);
+        }
+        // EU_866: C++ `getEffectiveDutyCycle()`.
+        assert_eq!(duty_cycle_percent(RegionCode::Eu866, Role::Router), 10.0);
+        assert_eq!(
+            duty_cycle_percent(RegionCode::Eu866, Role::RouterLate),
+            10.0
+        );
+        assert_eq!(duty_cycle_percent(RegionCode::Eu866, Role::Client), 2.5);
+        assert_eq!(duty_cycle_percent(RegionCode::Eu866, Role::ClientMute), 2.5);
+        assert_eq!(
+            duty_cycle_percent(RegionCode::Eu866, Role::RouterClient),
+            2.5
+        );
+    }
 
     #[test]
     fn a_held_frame_waits_for_the_next_tx_bucket() {

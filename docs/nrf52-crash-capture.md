@@ -28,9 +28,11 @@ With `crash-capture` enabled:
 - **The next boot** reads the record, clears it, and reports it together with
   the reset reason. `RESETREAS` is cleared after reading, so the reason is
   for this boot only.
-- **Safe mode.** After three abnormal resets in a row, the next boot leaves
-  BLE off, so a node that dies on every boot stays up long enough to report.
-  The count is cleared after 60 s of uptime.
+- **Safe mode.** After three abnormal resets in a row, the next boot skips
+  the radio (`FAULTS`: "safe mode after repeated crashes"), while BLE, USB
+  and the phone API come up, so a node that dies on every boot stays up
+  long enough to report and be updated. The count is cleared after 60 s of
+  uptime.
 
 The record lives in RAM that the startup code does not initialise. It
 survives a soft or watchdog reset but not a power cycle.
@@ -85,8 +87,13 @@ What a hang address tells you:
   interrupts were left disabled.
 - **In an interrupt handler:** that interrupt is firing continuously.
 - **Somewhere implausible, or a HardFault at a strange address:** suspect a
-  stack overflow that corrupted static data. Check the stack headroom from
-  the ELF and consider `flip-link`.
+  stack overflow. The lowest 256 bytes of the stack are read-only through
+  the MPU (`arm_stack_guard` in `lib.rs`), so an overflow normally faults
+  right where it happens, in a deep call chain, or resets as `LOCKUP`. Only
+  a single frame bigger than the guard can jump over it and corrupt the
+  statics. Check the headroom with `cargo xtask stack`. (`flip-link` does
+  not fit here: below the stack it would put the SoftDevice's RAM, not
+  unmapped memory.)
 
 ## Caveats
 

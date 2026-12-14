@@ -852,7 +852,7 @@ mod tests {
         let nexus: std::vec::Vec<u8> = (0..2711).map(|i| (i * 13) as u8).collect();
         let mut b = Backup::from_settings(
             7,
-            0x5858_D79F,
+            0x3D4E_5F9F,
             &owner,
             &config,
             &channels,

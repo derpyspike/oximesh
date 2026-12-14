@@ -55,8 +55,13 @@ ble = [
 ]
 
 module-neighbor-info = ["oximesh-node/module-neighbor-info"]
-module-environment-telemetry = ["oximesh-node/module-environment-telemetry", "dep:bme280"]
-module-power-telemetry = ["oximesh-node/module-power-telemetry", "dep:ina219"]
+module-environment-telemetry = ["oximesh-node/module-environment-telemetry"]
+module-power-telemetry = ["oximesh-node/module-power-telemetry"]
+# Sensors, each only where a board can have one (the telemetry modules
+# above send what they measure): BME280/BMP280 for environment telemetry,
+# INA219/INA226/INA3221 for power telemetry.
+sensor-bme280 = ["module-environment-telemetry", "dep:bme280"]
+sensor-ina = ["module-power-telemetry"]
 module-detection-sensor = ["oximesh-node/module-detection-sensor"]
 module-canned-message = ["oximesh-node/module-canned-message"]
 module-external-notification = ["oximesh-node/module-external-notification"]
@@ -64,6 +69,13 @@ module-serial = ["oximesh-node/module-serial"]
 module-remote-hardware = ["oximesh-node/module-remote-hardware"]
 module-status-message = ["oximesh-node/module-status-message"]
 module-mesh-beacon = ["oximesh-node/module-mesh-beacon"]
+radio-ota = ["oximesh-node/radio-ota"]
+# OxiCore repeater admin: logins to this node, as to a MeshCore repeater
+# (docs/oxicore-repeater-admin.md).
+oxicore-repeater-admin = ["persona-oxicore", "oximesh-node/oxicore-repeater-admin"]
+# OxiCore room server: a MeshCore room on this node with an identity of
+# its own (docs/oxicore-room-server.md). Boards with PSRAM only.
+oxicore-room-server = ["oxicore-repeater-admin", "oximesh-node/oxicore-room-server"]
 module-key-verification = ["oximesh-node/module-key-verification"]
 module-tak = ["oximesh-node/module-tak"]
 module-store-forward = ["oximesh-node/module-store-forward"]
@@ -72,7 +84,14 @@ module-hop-scaling = ["oximesh-node/module-hop-scaling"]
 # Nexus `G3`/`FRONTEND` (Station G3 only, as C++). The PA/LNA setup itself
 # comes from the board file either way.
 g3 = ["oximesh-node/g3"]
+# The Nexus `TIER` command (LR2021 boards; set in their board.toml).
+tier = ["oximesh-node/tier"]
+# XModem file transfer with the phone app (C++ `xmodem.cpp`).
+xmodem = ["oximesh-node/xmodem"]
 persona-oxicore = ["oximesh-node/persona-oxicore"]
+# The full MeshCore app: its repeater and room-server commands too (about
+# 8 KB of nRF flash; docs/meshcore-app.md).
+mcapp-full = ["persona-oxicore", "oximesh-node/mcapp-full"]
 # Nexus `SETADSB`: ADS-B receive on an LR2021 (the CutreTech LR2021), as on nRF.
 adsb = ["oximesh-node/adsb", "oximesh-radio-sx126x?/adsb"]
 # OxiCore/OxiRNode-only builds: see oximesh-node.
@@ -153,7 +172,6 @@ esp-rtos = { version = "0.4", features = ["esp32s3", "embassy", "defmt"], option
 esp-println = { version = "0.18", features = ["esp32s3", "defmt-espflash", "timestamp"], optional = true }
 esp-radio = { workspace = true, optional = true }
 esp-storage = { workspace = true, optional = true }
-ina219 = { version = "0.2.1", default-features = false, features = ["sync"], optional = true }
 heapless = { workspace = true, optional = true }
 littlefs2-rust = { workspace = true, optional = true }
 micropb = { workspace = true, optional = true }

@@ -13,6 +13,7 @@
 
 pub mod drv2605;
 pub mod scan;
+pub mod ina;
 pub mod spa06;
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;

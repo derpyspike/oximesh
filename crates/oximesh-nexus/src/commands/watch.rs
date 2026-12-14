@@ -456,7 +456,7 @@ mod tests {
 
     fn seen(hops: u8, rssi: i32, snr: f32, now_ms: u32) -> Seen {
         Seen {
-            from: 0x43dc_d467,
+            from: 0x0a1b_2c67,
             bytes: 10,
             hops,
             rssi_dbm: rssi,
@@ -477,11 +477,11 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH ADD Uxie").0,
-            "OM: Added 43dcd467 to watchlist."
+            "OM: Added 0a1b2c67 to watchlist."
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH ADD Uxie").0,
-            "OM: Node 43dcd467 already in watchlist."
+            "OM: Node 0a1b2c67 already in watchlist."
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH ADD nobody").0,
@@ -489,11 +489,11 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH LIST").0,
-            "Watchlist: 43dcd467[Uxie]"
+            "Watchlist: 0a1b2c67[Uxie]"
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH STATS Uxie").0,
-            "OM: No packets seen from 43dcd467."
+            "OM: No packets seen from 0a1b2c67."
         );
         context.watchlist.record(&seen(0, -60, 6.0, 10_000));
         context.watchlist.record(&seen(0, -70, 4.0, 40_000));
@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(reply, "OM: Sending paged stats...");
         assert_eq!(
             report,
-            "OM Watch Stats:\nTarget: 43dcd467\nPkts: 3 Bytes: 30\nRF (Direct Only):\nAvg:-65dB SNR:5.0 FE:100\nSD: 5.0 SNR:1.0 FE:0\nMin:-70dB SNR:4.0 FE:100\nMax:-60dB SNR:6.0 FE:100\nHops: h0:2 h1:0 h2:1 h3:0 h4:0 h5:0 h6:0 h7:0\nRelay: Last:67 Primary:67 (3)\nTiming: Min:30s Max:60s Age:10s\nPorts: NI:0 POS:0 TEL:0 TXT:3 ADM:0 RT:0 SF:0 OTH:0\n"
+            "OM Watch Stats:\nTarget: 0a1b2c67\nPkts: 3 Bytes: 30\nRF (Direct Only):\nAvg:-65dB SNR:5.0 FE:100\nSD: 5.0 SNR:1.0 FE:0\nMin:-70dB SNR:4.0 FE:100\nMax:-60dB SNR:6.0 FE:100\nHops: h0:2 h1:0 h2:1 h3:0 h4:0 h5:0 h6:0 h7:0\nRelay: Last:67 Primary:67 (3)\nTiming: Min:30s Max:60s Age:10s\nPorts: NI:0 POS:0 TEL:0 TXT:3 ADM:0 RT:0 SF:0 OTH:0\n"
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH ALL").0,
@@ -519,7 +519,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH DEL Uxie").0,
-            "OM: Removed 43dcd467."
+            "OM: Removed 0a1b2c67."
         );
         assert_eq!(
             run(&mut context, "/nexus-local WATCH DEL Uxie").0,

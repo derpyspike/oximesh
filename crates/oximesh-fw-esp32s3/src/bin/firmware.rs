@@ -130,6 +130,10 @@ async fn main(spawner: Spawner) {
         // are in PSRAM where there is one and statics otherwise, never on
         // this heap: LittleFS saves briefly need up to 28 KiB of it.
         esp_alloc::heap_allocator!(size: 52 * 1024);
+        // `RAM`'s MB: the largest block internal RAM can give.
+        oximesh_fw_esp32s3::state::set_largest_block_probe(
+            oximesh_fw_esp32s3::heap::largest_internal_block,
+        );
     }
 
     #[cfg(any(feature = "ble", feature = "wifi"))]
@@ -261,10 +265,7 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
             oximesh_fw_esp32s3::display_task::display_task(i2c_bus, oled_reset, vext)
                 .expect("display task"),
         );
-        #[cfg(any(
-            feature = "module-environment-telemetry",
-            feature = "module-power-telemetry"
-        ))]
+        #[cfg(any(feature = "sensor-bme280", feature = "sensor-ina"))]
         spawner.spawn(oximesh_fw_esp32s3::sensor_task::run(i2c_bus).expect("sensor task"));
     }
     #[cfg(not(oximesh_pin = "i2c_oled_sda"))]
@@ -457,6 +458,13 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
     );
     #[cfg(feature = "module-neighbor-info")]
     spawner.spawn(oximesh_fw_esp32s3::radio_task::neighbor_info_task().expect("NeighborInfo task"));
+    #[cfg(feature = "module-status-message")]
+    spawner
+        .spawn(oximesh_fw_esp32s3::radio_task::status_message_task().expect("StatusMessage task"));
+    #[cfg(feature = "module-mesh-beacon")]
+    spawner.spawn(oximesh_fw_esp32s3::radio_task::mesh_beacon_task().expect("MeshBeacon task"));
+    #[cfg(feature = "radio-ota")]
+    spawner.spawn(oximesh_node::ota_update::task().expect("OTA update task"));
     spawner.spawn(oximesh_fw_esp32s3::state::nodes_save_task().expect("NodeDB save task"));
 
     #[cfg(feature = "wifi")]
@@ -860,19 +868,20 @@ fn report_storage_repair(damaged: oximesh_node::oxi_backup::Parts, restored: Opt
 }
 
 fn log_heap() {
-    let stats = esp_alloc::HEAP.stats();
+    let (used, size) = oximesh_fw_esp32s3::heap::internal();
     esp_println::println!(
         "heap: used {} of {} bytes ({} free)",
-        stats.current_usage,
-        stats.size,
-        stats.size.saturating_sub(stats.current_usage)
+        used,
+        size,
+        size.saturating_sub(used)
     );
 }
 
 /// Brings up the board's PSRAM, tuned for the image's flash clock, checks
-/// it with a write/read pattern and records it. It is not added to the
-/// heap: atomics do not work on ESP32-S3 PSRAM (esp-alloc's warning), so
-/// only plain data is placed there, explicitly.
+/// it with a write/read pattern and records it. Plain data is placed there
+/// explicitly (atomics do not work on ESP32-S3 PSRAM, esp-alloc's warning);
+/// the rest of the heap's PSRAM use is a spill region after internal RAM
+/// (`oximesh_fw_esp32s3::heap`).
 #[cfg(oximesh_psram)]
 fn bring_up_psram(peripheral: esp_hal::peripherals::PSRAM<'static>) {
     use esp_hal::psram::{FlashFreq, Psram, PsramConfig, PsramMode};
@@ -941,6 +950,14 @@ fn bring_up_psram(peripheral: esp_hal::peripherals::PSRAM<'static>) {
                 )),
             }
         }
+        // Last, so the explicit placements above keep their room: what the
+        // internal heap cannot give (a fragmented heap during a LittleFS
+        // save, Cherubi 2026-12-09) comes from here instead of panicking.
+        let spill = oximesh_fw_esp32s3::heap::add_psram_spill();
+        oximesh_fw_esp32s3::state::log(format_args!(
+            "psram: heap spill region {} KiB",
+            spill / 1024
+        ));
     }
 }
 

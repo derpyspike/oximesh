@@ -42,6 +42,30 @@ pub const ROLLBACK: CommandSpec = CommandSpec {
     run: rollback,
 };
 
+/// `OXIOTA`.
+#[cfg(feature = "radio-ota")]
+pub const OXIOTA: CommandSpec = CommandSpec {
+    names: &["OXIOTA"],
+    usage: "OXIOTA [OFFER [ch]|QUERY [ch]|STOP]",
+    summary: "Updates in checked blocks: status, offer to or ask radio neighbours, stop",
+    category: Category::System,
+    scope: Scope::Any,
+    run: ota,
+};
+
+#[cfg(feature = "radio-ota")]
+fn ota(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    write!(out, "OM OXIOTA: ")?;
+    if !context.radio_ota(invocation.args.trim(), out) {
+        write!(out, "usage: OXIOTA [OFFER [ch]|QUERY [ch]|STOP]")?;
+    }
+    Ok(())
+}
+
 fn wifiota(
     _invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,

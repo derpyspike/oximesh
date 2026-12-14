@@ -89,7 +89,7 @@ mod tests {
     fn short_response_is_one_text_packet() {
         let mut response = Response::new();
         response.line("OM INFO:").unwrap();
-        response.line("!9ab8bde4 [oxi]").unwrap();
+        response.line("!1b2c3de4 [oxi]").unwrap();
 
         let packets: Vec<_> = response_packets(&request(), &response).collect();
         assert_eq!(packets.len(), 1);
@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn channel_command_gets_a_broadcast_reply() {
-        const OURS: u32 = 0x9ab8_bde4;
+        const OURS: u32 = 0x1b2c_3de4;
         let mut packet = request();
         packet.set_from(0).set_to(0xFFFF_FFFF);
         assert_eq!(super::reply_destination(&packet, OURS), 0xFFFF_FFFF);
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn dm_command_gets_a_dm_reply() {
-        const OURS: u32 = 0x9ab8_bde4;
+        const OURS: u32 = 0x1b2c_3de4;
         let mut packet = request();
         packet.set_from(0x1122_3344).set_to(OURS);
         assert_eq!(super::reply_destination(&packet, OURS), 0x1122_3344);

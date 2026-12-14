@@ -822,7 +822,7 @@ mod tests {
     fn node(usb: bool, ble: bool, wifi: bool) -> NodeInfoView<'static> {
         NodeInfoView {
             name: "oximesh",
-            id: "!9ab8bde4",
+            id: "!1b2c3de4",
             channel: "NarrowPlus",
             uptime_s: 1,
             packets_rx: 2,

@@ -9,8 +9,13 @@ Status: runs on hardware (2026-12-02).
 ## Quirks
 
 - Octal PSRAM is brought up at boot (`psram_mode = "octal"`) and holds
-  the node table (C++'s count for the flash size); if it fails, the
-  internal 50/100-node table is used. Untested on hardware so far.
+  the node table (C++'s count for the flash size) and, with
+  `psram-buffers`, the node's larger buffers (traffic stats, MQTT queue,
+  text backlog, packet history). With `nodes-in-psram` the internal table
+  is only a 16-peer fallback for a PSRAM that failed; the buffers then go
+  to the heap. Both features are on since 2026-12-12: they give the main
+  stack about 22.6 KB back (Station G3 release, measured). Untested on
+  hardware so far.
 
 - `max_power = 19`: C++ caps the SX1262 at 19 dBm so the external PA stays
   below saturation. There is no gain table (C++ `TX_GAIN_LORA` 0).

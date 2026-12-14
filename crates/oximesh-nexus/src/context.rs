@@ -32,6 +32,8 @@ pub struct SystemInfo {
     pub short_name: String<8>,
     /// Firmware version string.
     pub firmware_version: &'static str,
+    /// The commit the firmware was built from.
+    pub commit: &'static str,
     /// Hardware model name.
     pub hardware: &'static str,
     /// Fixed board and build facts.
@@ -109,6 +111,8 @@ pub struct BoardInfo {
     pub radio_tcxo: bool,
     /// Build date, `YYYY-MM-DD`.
     pub build_date: &'static str,
+    /// The board's own `HardwareModel` number.
+    pub hw_model: i32,
     /// Optional build features and whether this image has them, for
     /// `COMPILATION`'s `Flags:` (C++ lists its optional Nexus features).
     pub flags: &'static [(bool, &'static str)],
@@ -123,6 +127,7 @@ impl BoardInfo {
         radio: "Unknown",
         radio_tcxo: false,
         build_date: "unknown",
+        hw_model: 0,
         flags: &[],
     };
 }
@@ -454,6 +459,9 @@ pub struct RamInfo {
     pub psram_total: usize,
     /// PSRAM bytes in use.
     pub psram_used: usize,
+    /// Largest block the heap can hand out now and the smallest such value
+    /// since boot, in bytes; `None` where the platform cannot measure it.
+    pub heap_largest: Option<(usize, usize)>,
 }
 
 /// A Station G3 front-end control pin (C++ `G3_DISABLED/OFF/ON`).
@@ -1114,6 +1122,12 @@ pub trait NexusContext {
     /// Sets AUTOFORMAT (RAM; SAVE writes `/oximesh.bin`).
     fn set_autoformat(&mut self, _on: bool) {}
 
+    /// `OXIOTA <args>`: writes the answer; false for unknown arguments.
+    #[cfg(feature = "radio-ota")]
+    fn radio_ota(&mut self, _args: &str, _out: &mut dyn core::fmt::Write) -> bool {
+        false
+    }
+
     /// ESP32 app slots and OTA mode; `None` on boards without them.
     fn ota_status(&self) -> Option<OtaStatus> {
         None
@@ -1486,6 +1500,43 @@ pub trait NexusContext {
     /// The ADVERT intervals changed: restart the schedule.
     fn jencore_advert_schedule_changed(&mut self) {}
 
+    /// MeshCore remote admin of this node (`JC ADMIN`, `JC GUEST`): who
+    /// may log in, and the clients logged in. `None` when it is not built.
+    fn jencore_admin(&self) -> Option<(oximesh_meshcore::admin::Access, u8)> {
+        None
+    }
+
+    /// Stores who may log in (saved at once) and logs every client out.
+    fn set_jencore_admin(&mut self, _access: oximesh_meshcore::admin::Access) {}
+
+    /// The OxiCore room server (`JC ROOM`): its settings, key and counts.
+    /// `None` when it is not built.
+    fn jencore_room(&self) -> Option<oximesh_meshcore::room::View> {
+        None
+    }
+
+    /// Stores the room's settings (saved at once); switching it on makes
+    /// its identity and takes its memory the first time.
+    fn set_jencore_room(
+        &mut self,
+        _settings: oximesh_meshcore::room::Settings,
+    ) -> Result<(), oximesh_meshcore::room::StartError> {
+        Err(oximesh_meshcore::room::StartError::NoMemory)
+    }
+
+    /// A post by the room itself; false while the room is off.
+    fn jencore_room_post(&mut self, _text: &str) -> bool {
+        false
+    }
+
+    /// The room's ADVERT now; false when it was not queued.
+    fn jencore_room_advert(&mut self, _flood: bool) -> bool {
+        false
+    }
+
+    /// Every member out and every post gone.
+    fn jencore_room_reset(&mut self) {}
+
     /// A `JC TRACE`/`PING` is waiting for its answer.
     fn jencore_trace_active(&self) -> bool {
         false
@@ -1668,6 +1719,15 @@ pub trait NexusContext {
         None
     }
 
+    /// `owner.hw_model`: the hardware model our NodeInfo names.
+    fn owner_hw_model(&self) -> i32 {
+        0
+    }
+
+    /// Sets `owner.hw_model` (in our own NodeDB record too) and saves the
+    /// device state.
+    fn set_owner_hw_model(&mut self, _model: i32) {}
+
     /// Battery voltage and channel utilisation of a node (our own
     /// included): `None` when the node is unknown, `Some(None)` without
     /// device metrics.
@@ -1840,6 +1900,7 @@ pub trait NexusContext {
 #[cfg(test)]
 pub(crate) struct TestContext {
     pub system: SystemInfo,
+    pub ram: RamInfo,
     pub lora: LoRaInfo,
     pub tier_actions: Vec<TierRadio, 4>,
     pub zero_hop_auto: crate::zero_hop::AutoMasks,
@@ -1907,6 +1968,13 @@ pub(crate) struct TestContext {
     pub hop_scale: Option<HopScaleView>,
     /// OxiCore state (`JC`).
     pub jencore: Option<JenCoreView>,
+    /// `JC ADMIN`'s access (`None`: not built).
+    pub jencore_admin: Option<oximesh_meshcore::admin::Access>,
+    /// `JC ROOM`'s view (`None`: not built).
+    pub jencore_room: Option<oximesh_meshcore::room::View>,
+    /// The board has no PSRAM for a room.
+    pub jencore_room_no_memory: bool,
+    pub owner_hw_model: i32,
     /// `RSSILOG` ring, newest first.
     pub signal_log: std::vec::Vec<SignalEntry>,
     /// `LCS` counts.
@@ -1921,11 +1989,13 @@ pub(crate) struct TestContext {
 impl Default for TestContext {
     fn default() -> Self {
         Self {
+            ram: RamInfo::default(),
             system: SystemInfo {
-                node_num: 0x9ab8_bde4,
+                node_num: 0x1b2c_3de4,
                 long_name: String::try_from("OxiMesh").expect("name fits"),
                 short_name: String::try_from("oxi").expect("name fits"),
                 firmware_version: "2.8.2-Oxi_7bddacf",
+                commit: "7bddacf",
                 hardware: "HELTEC_V3",
                 board: BoardInfo {
                     env: "heltec-v3",
@@ -1934,6 +2004,7 @@ impl Default for TestContext {
                     radio: "SX1262",
                     radio_tcxo: true,
                     build_date: "2026-11-27",
+                    hw_model: 43,
                     flags: &[(true, "WIFI"), (false, "GPS"), (true, "OXICORE")],
                 },
                 role_id: 0,
@@ -1977,6 +2048,10 @@ impl Default for TestContext {
             ext_storage: false,
             hop_scale: None,
             jencore: None,
+            jencore_admin: None,
+            jencore_room: None,
+            jencore_room_no_memory: false,
+            owner_hw_model: 43,
             signal_log: std::vec::Vec::new(),
             chip_states: None,
             scan_result: ScanStart::Started,
@@ -2024,6 +2099,10 @@ impl NexusContext for TestContext {
 
     fn system(&self) -> SystemInfo {
         self.system.clone()
+    }
+
+    fn ram(&self) -> RamInfo {
+        self.ram
     }
 
     fn ota_status(&self) -> Option<OtaStatus> {
@@ -2129,7 +2208,7 @@ impl NexusContext for TestContext {
     fn node_detail(&self, num: u32) -> Option<NodeDetail> {
         let mut found = None;
         self.visit_nodes(&mut |node| {
-            if node.num == num && num == 0x43dc_d467 {
+            if node.num == num && num == 0x0a1b_2c67 {
                 let mut summary = node.clone();
                 let mut key = [0u8; 32];
                 for (index, byte) in key.iter_mut().enumerate() {
@@ -2153,7 +2232,7 @@ impl NexusContext for TestContext {
     fn visit_nodes(&self, visit: &mut dyn FnMut(&NodeSummary)) {
         let mut nodes: Vec<NodeSummary, 2> = Vec::new();
         let _ = nodes.push(NodeSummary {
-            num: 0x43dc_d467,
+            num: 0x0a1b_2c67,
             short_name: String::try_from("Uxie").expect("name fits"),
             long_name: String::try_from("Uxie Heltec V4").expect("name fits"),
             role: "CLIENT",
@@ -2169,7 +2248,7 @@ impl NexusContext for TestContext {
             xeddsa_signed: false,
         });
         let _ = nodes.push(NodeSummary {
-            num: 0xdead_7cf0,
+            num: 0x2c3d_4ef0,
             short_name: String::try_from("Vulp").expect("name fits"),
             long_name: String::try_from("Vulpix").expect("name fits"),
             role: "CLIENT_MUTE",
@@ -2261,7 +2340,7 @@ impl NexusContext for TestContext {
 
     fn last_rx(&self) -> Option<RxSummary> {
         Some(RxSummary {
-            from: 0x43dc_d467,
+            from: 0x0a1b_2c67,
             portnum: 1,
             rssi_dbm: -80,
             snr_q4: Some(36),
@@ -2450,6 +2529,68 @@ impl NexusContext for TestContext {
         Some(0x1234_5678)
     }
 
+    fn jencore_admin(&self) -> Option<(oximesh_meshcore::admin::Access, u8)> {
+        self.jencore_admin.clone().map(|access| (access, 2))
+    }
+
+    fn set_jencore_admin(&mut self, access: oximesh_meshcore::admin::Access) {
+        self.jencore_admin = Some(access);
+    }
+
+    fn jencore_room(&self) -> Option<oximesh_meshcore::room::View> {
+        self.jencore_room.clone()
+    }
+
+    fn set_jencore_room(
+        &mut self,
+        settings: oximesh_meshcore::room::Settings,
+    ) -> Result<(), oximesh_meshcore::room::StartError> {
+        use oximesh_meshcore::room::StartError;
+        if settings.on && !settings.can_switch_on() {
+            return Err(StartError::NoPassword);
+        }
+        if settings.on && self.jencore_room_no_memory {
+            return Err(StartError::NoMemory);
+        }
+        let view = self.jencore_room.get_or_insert_with(Default::default);
+        if settings.on {
+            view.key = Some([1, 2, 3, 4].repeat(8).try_into().unwrap());
+        }
+        view.settings = settings;
+        Ok(())
+    }
+
+    fn jencore_room_post(&mut self, _text: &str) -> bool {
+        match self.jencore_room.as_mut() {
+            Some(view) if view.settings.on => {
+                view.posts += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn jencore_room_advert(&mut self, _flood: bool) -> bool {
+        self.jencore_room
+            .as_ref()
+            .is_some_and(|view| view.settings.on)
+    }
+
+    fn jencore_room_reset(&mut self) {
+        if let Some(view) = self.jencore_room.as_mut() {
+            view.members = 0;
+            view.posts = 0;
+        }
+    }
+
+    fn owner_hw_model(&self) -> i32 {
+        self.owner_hw_model
+    }
+
+    fn set_owner_hw_model(&mut self, model: i32) {
+        self.owner_hw_model = model;
+    }
+
     fn jencore_advert(&mut self, _flood: bool) -> bool {
         true
     }
@@ -2600,7 +2741,7 @@ impl NexusContext for TestContext {
         hop_start: u8,
         ok_to_mqtt: bool,
     ) -> bool {
-        let known = from == 0x43dc_d467 || from == self.system.node_num;
+        let known = from == 0x0a1b_2c67 || from == self.system.node_num;
         if known {
             let _ = self.sent.push(std::format!(
                 "nodeinfo from={from:08x} ch={channel} hops={hop_limit}/{hop_start} mqtt={ok_to_mqtt}"
@@ -2706,8 +2847,8 @@ impl NexusContext for TestContext {
         create: bool,
     ) -> Option<String<8>> {
         let name = match num {
-            0x43dc_d467 => "Uxie",
-            0xdead_7cf0 => "Vulp",
+            0x0a1b_2c67 => "Uxie",
+            0x2c3d_4ef0 => "Vulp",
             _ if create => "",
             _ => return None,
         };
