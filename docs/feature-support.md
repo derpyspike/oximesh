@@ -42,19 +42,20 @@ as `-spain` (SFNarrow built in, see [`../defaults/README.md`](../defaults/README
 | Vision Master E290, XIAO ESP32S3, CutreTech ESP32-S3 | XModem, MeshBeacon, OxiRNode, room server | — |
 | CutreTech ESP32-S3 LR2021, XIAO ESP32-S3 NiceRF LR2021 | XModem, MeshBeacon, OxiRNode, room server, ADS-B | — |
 | Wio Tracker L1 | contacts on QSPI flash | `-oxicore`, `-oxicore-rnode-all` (without MeshBeacon: flash) |
-| Mesh-Tracker X1 | environment telemetry (SPA06), contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` |
+| Mesh-Tracker X1 | environment telemetry (SPA06), contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` (without the Nexus `HELP` command: flash) |
 | ProMicro NiceRF LR2021 | repeater admin, ADS-B | `-oxicore`, `-oxicore-rnode-all` |
 | ProMicro SX1262 (and no-screen) | repeater admin | `-oxicore`, `-oxicore-rnode-all` |
 | ProMicro TCXO | repeater admin | `-oxicore`, `-oxicore-rnode-all` (without MeshBeacon: flash) |
 | T1000-E, WisMesh Tag, RAK3401 1W | | `-oxicore`, `-oxicore-rnode-all` |
 | XIAO nRF52840 Kit | contacts on QSPI flash | `-oxicore`, `-oxicore-rnode-all` |
+| XIAO nRF52840 NiceRF LR2021 | contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` |
 
 Every image has Meshtastic with NeighborInfo and StatusMessage, and
 OxiCore. Every ESP32-S3 image has Wi-Fi, BLE, the full MeshCore app and
 repeater admin. Every nRF52 image has BLE (S140), crash capture, GPS
 position, external notification, XModem and MeshBeacon (but the
 `-oxicore-rnode-all` images of the Wio L1 and the ProMicro TCXO leave
-MeshBeacon out: flash).
+MeshBeacon out, and the X1's leaves the Nexus `HELP` command out: flash).
 
 The three nRF images of every board, each on top of the one before:
 
@@ -68,6 +69,29 @@ The Heltec V3 has no PSRAM, and its stack is the limit (`cargo xtask
 stack`, 2026-12-12 at `1c86a65`): 7,504 B of margin as released, 3,672 B
 with XModem and MeshBeacon, -4,888 B with OxiRNode. So it carries none of
 the three.
+
+### Leaving Nexus commands out
+
+A build can leave Nexus commands out to save flash, as C++ Nexus'
+`NEXUS_COMMAND_EXCLUDE_*`. The image then answers them as unknown
+commands. What they count keeps being counted; only the command and its
+texts go.
+
+| Feature | Leaves out | Flash saved |
+|---|---|---|
+| `no-cmd-help` | `HELP`, and the help texts of all commands | 8,224 B |
+| `no-cmd-zerohop` | `ZH` | 5,736 B |
+| `no-cmd-netscan` | `NETSCAN` | 296 B |
+| `no-cmd-chs` | `CHANNELSTATS`, `SORTEDCHANNELSTATS` | 2,112 B |
+| `no-cmd-packetstats` | `PACKETSTATS`, `SORTEDPACKETSTATS`, `HOPSTATS`, `HOPMATRIX`, `RSSILOG` | 3,232 B |
+| `no-cmd-relaystats` | `RELAYS`, `SORTEDRELAYSTATS` | 1,880 B |
+| `no-cmd-clientscan` | `CLIENTSCAN` | 432 B |
+| `no-cmd-watch` | `WATCH` | 3,976 B |
+| `no-cmd-noise` | `NOISE`, `FREQSCAN` | 752 B |
+| `thin-mobile` | the first four, as C++ `NEXUS_THIN_MOBILE` | 16,232 B |
+
+The savings are measured on the X1's `-oxicore` image (2026-12-17 at
+`364c352`). Only the X1's `-oxicore-rnode-all` image uses one (`no-cmd-help`).
 
 ### Flash left on nRF
 

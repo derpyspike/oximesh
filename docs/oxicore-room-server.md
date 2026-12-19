@@ -34,7 +34,7 @@ From Nexus:
 | `JC ROOM PW <password>` | The room password (1 to 15 characters): who logs in with it may read and write. `JC ROOM PW` alone clears it. |
 | `JC ROOM OPEN ON` / `OFF` | An open room lets anyone in, whatever password they send. |
 | `JC ROOM ON` / `OFF` | Refused until there is a room password or the room is open. The first `ON` makes the room's key. |
-| `JC ROOM NAME <name>` | The name in its ADVERTs (up to 31 bytes). Default: `<node name> Room`. |
+| `JC ROOM NAME <name>` | The name in its ADVERTs (up to 31 bytes; 29 are sent unless `JC ADVTAG OFF`). Default: `<node name> Room`. |
 | `JC ROOM ADMIN PW [<password>]` | The admin password; without one there are no admin logins. |
 | `JC ROOM POST <text>` | A post by the room itself. |
 | `JC ROOM ADVERT [LOCAL]` | Sends the room's ADVERT now (a flood, or zero-hop with `LOCAL`). |

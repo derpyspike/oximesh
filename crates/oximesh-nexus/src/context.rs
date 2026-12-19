@@ -883,6 +883,8 @@ pub struct I2cDevice {
 /// GPS state for `SENSORS`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GpsStatus {
+    /// Switched off: nothing else is filled in.
+    pub off: bool,
     /// A fix.
     pub lock: bool,
     /// Satellites in use.
@@ -1282,6 +1284,12 @@ pub trait NexusContext {
 
     /// The command was a DM to us (C++ `mp.to == our node`).
     fn request_to_us(&self) -> bool {
+        false
+    }
+
+    /// The command came from this node (C++ `isFromUs`): our own phone's
+    /// broadcast, which runs here too.
+    fn request_from_us(&self) -> bool {
         false
     }
 
@@ -1899,6 +1907,7 @@ pub trait NexusContext {
 
 #[cfg(test)]
 pub(crate) struct TestContext {
+    pub gps: Option<GpsStatus>,
     pub system: SystemInfo,
     pub ram: RamInfo,
     pub lora: LoRaInfo,
@@ -1911,6 +1920,8 @@ pub(crate) struct TestContext {
     pub requester: u32,
     /// `request_to_us`: the command came as a DM.
     pub to_us: bool,
+    /// `request_from_us`: our own broadcast.
+    pub from_us: bool,
     pub sent: Vec<std::string::String, 8>,
     pub tier_radio_ok: bool,
     pub flrc: Option<FlrcSetting>,
@@ -1989,6 +2000,7 @@ pub(crate) struct TestContext {
 impl Default for TestContext {
     fn default() -> Self {
         Self {
+            gps: None,
             ram: RamInfo::default(),
             system: SystemInfo {
                 node_num: 0x1b2c_3de4,
@@ -2037,6 +2049,7 @@ impl Default for TestContext {
             written_slots: Vec::new(),
             requester: 0,
             to_us: false,
+            from_us: false,
             sent: Vec::new(),
             tracing: false,
             trace_pin: None,
@@ -2095,6 +2108,14 @@ impl Default for TestContext {
 impl NexusContext for TestContext {
     fn request_to_us(&self) -> bool {
         self.to_us
+    }
+
+    fn request_from_us(&self) -> bool {
+        self.from_us
+    }
+
+    fn gps_status(&self) -> Option<GpsStatus> {
+        self.gps
     }
 
     fn system(&self) -> SystemInfo {

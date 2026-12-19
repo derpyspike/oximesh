@@ -16,7 +16,7 @@ use crate::response::{floor_char_boundary, Response};
 pub const NODES: CommandSpec = CommandSpec {
     names: &["NODES"],
     usage: "NODES [search]",
-    summary: "List known peer nodes",
+    summary: help_text!("List known peer nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: nodes,
@@ -26,7 +26,7 @@ pub const NODES: CommandSpec = CommandSpec {
 pub const FNODE: CommandSpec = CommandSpec {
     names: &["FNODE"],
     usage: "FNODE <search|!id>",
-    summary: "Full record of matching nodes",
+    summary: help_text!("Full record of matching nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: fnode,
@@ -36,7 +36,7 @@ pub const FNODE: CommandSpec = CommandSpec {
 pub const NODEDB: CommandSpec = CommandSpec {
     names: &["NODEDB", "DB"],
     usage: "NODEDB <!id|short>",
-    summary: "Show one node database record",
+    summary: help_text!("Show one node database record"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: nodedb,
@@ -46,7 +46,7 @@ pub const NODEDB: CommandSpec = CommandSpec {
 pub const DBINFO: CommandSpec = CommandSpec {
     names: &["DBINFO"],
     usage: "DBINFO",
-    summary: "Node database health and counts",
+    summary: help_text!("Node database health and counts"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: dbinfo,
@@ -56,7 +56,7 @@ pub const DBINFO: CommandSpec = CommandSpec {
 pub const NEIGHBORS: CommandSpec = CommandSpec {
     names: &["NEIGHBORS", "DIRECT"],
     usage: "NEIGHBORS",
-    summary: "List nodes heard directly, zero hops away",
+    summary: help_text!("List nodes heard directly, zero hops away"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: neighbors,

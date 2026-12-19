@@ -3,6 +3,8 @@
 //! The switches and the manual mask change the vault in RAM (`SAVE` writes
 //! them); the auto masks are RAM-only, as in C++. The rule itself is in
 //! [`crate::zero_hop`].
+// A command left out of the image leaves its helpers unused.
+#![cfg_attr(feature = "no-cmd-zerohop", allow(dead_code, unused_imports))]
 
 use core::fmt::Write as _;
 
@@ -19,10 +21,11 @@ use crate::response::Response;
 use crate::zero_hop::{self, config, AutoMasks, Mask};
 
 /// `ZH`.
+#[cfg(not(feature = "no-cmd-zerohop"))]
 pub const ZH: CommandSpec = CommandSpec {
     names: &["ZH"],
     usage: "ZH [ON|OFF|POS ON|OFF|TELE ON|OFF|RT ON|OFF|CB ON|OFF|ADD <hex>|DEL <hex>|SYNC|CLEAR [ROUTER|CLIENT]|EXPORT|IMPORT <b64>|LIST|SHORT|PAGED [MANUAL|ROUTER|CLIENT|ALL]|LISTS]",
-    summary: "Zero-Hop: relays whose packets keep their hop limit",
+    summary: help_text!("Zero-Hop: relays whose packets keep their hop limit"),
     category: Category::Routing,
     scope: Scope::Any,
     run: zh,

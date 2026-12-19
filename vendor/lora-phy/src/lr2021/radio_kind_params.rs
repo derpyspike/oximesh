@@ -105,6 +105,11 @@ pub mod irq {
     /// ADS-B receive: whole frames and failed CRCs only. The OOK detector's
     /// preamble flag would wake the host on noise.
     pub const ADSB_RX: u32 = RX_DONE | TIMEOUT | CRC_ERROR;
+    /// FLRC receive: the end of a frame only, as RadioLib routes it
+    /// (`setDioIrqConfig(irqFlags & irqMask)`, LR2021.cpp:1016, with
+    /// Meshtastic's mask RX_DONE). FLRC's preamble detector fires on noise
+    /// many times a second; on the pin it starved the radio loop.
+    pub const FLRC_RX: u32 = RX_DONE | TIMEOUT | CRC_ERROR;
 }
 
 /// SetStandby: RC oscillator (LR2021_commands.h:191)

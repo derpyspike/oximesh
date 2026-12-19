@@ -19,7 +19,7 @@ use crate::response::Response;
 pub const RATELIMIT: CommandSpec = CommandSpec {
     names: &["RATELIMIT", "RL"],
     usage: "RL [<bucket> <pkts/hr>|STATUS]",
-    summary: "Rate limits per bucket (with DROP RL_<bucket>)",
+    summary: help_text!("Rate limits per bucket (with DROP RL_<bucket>)"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: ratelimit,
@@ -29,7 +29,7 @@ pub const RATELIMIT: CommandSpec = CommandSpec {
 pub const RATELIMITSTAT: CommandSpec = CommandSpec {
     names: &["RATELIMITSTAT", "RLS"],
     usage: "RLS",
-    summary: "Rate-limit buckets: tokens and counters",
+    summary: help_text!("Rate-limit buckets: tokens and counters"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: buckets,
@@ -39,7 +39,7 @@ pub const RATELIMITSTAT: CommandSpec = CommandSpec {
 pub const INVALID: CommandSpec = CommandSpec {
     names: &["INVALIDS", "INVALID", "INV", "UNINVALID", "UNINV"],
     usage: "INVALID [NULL|SPAIN|GERMANY|HW|ID]",
-    summary: "Drop implausible positions and NodeInfo",
+    summary: help_text!("Drop implausible positions and NodeInfo"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: invalid,

@@ -202,11 +202,10 @@ pub struct Settings {
 /// What to send now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Send {
-    /// A broadcast on the position channel; `want_replies` on the first.
-    Broadcast {
-        /// Ask the others for theirs (first send after boot).
-        want_replies: bool,
-    },
+    /// A broadcast on the position channel. It never asks for replies
+    /// (Jenny, 2026-12-17): C++ sets `want_response` on the first one after
+    /// boot, and then every node that hears it answers with its position.
+    Broadcast,
 }
 
 /// C++ `PositionModule::runOnce` as a pure state machine.
@@ -214,7 +213,6 @@ pub enum Send {
 pub struct Scheduler {
     last_send_ms: Option<u32>,
     last_sent: Option<(i32, i32)>,
-    sent_once: bool,
     phone_ms: Option<u32>,
 }
 
@@ -254,9 +252,7 @@ impl Scheduler {
             .last_send_ms
             .is_none_or(|last| now.wrapping_sub(last) >= interval);
         if due {
-            return Some(Send::Broadcast {
-                want_replies: !self.sent_once,
-            });
+            return Some(Send::Broadcast);
         }
         if settings.smart {
             let distance = if settings.smart_distance_m == 0 {
@@ -280,9 +276,7 @@ impl Scheduler {
                 .last_send_ms
                 .is_none_or(|last| now.wrapping_sub(last) >= min_ms);
             if moved && waited {
-                return Some(Send::Broadcast {
-                    want_replies: !self.sent_once,
-                });
+                return Some(Send::Broadcast);
             }
         }
         None
@@ -292,7 +286,6 @@ impl Scheduler {
     pub fn sent(&mut self, now: u32, position: (i32, i32)) {
         self.last_send_ms = Some(now);
         self.last_sent = Some(position);
-        self.sent_once = true;
     }
 
     /// C++ `shouldSendPositionToPhone`: our position to the phone once a
@@ -436,19 +429,16 @@ mod tests {
         // No position: nothing. Busy channel: nothing.
         assert_eq!(scheduler.tick(0, None, settings(), true), None);
         assert_eq!(scheduler.tick(0, Some(home), settings(), false), None);
-        // First send asks for replies.
         assert_eq!(
             scheduler.tick(0, Some(home), settings(), true),
-            Some(Send::Broadcast { want_replies: true })
+            Some(Send::Broadcast)
         );
         scheduler.sent(0, home);
         // Not moved within a full-precision cell? At 32 bits there is no
         // cell, so the plain interval applies.
         assert_eq!(
             scheduler.tick(3_600_000, Some(home), settings(), true),
-            Some(Send::Broadcast {
-                want_replies: false
-            })
+            Some(Send::Broadcast)
         );
         // At 13 bits an unchanged position waits for the 6 h 6 min floor.
         let coarse = Settings {

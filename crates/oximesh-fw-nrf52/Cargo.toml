@@ -78,6 +78,17 @@ mcapp-full = ["meshcore-app", "oximesh-node/mcapp-full"]
 no-gpio = ["oximesh-node/no-gpio"]
 # The Nexus `TIER` command (LR2021 boards; set in their board.toml).
 tier = ["oximesh-node/tier"]
+# Nexus commands left out of the image (see oximesh-nexus).
+no-cmd-help = ["oximesh-node/no-cmd-help"]
+no-cmd-zerohop = ["oximesh-node/no-cmd-zerohop"]
+no-cmd-netscan = ["oximesh-node/no-cmd-netscan"]
+no-cmd-chs = ["oximesh-node/no-cmd-chs"]
+no-cmd-packetstats = ["oximesh-node/no-cmd-packetstats"]
+no-cmd-relaystats = ["oximesh-node/no-cmd-relaystats"]
+no-cmd-clientscan = ["oximesh-node/no-cmd-clientscan"]
+no-cmd-watch = ["oximesh-node/no-cmd-watch"]
+no-cmd-noise = ["oximesh-node/no-cmd-noise"]
+thin-mobile = ["oximesh-node/thin-mobile"]
 # XModem file transfer with the phone app (C++ `xmodem.cpp`).
 xmodem = ["oximesh-node/xmodem"]
 # OxiCore/OxiRNode-only builds: see oximesh-node.

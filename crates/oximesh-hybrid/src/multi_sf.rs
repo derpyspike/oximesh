@@ -172,6 +172,27 @@ pub fn carries(tier_protocol: u8, wanted: u8) -> bool {
         || (tier_protocol == TRIPLESHARED && matches!(wanted, MESHTASTIC | RNODE | MESHCORE))
 }
 
+/// The hybrid word (0x12's first sync symbol, 0x2B's second): one detector
+/// hears both networks. Receive only.
+pub const HYBRID_SYNCWORD: u8 = 0x1B;
+/// RNode's and MeshCore's sync word.
+pub const JENCORE_SYNCWORD: u8 = 0x12;
+
+/// `tierTxSyncword`: the sync word `wanted` is sent with on a tier whose
+/// detector listens on `tier_sync`. A 0x12 or 0x2B receiver drops a 0x1B
+/// frame, so on the hybrid word each protocol keeps its own:
+/// `meshtastic_sync` (0x2B or the operator's override) for Meshtastic, 0x12
+/// for RNode and MeshCore. Any other word is sent as configured.
+pub fn tx_syncword(tier_sync: u8, wanted: u8, meshtastic_sync: u8) -> u8 {
+    if tier_sync != HYBRID_SYNCWORD {
+        tier_sync
+    } else if wanted == protocol::MESHTASTIC {
+        meshtastic_sync
+    } else {
+        JENCORE_SYNCWORD
+    }
+}
+
 /// `isSharedTier`: one detector carries several protocols, told apart by
 /// frame content.
 pub fn is_shared(tier_protocol: u8) -> bool {
@@ -695,6 +716,29 @@ mod tests {
         );
         cfg.enabled = 0;
         assert_eq!(validate(&cfg, 5, 62.5), Ok(()));
+    }
+
+    #[test]
+    fn the_hybrid_word_is_never_sent() {
+        // Catalonia's SF7 listens on 0x1B; each protocol goes out on its own.
+        let sf7 = CATALONIA.config.side[1].syncword;
+        assert_eq!(sf7, HYBRID_SYNCWORD);
+        assert_eq!(tx_syncword(sf7, protocol::MESHCORE, 0x2B), 0x12);
+        assert_eq!(tx_syncword(sf7, protocol::RNODE, 0x2B), 0x12);
+        assert_eq!(tx_syncword(sf7, protocol::MESHTASTIC, 0x2B), 0x2B);
+        // SETSYNCWORD: the operator's Meshtastic word.
+        assert_eq!(tx_syncword(sf7, protocol::MESHTASTIC, 0x34), 0x34);
+        // Any other tier word is sent as configured.
+        let madrid = MADRID.config;
+        assert_eq!(
+            tx_syncword(madrid.main_syncword, protocol::RNODE, 0x2B),
+            0x12
+        );
+        assert_eq!(
+            tx_syncword(madrid.side[1].syncword, protocol::MESHTASTIC, 0x34),
+            0x2B
+        );
+        assert_eq!(tx_syncword(0x12, protocol::MESHTASTIC, 0x2B), 0x12);
     }
 
     #[test]

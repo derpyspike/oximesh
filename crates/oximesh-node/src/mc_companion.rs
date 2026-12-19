@@ -2018,17 +2018,24 @@ fn utf8_prefix(bytes: &[u8]) -> &str {
     }
 }
 
-/// `SET_ADVERT_NAME`: the Meshtastic long name (shared), saved and sent.
+/// `SET_ADVERT_NAME`: OxiCore's own name, as `JC NAME <name>` (Jenny,
+/// 2026-12-14; the Meshtastic long name is left alone). A name longer than
+/// the policy holds is cut at a character.
 fn set_name(name: &[u8]) -> Frame {
+    use oximesh_meshcore::policy::{FEATURE_NAME_SET, NAME_LEN};
     let name = oximesh_meshcore_companion::name_from::<39>(name);
     if name.is_empty() {
         return reply::err(code::ERR_CODE_ILLEGAL_ARG);
     }
-    let mut owner = state::our_user();
-    owner.set_long_name(heapless::String::try_from(name.as_str()).unwrap_or_default());
-    state::set_owner(owner);
-    state::request_save(state::SaveRequest::Device);
-    let _ = state::RADIO_COMMANDS.try_send(state::RadioCommand::SendNodeInfo);
+    let mut len = name.len().min(NAME_LEN - 1);
+    while !name.is_char_boundary(len) {
+        len -= 1;
+    }
+    crate::jencore::update_policy(|policy| {
+        policy.name = [0; NAME_LEN];
+        policy.name[..len].copy_from_slice(&name.as_bytes()[..len]);
+        policy.set(FEATURE_NAME_SET, true);
+    });
     reply::ok()
 }
 
@@ -2728,6 +2735,18 @@ mod tests {
             handle(&latlon).frame.as_slice(),
             &[1, code::ERR_CODE_ILLEGAL_ARG]
         );
+
+        // SET_ADVERT_NAME: OxiCore's name; the Meshtastic one stays.
+        let owner = state::our_user().long_name;
+        let mut frame = heapless::Vec::<u8, 48>::new();
+        frame.push(code::CMD_SET_ADVERT_NAME).unwrap();
+        frame.extend_from_slice("Oxi ✨ app".as_bytes()).unwrap();
+        assert_eq!(handle(&frame).frame.as_slice(), &[0]);
+        assert_eq!(crate::jencore::advert_name().as_str(), "Oxi ✨ app");
+        assert_eq!(state::our_user().long_name, owner);
+        crate::jencore::update_policy(|policy| {
+            policy.set(oximesh_meshcore::policy::FEATURE_NAME_SET, false)
+        });
 
         // SET_DEVICE_PIN: the Meshtastic PIN; 0 is the default again.
         let pin = |pin: u32| {

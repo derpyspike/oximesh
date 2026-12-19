@@ -1,5 +1,6 @@
-//! FLRC framing, as C++ Nexus sends it (`LR20x0Interface.cpp`
-//! `startTransmitFrame`/`readFrame`, constants in `LR20x0Interface.h`).
+//! FLRC framing, after C++ Nexus (`LR20x0Interface.cpp`
+//! `startTransmitFrame`/`readFrame`, constants in `LR20x0Interface.h`),
+//! with longer frames.
 //!
 //! An FLRC frame holds at most [`MAX_FRAME`] bytes. Byte 0 is a header:
 //! `0x00` for a whole packet, otherwise
@@ -7,8 +8,12 @@
 //! is cut into equal shares, so no fragment falls under FLRC's 6-byte
 //! minimum, and the fragments go out [`GAP_MS`] apart.
 
-/// Largest FLRC frame, header included (C++ `FLRC_MAX_FRAME`).
-pub const MAX_FRAME: usize = 127;
+/// Largest FLRC frame, header included. C++ `FLRC_MAX_FRAME` is 127, the
+/// SX1280's limit; the LR2021 takes 511 and buffers 256 (datasheet 18.2,
+/// 6.1.1), and lora-phy passes lengths as a byte: 255, so every packet up
+/// to 254 bytes goes whole (Jenny, 2026-12-19: no SX1280 compatibility).
+/// C++ Nexus drops frames over 127 bytes until it does the same.
+pub const MAX_FRAME: usize = 255;
 /// Pause between the fragments of one packet (C++ `FRAG_GAP_MSEC`).
 pub const GAP_MS: u32 = 10;
 /// Largest packet the fragments rebuild (C++ `sizeof(RadioBuffer)`).
@@ -156,13 +161,13 @@ mod tests {
     }
 
     #[test]
-    fn counts_follow_cpp() {
+    fn counts_follow_cpp_with_longer_frames() {
         assert_eq!(fragment_count(1), 1);
         assert_eq!(fragment_count(126), 1);
-        assert_eq!(fragment_count(127), 2);
-        assert_eq!(fragment_count(252), 2);
-        assert_eq!(fragment_count(253), 3);
-        assert_eq!(fragment_count(255), 3);
+        assert_eq!(fragment_count(127), 1);
+        assert_eq!(fragment_count(254), 1);
+        assert_eq!(fragment_count(255), 2);
+        assert_eq!(fragment_count(256), 2);
     }
 
     #[test]
@@ -172,42 +177,51 @@ mod tests {
 
     #[test]
     fn a_long_packet_goes_in_equal_shares() {
-        let packet: Vec<u8> = (0..=254).collect();
+        let packet: Vec<u8> = (0..256).map(|i| i as u8).collect();
         let out = frames(&packet, 3);
-        // 255 bytes in 3 shares of 85: header 1 | index | count-1 = 2 | tag 3
-        assert_eq!(out.len(), 3);
-        assert_eq!(out[0][0], 0x80 | 2 << 3 | 3);
-        assert_eq!(out[1][0], 0x80 | 1 << 5 | 2 << 3 | 3);
-        assert_eq!(out[2][0], 0x80 | 2 << 5 | 2 << 3 | 3);
-        assert!(out.iter().all(|frame| frame.len() == 86));
+        // 256 bytes in 2 shares of 128: header 1 | index | count-1 = 1 | tag 3
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0][0], 0x80 | 1 << 3 | 3);
+        assert_eq!(out[1][0], 0x80 | 1 << 5 | 1 << 3 | 3);
+        assert!(out.iter().all(|frame| frame.len() == 129));
 
         let mut rx = Reassembly::default();
         assert_eq!(rx.push(&out[0]), Received::Partial);
-        assert_eq!(rx.push(&out[1]), Received::Partial);
-        assert_eq!(rx.push(&out[2]), Received::Packet(255));
-        assert_eq!(rx.packet(255), &packet[..]);
+        assert_eq!(rx.push(&out[1]), Received::Packet(256));
+        assert_eq!(rx.packet(256), &packet[..]);
+        // 254 bytes go whole, in one full frame
+        let packet: Vec<u8> = (0..254).map(|i| i as u8).collect();
+        let out = frames(&packet, 3);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].len(), MAX_FRAME);
+        assert_eq!(rx.push(&out[0]), Received::Packet(254));
+        // a C++ fragment pair (127-byte frames) still rebuilds
+        let packet: Vec<u8> = (0..200).map(|i| i as u8).collect();
+        let mut first = std::vec![0x80 | 1 << 3 | 5];
+        first.extend_from_slice(&packet[..100]);
+        let mut second = std::vec![0x80 | 1 << 5 | 1 << 3 | 5];
+        second.extend_from_slice(&packet[100..]);
+        assert_eq!(rx.push(&first), Received::Partial);
+        assert_eq!(rx.push(&second), Received::Packet(200));
+        assert_eq!(rx.packet(200), &packet[..]);
     }
 
     #[test]
     fn the_last_share_can_be_shorter() {
-        // 130 bytes: 2 fragments of 65
-        let packet: Vec<u8> = (0..130).map(|i| i as u8).collect();
+        // 255 bytes: 128, 127
+        let packet: Vec<u8> = (0..255).map(|i| i as u8).collect();
         let out = frames(&packet, 0);
-        assert_eq!(out.iter().map(Vec::len).collect::<Vec<_>>(), [66, 66]);
-        // 253 bytes: 85, 85, 83
-        let packet: Vec<u8> = (0..253).map(|i| i as u8).collect();
-        let out = frames(&packet, 0);
-        assert_eq!(out.iter().map(Vec::len).collect::<Vec<_>>(), [86, 86, 84]);
+        assert_eq!(out.iter().map(Vec::len).collect::<Vec<_>>(), [129, 128]);
         let mut rx = Reassembly::default();
         out.iter().for_each(|frame| {
             rx.push(frame);
         });
-        assert_eq!(rx.packet(253), &packet[..]);
+        assert_eq!(rx.packet(255), &packet[..]);
     }
 
     #[test]
     fn a_lost_or_foreign_fragment_drops_the_packet() {
-        let packet: Vec<u8> = (0..200).map(|i| i as u8).collect();
+        let packet: Vec<u8> = (0..256).map(|i| i as u8).collect();
         let a = frames(&packet, 1);
         let b = frames(&packet, 2);
         let mut rx = Reassembly::default();
@@ -222,7 +236,7 @@ mod tests {
         assert_eq!(rx.push(&[0, 9, 9]), Received::Packet(2));
         // a fresh start works
         assert_eq!(rx.push(&b[0]), Received::Partial);
-        assert_eq!(rx.push(&b[1]), Received::Packet(200));
+        assert_eq!(rx.push(&b[1]), Received::Packet(256));
         assert_eq!(rx.push(&[0x80]), Received::Invalid);
         assert_eq!(rx.push(&[0; MAX_FRAME + 1]), Received::Invalid);
     }

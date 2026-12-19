@@ -29,7 +29,7 @@ const ON: u64 = 0x1;
 pub const G3: CommandSpec = CommandSpec {
     names: &["G3", "FRONTEND"],
     usage: "G3 [STATUS|REINIT|PA ON|OFF|LNA ON|OFF|BYPASS]",
-    summary: "Station G3 PA and LNA control",
+    summary: help_text!("Station G3 PA and LNA control"),
     category: Category::Radio,
     scope: Scope::Any,
     run: g3,

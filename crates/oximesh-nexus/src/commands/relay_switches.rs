@@ -18,7 +18,7 @@ use crate::response::Response;
 pub const CLIENTALWAYS: CommandSpec = CommandSpec {
     names: &["CLIENTALWAYS"],
     usage: "CLIENTALWAYS [ON|OFF]",
-    summary: "Never cancel a relay when another node relays first (router behaviour)",
+    summary: help_text!("Never cancel a relay when another node relays first (router behaviour)"),
     category: Category::Routing,
     scope: Scope::Any,
     run: client_always,
@@ -28,7 +28,7 @@ pub const CLIENTALWAYS: CommandSpec = CommandSpec {
 pub const BASETEXTS: CommandSpec = CommandSpec {
     names: &["BASETEXTS"],
     usage: "BASETEXTS [ON|OFF]",
-    summary: "Never cancel the relay of a text message",
+    summary: help_text!("Never cancel the relay of a text message"),
     category: Category::Routing,
     scope: Scope::Any,
     run: base_texts,
@@ -38,7 +38,7 @@ pub const BASETEXTS: CommandSpec = CommandSpec {
 pub const SETREBROADCAST: CommandSpec = CommandSpec {
     names: &["SETREBROADCAST", "REBROADCAST"],
     usage: "SETREBROADCAST <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|0-5>",
-    summary: "Show or set the rebroadcast mode",
+    summary: help_text!("Show or set the rebroadcast mode"),
     category: Category::Routing,
     scope: Scope::Any,
     run: set_rebroadcast,

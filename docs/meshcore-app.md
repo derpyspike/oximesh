@@ -35,7 +35,8 @@ agreed with Jenny on 2026-12-01.
 | Channels | The app's own list (8 slots, `Public` preset in slot 0), saved in `/prefs/meshcore_app_channels.bin`; not the `JC:` channels |
 | Received channel texts | The Meshtastic app gets a channel's texts when it is a `JC:` channel; the MeshCore app when it is in the app's list (offline queue of 16, upstream's eviction, `MSG_WAITING` push). A secret in both lists: both apps. Only in the app's list: the MeshCore app alone |
 | Received direct texts | Both apps |
-| Name, BLE PIN | The Meshtastic ones (`SET_ADVERT_NAME` sets the long name) |
+| Name | OxiCore's own: `SET_ADVERT_NAME` sets it as `JC NAME <name>` does (31 bytes; the adverts show the first 29, 21 with a position, or 31 and 23 with `JC ADVTAG OFF`); without one the Meshtastic long name is shown |
+| BLE PIN | The Meshtastic one |
 | Key | OxiCore's; `EXPORT_PRIVATE_KEY` gives the 64-byte orlp form |
 | `SET_RADIO_PARAMS`, `SET_RADIO_TX_POWER` | Without TIER: the node's LoRa config, staged and applied 5 s later. With TIER: only the SF, as a choice between the tiers that carry MeshCore (RAM only); the rest is ignored |
 | Unknown or not-yet-done commands | `ERR_CODE_UNSUPPORTED_CMD`: the app always gets an answer |
@@ -100,7 +101,7 @@ Done:
 | 3 | `SEND_CHANNEL_TXT_MSG` | on the app's channels, as `"<advert name>: text"` |
 | 10 | `SYNC_NEXT_MESSAGE` | |
 | 7 | `SEND_SELF_ADVERT` | |
-| 8 | `SET_ADVERT_NAME` | |
+| 8 | `SET_ADVERT_NAME` | OxiCore's name (`JC NAME`), not the Meshtastic long name |
 | 11, 12 | `SET_RADIO_PARAMS`, `SET_RADIO_TX_POWER` | see Design |
 | 17 | `EXPORT_CONTACT` | ourselves, or a contact: its last ADVERT (kept in RAM, one per contact, and saved in the contacts file), as a flood with no path |
 | 16 | `SHARE_CONTACT` | that ADVERT sent zero-hop (transport codes 0, as upstream); `TABLE_FULL` when none is kept |

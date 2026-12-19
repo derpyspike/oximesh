@@ -180,6 +180,9 @@ struct QueuedFrame {
     /// The last frame of a packet from the RNode host: the host gets its
     /// `READY` once this frame has left the queue.
     rnode_ready: bool,
+    /// An IP modem frame: counted in `ip_modem::IN_FLIGHT` until it leaves.
+    #[cfg(feature = "ip-modem")]
+    ip: bool,
 }
 
 impl QueuedFrame {
@@ -198,6 +201,8 @@ impl QueuedFrame {
             late: false,
             rnode: false,
             rnode_ready: false,
+            #[cfg(feature = "ip-modem")]
+            ip: false,
         }
     }
 
@@ -295,6 +300,27 @@ impl TxQueue {
         entry.rnode = true;
         entry.rnode_ready = ready;
         self.insert(entry)
+    }
+
+    /// Queues an IP modem frame on `link`, like any frame of ours but not
+    /// Meshtastic (no key, no SPLIT copy, no history).
+    #[cfg(feature = "ip-modem")]
+    fn push_ip(&mut self, frame: &[u8], link: LinkConfig) -> bool {
+        let Ok(frame) = heapless::Vec::from_slice(frame) else {
+            return false;
+        };
+        let mut entry = QueuedFrame::new(frame, TxSource::Local, relay::priority::DEFAULT);
+        entry.key = None;
+        entry.from_us = true;
+        entry.link = Some(link);
+        entry.ip = true;
+        self.insert(entry)
+    }
+
+    /// IP modem frames still queued.
+    #[cfg(feature = "ip-modem")]
+    fn ip_waiting(&self) -> usize {
+        self.entries.iter().filter(|queued| queued.ip).count()
     }
 
     /// Host packets whose last frame is still queued.
@@ -515,6 +541,12 @@ fn retry_interval_ms(frame_len: usize) -> u32 {
     2 * airtime + slots * airtime::slot_time_ms(&link) + processing
 }
 
+/// How long the FLRC receiver listens before each of our sends: two frames
+/// of the largest size.
+fn flrc_listen_ms(link: &LinkConfig) -> u32 {
+    2 * crate::flrc::packet_time_ms(crate::flrc::MAX_FRAME - 1, link)
+}
+
 /// C++ `getTxDelayMsec` / `getTxDelayMsecWeighted`.
 fn channel_access_delay_ms(source: TxSource) -> u32 {
     match source {
@@ -669,6 +701,11 @@ pub static RADIO_REINITS: AtomicU32 = AtomicU32::new(0);
 /// Receive interrupts within one second without a frame before the chip
 /// counts as stuck (a frame takes 2-3: preamble, header, done).
 const MAX_IDLE_WAKES: u32 = 64;
+
+/// The radio loop's tick (staged settings, modules, our sends) runs at
+/// least this often, however busy the interrupt line is: the longest
+/// `wait` the loop otherwise sleeps.
+const TICK_MAX_MS: u32 = 500;
 
 /// A receiver that would not arm is tried again after this long.
 const RX_RETRY_MS: u32 = 1_000;
@@ -1103,11 +1140,17 @@ where
     // JenCore busy-channel backoff in progress (C++ relay thread interval).
     let mut core_retry_at: Option<u32> = None;
     let mut rnode_waiting = 0usize;
+    #[cfg(feature = "ip-modem")]
+    let mut ip_waiting = 0usize;
     // When to try arming a receiver that would not arm again.
     let mut rx_retry_at: Option<u32> = None;
+    // When the receiver was last armed (FLRC listen window).
+    let mut rx_armed_at = now_millis();
     // Receive interrupts within a second that brought no frame or error.
     let mut idle_wakes = 0u32;
     let mut idle_wake_start = oximesh_time::Millis::ZERO;
+    // When the tick last ran: see TICK_MAX_MS.
+    let mut last_tick = now_millis();
 
     loop {
         // Every turn gives the other tasks (USB, BLE, storage) the CPU: a pin
@@ -1122,6 +1165,13 @@ where
             crate::rnode::transmitted();
         }
         rnode_waiting = waiting;
+        // IP frames that left likewise free the TCP server to read on.
+        #[cfg(feature = "ip-modem")]
+        {
+            let waiting = queue.ip_waiting();
+            crate::ip_modem::left_queue(ip_waiting.saturating_sub(waiting));
+            ip_waiting = waiting;
+        }
         crate::rnode::retry_reload();
         arm_front_due(&mut queue, now);
         TX_QUEUED.store(queue.len() as u8, Ordering::Relaxed);
@@ -1165,6 +1215,7 @@ where
             if rx_retry_at.is_none_or(|at| now_ms.wrapping_sub(at) < 0x8000_0000) {
                 let rx = crate::tier_radio::rx_link(state::link_config());
                 rx_retry_at = if arm_receiver(&mut radio, &rx).await {
+                    rx_armed_at = now_millis();
                     None
                 } else {
                     Some(now_ms.wrapping_add(RX_RETRY_MS))
@@ -1193,13 +1244,23 @@ where
         let host_tx = core::future::pending::<crate::rnode::Packet>();
 
         crate::breadcrumb::mark(crate::breadcrumb::Spot::RadioWait);
-        let event = select4(
-            irq,
-            RADIO_COMMANDS.receive(),
-            Timer::after(Duration::from_millis(wait)),
-            host_tx,
-        )
-        .await;
+        // The timer is new every turn, so interrupts closer together than
+        // `wait` would keep it from ever firing (an FLRC preamble storm did:
+        // no staged SETLORA/SETFLRC, no sends). An overdue tick runs now.
+        let event = if now_millis().has_elapsed(last_tick, TICK_MAX_MS) {
+            // Never polled: their borrow of the radio ends here.
+            drop(irq);
+            drop(host_tx);
+            Either4::Third(())
+        } else {
+            select4(
+                irq,
+                RADIO_COMMANDS.receive(),
+                Timer::after(Duration::from_millis(wait)),
+                host_tx,
+            )
+            .await
+        };
         match &event {
             Either4::First(Ok(())) => crate::breadcrumb::mark(crate::breadcrumb::Spot::RadioRx),
             Either4::Second(_) => crate::breadcrumb::mark(crate::breadcrumb::Spot::RadioCommand),
@@ -1288,6 +1349,17 @@ where
             }
             Either4::Second(RadioCommand::MqttDownlink(frame)) => {
                 handle_mqtt_frame(&frame, &mut pending, &mut queue, modules);
+            }
+            #[cfg(feature = "ip-modem")]
+            Either4::Second(RadioCommand::IpTx(frame)) => {
+                // Counted where it can be told apart from frames leaving.
+                if queue.push_ip(&frame, ip_link()) {
+                    ip_waiting += 1;
+                    crate::ip_modem::SENT.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    crate::ip_modem::left_queue(1);
+                    crate::ip_modem::DROPPED.fetch_add(1, Ordering::Relaxed);
+                }
             }
             Either4::Second(RadioCommand::RNodeTx(payload)) => {
                 // C++ `sendReticulumPayload`: as from the RNode host, while
@@ -1382,6 +1454,7 @@ where
             }
             Either4::Third(()) => {
                 crate::breadcrumb::mark(crate::breadcrumb::Spot::RadioTick);
+                last_tick = now_millis();
                 if crate::MESHTASTIC {
                     modules.tick(state::now_ms());
                 }
@@ -1490,6 +1563,19 @@ where
                 }
                 // Meshtastic frames go out on our word; we listen on `rx`.
                 let rx = crate::tier_radio::rx_link(link);
+                // FLRC has no CAD that hands a send over to RX: the receiver
+                // listens for two whole frames before our next one, or a
+                // node sending back to back hears nothing (0 of 12 frames
+                // while bursting, 2026-12-19).
+                if crate::flrc::is_flrc(&link) {
+                    let listen = flrc_listen_ms(&link);
+                    if !now.has_elapsed(rx_armed_at, listen) {
+                        if let Some(front) = queue.front_mut() {
+                            front.due = Some(rx_armed_at.wrapping_add(listen));
+                        }
+                        continue;
+                    }
+                }
                 if preamble_hold.active(now, &link) && !preamble_hold.peekable(now, &link) {
                     let wait = preamble_hold.delay_to_peekable_ms(now, &link).max(1);
                     if let Some(front) = queue.front_mut() {
@@ -1691,6 +1777,23 @@ fn send_rnode(packet: &[u8], from_host: bool, queue: &mut TxQueue) {
     });
 }
 
+/// The link IP modem frames go out on: OxiRNode's (the RNode tier with
+/// TIER on, else sync word 0x12), where Meshtastic nodes do not hear them;
+/// FLRC keeps its own word.
+#[cfg(feature = "ip-modem")]
+fn ip_link() -> LinkConfig {
+    let link = state::link_config();
+    crate::tier_radio::raw_link(link, oximesh_hybrid::multi_sf::protocol::RNODE).unwrap_or_else(
+        || {
+            let mut link = link;
+            if !crate::flrc::is_flrc(&link) {
+                link.sync_word = oximesh_radio::SyncWord::Lora(oximesh_rnode::ota::SYNC_WORD);
+            }
+            link
+        },
+    )
+}
+
 /// Dispatches one classified frame to its persona.
 ///
 /// Meshtastic queues its replies itself, so it is called directly: the
@@ -1742,6 +1845,11 @@ fn dispatch_persona(
     if state::region_unset() {
         airtime::log_rx(airtime_ms, 0);
         logln!("radio: rx dropped, region unset");
+        return true;
+    }
+    // An IP frame, on whatever detector it came: the IP modem's client.
+    #[cfg(feature = "ip-modem")]
+    if crate::ip_modem::received(frame) {
         return true;
     }
     let meshtastic =
@@ -2111,17 +2219,17 @@ pub async fn position_task() {
             continue;
         };
         let util_ok = airtime::channel_util_allows(!tracker);
-        let Some(crate::position::Send::Broadcast { want_replies }) =
-            scheduler.tick(now, Some(point), settings, util_ok)
-        else {
+        if scheduler
+            .tick(now, Some(point), settings, util_ok)
+            .is_none()
+        {
             continue;
-        };
+        }
         let mut data = Data::default();
         if encode_position(&position, &mut data).is_err() {
             continue;
         }
         crate::position::cut_data(&mut data, settings.precision);
-        data.want_response = want_replies && role != Role::Tracker;
         if RADIO_COMMANDS
             .try_send(RadioCommand::SendOnChannel(data, channel as u8))
             .is_ok()
@@ -2358,6 +2466,18 @@ fn handle_mqtt_frame(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Which protocol a frame handed to [`handle_received`] carries. One from
+/// MQTT is Meshtastic; so is one on FLRC, which `dispatch_persona` hands on
+/// only after JenCore and OxiRNode passed it up (FLRC has one sync word for
+/// all three, so the LoRa sync word check would drop every FLRC frame).
+fn received_protocol(info: &oximesh_radio::RxInfo, frame: &[u8]) -> Protocol {
+    if rx_from_mqtt() || matches!(info.sync_word, oximesh_radio::SyncWord::Flrc(_)) {
+        Protocol::Meshtastic
+    } else {
+        oximesh_hybrid::Classifier::new().classify(info, frame)
+    }
+}
+
 fn handle_received(
     info: &oximesh_radio::RxInfo,
     frame: &[u8],
@@ -2373,11 +2493,7 @@ fn handle_received(
             .borrow(cs)
             .set((rssi_dbm, snr_q4, info.frequency_error_hz, info.coding_rate))
     });
-    let protocol = if rx_from_mqtt() {
-        Protocol::Meshtastic
-    } else {
-        oximesh_hybrid::Classifier::new().classify(info, frame)
-    };
+    let protocol = received_protocol(info, frame);
     if protocol != Protocol::Meshtastic {
         logln!(
             "rx: {:?} frame len={} sync=0x{:04X} (persona not active yet)",
@@ -4051,6 +4167,9 @@ fn send_local_packet(
     }
 
     let mut data = data;
+    if !injected {
+        pin_sf_prefixed_text(&mut data, id);
+    }
     // Our own position as the phone sent it (the node keeps it whole), then
     // cut to the channel's precision for the air (C++ `Router::send`).
     let own_position = (data.portnum == PortNum::PositionApp)
@@ -4877,6 +4996,66 @@ fn broadcast_rate_limited(target: &oximesh_nexus::Target<'_>) -> bool {
 /// still applies; replies go out on the mesh and to the phone, as for a
 /// command heard over the air. `-local` never gets here (the phone
 /// service answers it), and a targeted command runs only when it names us.
+/// `/sf <5-12> <text>` typed in the phone app (Jenny, 2026-12-19): the
+/// prefix comes off and the text goes out at that SF, like `TEXTSF`, with
+/// the sync word and power of the Meshtastic tier on it. Anything else, an
+/// SF out of range or no text included, goes out as typed.
+fn pin_sf_prefixed_text(data: &mut Data, id: u32) {
+    if data.portnum != PortNum::TextMessageApp {
+        return;
+    }
+    let Some((sf, start)) = sf_prefix(&data.payload) else {
+        return;
+    };
+    let text_len = data.payload.len() - start;
+    data.payload.copy_within(start.., 0);
+    data.payload.truncate(text_len);
+    let (heard, pin) = oximesh_nexus::commands::trace::meshtastic_tx_for_sf(
+        &crate::tier_radio::tier_config(),
+        crate::tier_radio::home_sf(),
+        sf,
+    );
+    crate::split_tx::pin(id, pin);
+    if heard {
+        logln!("phone: text 0x{id:08X} goes out at SF{sf}");
+    } else {
+        logln!(
+            "phone: text 0x{id:08X} goes out at SF{sf}, no Meshtastic tier there: main syncword"
+        );
+    }
+}
+
+/// The SF of a `/sf <5-12> <text>` message (`/SF` too) and where its text
+/// starts.
+fn sf_prefix(payload: &[u8]) -> Option<(u8, usize)> {
+    if !payload
+        .get(..4)
+        .is_some_and(|head| head.eq_ignore_ascii_case(b"/sf "))
+    {
+        return None;
+    }
+    let digits = payload[4..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits == 0 || digits > 2 {
+        return None;
+    }
+    let sf = payload[4..4 + digits]
+        .iter()
+        .fold(0u8, |sf, digit| sf * 10 + (digit - b'0'));
+    if !(5..=12).contains(&sf) || payload.get(4 + digits) != Some(&b' ') {
+        return None;
+    }
+    let start = 5 + digits;
+    let text = payload.len() - start;
+    let spaces = payload[start..]
+        .iter()
+        .take_while(|&&byte| byte == b' ')
+        .count();
+    (spaces < text).then_some((sf, start + spaces))
+}
+
 fn run_own_command(
     queue: &mut TxQueue,
     header: &PacketHeader,
@@ -5249,6 +5428,35 @@ mod tests {
     }
 
     #[test]
+    fn a_meshtastic_frame_on_flrc_is_meshtastic() {
+        // Heard 2026-12-19: Cherubi received Delcatty's FLRC texts and the
+        // LoRa sync word check dropped each one.
+        let mut info = oximesh_radio::RxInfo {
+            len: 10,
+            rssi_dbm: -60,
+            snr_q4: None,
+            frequency_error_hz: None,
+            coding_rate: None,
+            bitrate_bps: Some(1_300_000),
+            sync_word: oximesh_radio::SyncWord::Flrc(0x2D4B_D493),
+            frequency_hz: 872_000_000,
+            spreading_factor: None,
+            detector: 0,
+        };
+        let frame = [0u8; 20];
+        assert_eq!(
+            super::received_protocol(&info, &frame),
+            super::Protocol::Meshtastic
+        );
+        // LoRa still goes by its sync word.
+        info.sync_word = oximesh_radio::SyncWord::Lora(0x0000);
+        assert_eq!(
+            super::received_protocol(&info, &frame),
+            super::Protocol::Unknown
+        );
+    }
+
+    #[test]
     fn a_frame_from_a_side_detector_is_timed_and_tagged_at_its_sf() {
         // What RxInfo says wins over the link: an SF9 side frame on an SF5
         // link is SF9 (C++ `timingSf` / `rxSfTierFor`).
@@ -5331,6 +5539,41 @@ mod tests {
         let mut pending = super::PendingAcks::new();
         super::send_local_packet(packet, false, &mut pending, &mut queue).unwrap();
         queue.len()
+    }
+
+    #[test]
+    fn sf_prefix_takes_an_sf_from_5_to_12_and_needs_text() {
+        assert_eq!(super::sf_prefix(b"/sf 6 Hola"), Some((6, 6)));
+        assert_eq!(super::sf_prefix(b"/SF 12  Hola"), Some((12, 8)));
+        for typed in [
+            &b"/sf 4 Hola"[..],
+            b"/sf 13 Hola",
+            b"/sf 009 Hola",
+            b"/sf x Hola",
+            b"/sf 9",
+            b"/sf 9   ",
+            b"/sf 9Hola",
+            b"/sfx 9 Hola",
+            b"Hola /sf 9 x",
+        ] {
+            assert_eq!(super::sf_prefix(typed), None, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_phone_text_with_sf_prefix_goes_out_pinned_without_it() {
+        use oximesh_proto::meshtastic::{Data, PortNum};
+        let mut data = Data::default();
+        data.set_portnum(PortNum::TextMessageApp);
+        data.set_payload(heapless::Vec::from_slice(b"/sf 9 Hola").unwrap());
+        super::pin_sf_prefixed_text(&mut data, 0x5F00_0001);
+        assert_eq!(data.payload.as_slice(), b"Hola");
+        assert!(crate::split_tx::is_pinned(0x5F00_0001));
+
+        data.set_payload(heapless::Vec::from_slice(b"/sf 4 Hola").unwrap());
+        super::pin_sf_prefixed_text(&mut data, 0x5F00_0002);
+        assert_eq!(data.payload.as_slice(), b"/sf 4 Hola");
+        assert!(!crate::split_tx::is_pinned(0x5F00_0002));
     }
 
     #[test]

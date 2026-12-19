@@ -18,7 +18,7 @@ use crate::response::Response;
 pub const FIREWALLSTATS: CommandSpec = CommandSpec {
     names: &["FIREWALLSTATS", "FWS"],
     usage: "FWS",
-    summary: "Firewall counters since boot",
+    summary: help_text!("Firewall counters since boot"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: firewall_stats,

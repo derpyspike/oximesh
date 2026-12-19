@@ -12,7 +12,7 @@ use crate::response::Response;
 pub const POS: CommandSpec = CommandSpec {
     names: &["POS"],
     usage: "POS",
-    summary: "Last known position fix",
+    summary: help_text!("Last known position fix"),
     category: Category::Telemetry,
     scope: Scope::Any,
     run: pos,
@@ -22,7 +22,7 @@ pub const POS: CommandSpec = CommandSpec {
 pub const TELEMETRY: CommandSpec = CommandSpec {
     names: &["TELEMETRY"],
     usage: "TELEMETRY",
-    summary: "Battery, airtime and uptime telemetry",
+    summary: help_text!("Battery, airtime and uptime telemetry"),
     category: Category::Telemetry,
     scope: Scope::Any,
     run: telemetry,
@@ -32,7 +32,7 @@ pub const TELEMETRY: CommandSpec = CommandSpec {
 pub const UTIL: CommandSpec = CommandSpec {
     names: &["UTIL"],
     usage: "UTIL",
-    summary: "Channel utilization and transmit airtime",
+    summary: help_text!("Channel utilization and transmit airtime"),
     category: Category::Telemetry,
     scope: Scope::Any,
     run: util,

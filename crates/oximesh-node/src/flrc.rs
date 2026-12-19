@@ -30,8 +30,9 @@ pub const PROCESSING_TIME_MS: u32 = 1000;
 pub const MIN_TX_GAP_MS: u32 = 10;
 /// Pause between the fragments of one packet (C++ `FRAG_GAP_MSEC`).
 const FRAGMENT_GAP_MS: u32 = 10;
-/// Largest FLRC frame (C++ `FLRC_MAX_FRAME`).
-const MAX_FRAME: usize = 127;
+/// Largest FLRC frame, as the driver's `flrc_frames::MAX_FRAME` (C++ sends
+/// 127, the SX1280's limit).
+pub const MAX_FRAME: usize = 255;
 
 /// `SETFLRC <br> <cr> [bt] [pre]` as given.
 pub use oximesh_nexus::context::FlrcSetting as Setting;
@@ -324,11 +325,15 @@ mod tests {
         // (101 + (53 * 8 + 6) * 4 / 3) * 1000 / 650 = 1036 us -> 2 ms
         let link = link(&lora(), &setting(650, 3));
         assert_eq!(packet_time_ms(50, &link), 2);
-        // 255 bytes: 3 fragments of 86 plus two 10 ms gaps
-        // each (101 + (88 * 8 + 6) * 4 / 3) * 1000 / 650 = 1610 us
+        // 254 bytes: one frame of 255:
+        // (101 + (257 * 8 + 6) * 4 / 3) * 1000 / 650 = 4384 us -> 5 ms
+        assert_eq!(packet_time_ms(254, &link), 5);
+        // 255 bytes: fragments of 128 and 127 plus a 10 ms gap
+        // (101 + (131 * 8 + 6) * 4 / 3) * 1000 / 650 = 2316 us,
+        // (101 + (130 * 8 + 6) * 4 / 3) * 1000 / 650 = 2300 us
         assert_eq!(
             packet_time_ms(255, &link),
-            (3 * 1610 + 20_000_u32).div_ceil(1000)
+            (2316 + 2300 + 10_000_u32).div_ceil(1000)
         );
         // uncoded 2600 kbps, 10 bytes: (101 + 13 * 8) * 1000 / 2600 = 78 us -> 1
         assert_eq!(
@@ -337,5 +342,9 @@ mod tests {
         );
         // not FLRC
         assert_eq!(packet_time_ms(10, &lora()), 1);
+        // The send listen window's frame: 254 bytes at 1300 kbps, CR 1/2:
+        // (101 + (257 * 8 + 6) * 2) * 1000 / 1300 = 3250 us -> 4 ms
+        let fast = super::link(&lora(), &setting(1300, 2));
+        assert_eq!(packet_time_ms(MAX_FRAME - 1, &fast), 4);
     }
 }

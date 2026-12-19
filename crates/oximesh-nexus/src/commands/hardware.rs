@@ -345,6 +345,11 @@ fn sensors(
         }
     }
     match gps {
+        // Switched off (button, app or `SETCONFIG GPS OFF`): no stale
+        // lock or satellites from before.
+        Some(gps) if gps.off => {
+            let _ = writeln!(report, "  GPS:          off");
+        }
         Some(gps) => {
             let _ = write!(
                 report,
@@ -457,6 +462,21 @@ mod tests {
             report,
             "OM Sensors:\n  I2C (0 detected):\n  Power (live): (none)\n  Env (live):   (none)\n  GPS:          (none)\n"
         );
+
+        // A GPS without a fix, then switched off: no numbers from before.
+        context.gps = Some(crate::context::GpsStatus {
+            satellites: 4,
+            pdop: 1.5,
+            ..Default::default()
+        });
+        let (_, report) = run(&mut context, "/nexus-local SENSORS");
+        assert!(report.ends_with("  GPS:          lock=no sats=4 PDOP=1.50\n"));
+        context.gps = Some(crate::context::GpsStatus {
+            off: true,
+            ..Default::default()
+        });
+        let (_, report) = run(&mut context, "/nexus-local SENSORS");
+        assert!(report.ends_with("  GPS:          off\n"));
     }
 
     #[test]

@@ -102,7 +102,7 @@ ESP32-S3 release images have no notification output.
 | Wio Tracker L1 | ✅ | ✅ |
 | RAK3401 1W, RAK WisMesh Tag | ✅ green | ✅ blue |
 | ProMicro boards (SX1262, no-screen, TCXO, NiceRF LR2021) | ✅ | — |
-| XIAO nRF52840 Kit | ✅ green | — |
+| XIAO nRF52840 Kit, XIAO nRF52840 NiceRF LR2021 | ✅ green | — |
 | XIAO ESP32-S3 | ✅ two, in step | — |
 | XIAO ESP32-S3 NiceRF LR2021 | ✅ | — |
 | CutreTech ESP32-S3, CutreTech ESP32-S3 LR2021 | ✅ orange (the XIAO's) | — |

@@ -19,7 +19,7 @@ use crate::response::Response;
 pub const FAV: CommandSpec = CommandSpec {
     names: &["FAV", "UNFAV", "FFAV", "FUNFAV"],
     usage: "FAV|UNFAV <node>  (FFAV/FUNFAV create unknown nodes)",
-    summary: "Mark or unmark a node as favourite",
+    summary: help_text!("Mark or unmark a node as favourite"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: node_flag,
@@ -29,7 +29,7 @@ pub const FAV: CommandSpec = CommandSpec {
 pub const IGNORE: CommandSpec = CommandSpec {
     names: &["IGNORE", "UNIGNORE", "FIGNORE", "FUNIGNORE"],
     usage: "IGNORE|UNIGNORE <node>  (FIGNORE/FUNIGNORE create unknown nodes)",
-    summary: "Drop, or stop dropping, every packet from a node",
+    summary: help_text!("Drop, or stop dropping, every packet from a node"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: node_flag,
@@ -39,7 +39,7 @@ pub const IGNORE: CommandSpec = CommandSpec {
 pub const DELNODE: CommandSpec = CommandSpec {
     names: &["DELNODE"],
     usage: "DELNODE <node>",
-    summary: "Remove a node from the NodeDB",
+    summary: help_text!("Remove a node from the NodeDB"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: delnode,
@@ -49,7 +49,7 @@ pub const DELNODE: CommandSpec = CommandSpec {
 pub const FAVS: CommandSpec = CommandSpec {
     names: &["FAVS"],
     usage: "FAVS",
-    summary: "List favourite nodes",
+    summary: help_text!("List favourite nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: favs,
@@ -59,7 +59,7 @@ pub const FAVS: CommandSpec = CommandSpec {
 pub const IGNORED: CommandSpec = CommandSpec {
     names: &["IGNORED"],
     usage: "IGNORED",
-    summary: "List ignored nodes",
+    summary: help_text!("List ignored nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: ignored,
@@ -261,7 +261,7 @@ fn ignored(
 pub const INFRA: CommandSpec = CommandSpec {
     names: &["INFRA"],
     usage: "INFRA",
-    summary: "Routers and repeaters in the node database",
+    summary: help_text!("Routers and repeaters in the node database"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: infra,

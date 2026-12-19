@@ -32,7 +32,7 @@ pub use tier::TIER;
 pub const LORA: CommandSpec = CommandSpec {
     names: &["LORA", "LR"],
     usage: "LORA",
-    summary: "Current LoRa modem summary",
+    summary: help_text!("Current LoRa modem summary"),
     category: Category::Radio,
     scope: Scope::Any,
     run: lora,
@@ -71,7 +71,7 @@ fn lora(
 pub const OKTOMQTT: CommandSpec = CommandSpec {
     names: &["OKTOMQTT", "OKMQTT", "OMQ"],
     usage: "OKTOMQTT [ON|OFF|STATUS]",
-    summary: "Show or change the outgoing OK-to-MQTT bit",
+    summary: help_text!("Show or change the outgoing OK-to-MQTT bit"),
     category: Category::Radio,
     scope: Scope::Any,
     run: ok_to_mqtt,

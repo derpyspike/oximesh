@@ -13,7 +13,7 @@ use crate::response::Response;
 pub const HW: CommandSpec = CommandSpec {
     names: &["HW"],
     usage: "HW",
-    summary: "Board, MCU and radio chip",
+    summary: help_text!("Board, MCU and radio chip"),
     category: Category::System,
     scope: Scope::Any,
     run: hw,
@@ -23,7 +23,7 @@ pub const HW: CommandSpec = CommandSpec {
 pub const MCUINFO: CommandSpec = CommandSpec {
     names: &["MCUINFO", "MCU"],
     usage: "MCUINFO",
-    summary: "MCU identity, device id, heap and uptime",
+    summary: help_text!("MCU identity, device id, heap and uptime"),
     category: Category::System,
     scope: Scope::Any,
     run: mcuinfo,
@@ -33,7 +33,7 @@ pub const MCUINFO: CommandSpec = CommandSpec {
 pub const COMPILATION: CommandSpec = CommandSpec {
     names: &["COMPILATION", "COMP"],
     usage: "COMPILATION",
-    summary: "Firmware build target and version",
+    summary: help_text!("Firmware build target and version"),
     category: Category::Help,
     scope: Scope::Any,
     run: compilation,

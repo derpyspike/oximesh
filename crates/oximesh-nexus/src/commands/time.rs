@@ -17,7 +17,7 @@ const MIN_EPOCH: u32 = 1_700_000_000;
 pub const TIME: CommandSpec = CommandSpec {
     names: &["TIME"],
     usage: "TIME",
-    summary: "Current wall clock and uptime",
+    summary: help_text!("Current wall clock and uptime"),
     category: Category::System,
     scope: Scope::Any,
     run: time,
@@ -27,7 +27,7 @@ pub const TIME: CommandSpec = CommandSpec {
 pub const SETTIME: CommandSpec = CommandSpec {
     names: &["SETTIME"],
     usage: "SETTIME <epoch_seconds>",
-    summary: "Set the wall clock from Unix epoch seconds",
+    summary: help_text!("Set the wall clock from Unix epoch seconds"),
     category: Category::System,
     scope: Scope::Any,
     run: settime,

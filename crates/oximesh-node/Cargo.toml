@@ -77,6 +77,17 @@ persona-rnode = ["oximesh-nexus/rnode"]
 # Nexus `G3` (Station G3) and leaving out `GPIO`: see oximesh-nexus.
 g3 = ["oximesh-nexus/g3"]
 tier = ["oximesh-nexus/tier"]
+# Nexus commands left out of the image (see oximesh-nexus).
+no-cmd-help = ["oximesh-nexus/no-cmd-help"]
+no-cmd-zerohop = ["oximesh-nexus/no-cmd-zerohop"]
+no-cmd-netscan = ["oximesh-nexus/no-cmd-netscan"]
+no-cmd-chs = ["oximesh-nexus/no-cmd-chs"]
+no-cmd-packetstats = ["oximesh-nexus/no-cmd-packetstats"]
+no-cmd-relaystats = ["oximesh-nexus/no-cmd-relaystats"]
+no-cmd-clientscan = ["oximesh-nexus/no-cmd-clientscan"]
+no-cmd-watch = ["oximesh-nexus/no-cmd-watch"]
+no-cmd-noise = ["oximesh-nexus/no-cmd-noise"]
+thin-mobile = ["oximesh-nexus/thin-mobile"]
 # XModem file transfer with the phone app and the file list in the
 # handshake (C++ `xmodem.cpp`, `STATE_SEND_FILEMANIFEST`).
 xmodem = ["oximesh-store/xmodem", "oximesh-phone/xmodem"]
@@ -87,6 +98,8 @@ no-gpio = ["oximesh-nexus/no-gpio"]
 # JRAW (boards that always have an LR2021). The firmware also turns on the
 # radio driver's `adsb`.
 adsb = []
+# IP modem: IPv4/IPv6 between a TCP client and the radio (`ip_modem`).
+ip-modem = []
 
 [dependencies]
 critical-section.workspace = true

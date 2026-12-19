@@ -168,6 +168,29 @@ pub struct Lr2021<SPI, IV> {
     /// The TCXO is set up (`init_lora` ran since the last reset), so standby
     /// may keep it running. Before that, standby stays on the RC oscillator.
     tcxo_ready: bool,
+    /// Settings the chip holds, so the same write again is skipped
+    written: Written,
+}
+
+/// Settings written to the chip since the last reset, sleep, TCXO setup or
+/// packet type change, which keep in standby, RX and TX. Writing one again
+/// with the same value is skipped, and so is the DC-DC workaround RadioLib
+/// writes after it (after every write that is sent, it still follows): every
+/// command is a BUSY wait and an SPI
+/// transaction, and re-arming RX after a send took ~29 of them, ~8 ms in
+/// which an FLRC node heard nothing (2026-12-19).
+#[derive(Clone, Copy, Default)]
+struct Written {
+    /// Opcode and parameters of the last modulation params
+    modulation: Option<(OpCode, [u8; 2])>,
+    /// The last SetRxPath (path, boost)
+    rx_path: Option<(u8, u8)>,
+    /// The last SetRfFrequency
+    frequency_hz: Option<u32>,
+    /// The last SetDioIrqConfig mask
+    irq_mask: Option<u32>,
+    /// The last SetPaConfig and SetTxParams
+    pa: Option<([u8; 3], [u8; 2])>,
 }
 
 impl<SPI, IV> Lr2021<SPI, IV>
@@ -184,6 +207,7 @@ where
             high_freq: false,
             calibrated_hz: None,
             frequency_hz: None,
+            written: Written::default(),
             sides: [SideDetector::default(); 3],
             side_count: 0,
             main_sf: 0,
@@ -362,6 +386,19 @@ where
         self.write_dcdc(values).await
     }
 
+    /// Modulation params and the DC-DC workaround after them, unless the
+    /// chip already holds these (see [`Written`]).
+    async fn write_modulation(&mut self, opcode: OpCode, params: [u8; 2]) -> Result<(), RadioError> {
+        if self.written.modulation == Some((opcode, params)) {
+            return Ok(());
+        }
+        self.written.modulation = None;
+        self.command(opcode, &params).await?;
+        self.dcdc_workaround().await?;
+        self.written.modulation = Some((opcode, params));
+        Ok(())
+    }
+
     /// RadioLib's `resetDCDCworkaround`, after every SetPacketType
     async fn reset_dcdc_workaround(&mut self) -> Result<(), RadioError> {
         self.write_dcdc(DCDC_RESET).await
@@ -372,7 +409,9 @@ where
         self.write_reg_mask(REG_DCDC_SWITCHER, 0x0F << 16, lower << 16).await?;
         self.write_reg(REG_DCDC_FREQ_LF, freq_lf).await?;
         if let Some(hz) = self.frequency_hz {
+            self.written.frequency_hz = None;
             self.command(OpCode::SetRfFrequency, &hz.to_be_bytes()).await?;
+            self.written.frequency_hz = Some(hz);
         }
         Ok(())
     }
@@ -380,6 +419,7 @@ where
     /// SetPacketType, then the DC-DC reset RadioLib 7.8.1 does after it
     /// (LR2021_cmds_radio.cpp:113-119)
     async fn set_packet_type(&mut self, packet_type: u8) -> Result<(), RadioError> {
+        self.written = Written::default();
         self.command(OpCode::SetPacketType, &[packet_type]).await?;
         self.reset_dcdc_workaround().await
     }
@@ -389,9 +429,15 @@ where
     }
 
     async fn set_dio_irq_config(&mut self, mask: u32) -> Result<(), RadioError> {
+        if self.written.irq_mask == Some(mask) {
+            return Ok(());
+        }
+        self.written.irq_mask = None;
         let [m3, m2, m1, m0] = mask.to_be_bytes();
         self.command(OpCode::SetDioIrqConfig, &[self.config.irq_dio, m3, m2, m1, m0])
-            .await
+            .await?;
+        self.written.irq_mask = Some(mask);
+        Ok(())
     }
 
     /// SetDioFunction (LR2021_cmds_chip_control.cpp:216-219)
@@ -406,6 +452,7 @@ where
         // RadioLib LR2021::setTCXO: force the RC oscillator first.
         self.command(OpCode::SetStandby, &[STANDBY_RC]).await?;
         self.tcxo_ready = false;
+        self.written = Written::default();
         if self.get_errors().await? & HF_XOSC_START_ERR != 0 {
             self.clear_errors().await?;
         }
@@ -418,6 +465,8 @@ where
     /// Front-end (image) calibration, retried while it fails on RSSI
     /// saturation (LR2021_config.cpp:97-134)
     async fn calibrate_front_end(&mut self, frequency_in_hz: u32) -> Result<(), RadioError> {
+        // Rare (a move of 20 MHz or more): everything is written again after.
+        self.written = Written::default();
         let [w1, w0] = front_end_cal_word(frequency_in_hz).to_be_bytes();
         let mut result = Ok(());
         for _ in 0..MAX_CAL_ATTEMPTS {
@@ -446,8 +495,15 @@ where
         } else {
             (RX_PATH_LF, self.config.rx_boost_lf)
         };
-        self.command(OpCode::SetRxPath, &[path & 0x01, boost & 0x07]).await?;
-        self.dcdc_workaround().await
+        let rx_path = (path & 0x01, boost & 0x07);
+        if self.written.rx_path == Some(rx_path) {
+            return Ok(());
+        }
+        self.written.rx_path = None;
+        self.command(OpCode::SetRxPath, &[rx_path.0, rx_path.1]).await?;
+        self.dcdc_workaround().await?;
+        self.written.rx_path = Some(rx_path);
+        Ok(())
     }
 
     async fn start_cad(
@@ -592,6 +648,7 @@ where
 
         self.calibrated_hz = None;
         self.frequency_hz = None;
+        self.written = Written::default();
         self.set_lora_sync_word(sync_word).await
     }
 
@@ -645,6 +702,7 @@ where
 
     async fn reset(&mut self, delay: &mut impl DelayNs) -> Result<(), RadioError> {
         self.tcxo_ready = false;
+        self.written = Written::default();
         self.iv.reset(delay).await?;
         // "the typical transition duration should be 273 ms" (LR_common.cpp:176-177)
         delay.delay_ms(300).await;
@@ -671,6 +729,7 @@ where
     }
 
     async fn set_sleep(&mut self, warm_start_if_possible: bool, delay: &mut impl DelayNs) -> Result<(), RadioError> {
+        self.written = Written::default();
         self.iv.disable_rf_switch().await?;
         let flags = if warm_start_if_possible {
             SLEEP_RETENTION_ENABLED
@@ -706,8 +765,14 @@ where
             self.config.pa_table_lf.unwrap_or(&DEFAULT_PA_TABLE_LF)
         };
         let (pa_config, tx_params) = pa_params(output_power, high_freq, table);
+        if self.written.pa == Some((pa_config, tx_params)) {
+            return Ok(());
+        }
+        self.written.pa = None;
         self.command(OpCode::SetPaConfig, &pa_config).await?;
-        self.command(OpCode::SetTxParams, &tx_params).await
+        self.command(OpCode::SetTxParams, &tx_params).await?;
+        self.written.pa = Some((pa_config, tx_params));
+        Ok(())
     }
 
     async fn set_modulation_params(&mut self, mdltn_params: &ModulationParams) -> Result<(), RadioError> {
@@ -717,9 +782,9 @@ where
             return self.dcdc_workaround().await;
         }
         if let Some(flrc) = self.flrc {
-            self.command(OpCode::SetFlrcModulationParams, &flrc_modulation_params(&flrc)?)
-                .await?;
-            return self.dcdc_workaround().await;
+            return self
+                .write_modulation(OpCode::SetFlrcModulationParams, flrc_modulation_params(&flrc)?)
+                .await;
         }
         let coding_rate = match self.convolutional {
             0 => coding_rate_value(mdltn_params.coding_rate, self.config.long_interleave),
@@ -735,8 +800,7 @@ where
         // them again after SetRx.
         self.main_sf = spreading_factor_value(mdltn_params.spreading_factor);
         self.bw_khz = mdltn_params.bandwidth.hz() / 1000;
-        self.command(OpCode::SetLoraModulationParams, &params).await?;
-        self.dcdc_workaround().await
+        self.write_modulation(OpCode::SetLoraModulationParams, params).await
     }
 
     async fn set_packet_params(&mut self, pkt_params: &PacketParams) -> Result<(), RadioError> {
@@ -775,8 +839,12 @@ where
         if recalibrate {
             self.calibrate_front_end(frequency_in_hz).await?;
         }
-        self.command(OpCode::SetRfFrequency, &frequency_in_hz.to_be_bytes())
-            .await?;
+        if recalibrate || self.written.frequency_hz != Some(frequency_in_hz) {
+            self.written.frequency_hz = None;
+            self.command(OpCode::SetRfFrequency, &frequency_in_hz.to_be_bytes())
+                .await?;
+            self.written.frequency_hz = Some(frequency_in_hz);
+        }
         self.frequency_hz = Some(frequency_in_hz);
         self.high_freq = frequency_in_hz > LF_CUTOFF_HZ;
         Ok(())
@@ -1071,6 +1139,7 @@ where
         let mask = match radio_mode {
             Some(RadioMode::Transmit) => irq::TX,
             Some(RadioMode::Receive(_)) if self.adsb => irq::ADSB_RX,
+            Some(RadioMode::Receive(_)) if self.flrc.is_some() => irq::FLRC_RX,
             Some(RadioMode::Receive(_)) => irq::RX,
             Some(RadioMode::ChannelActivityDetection) => irq::CAD,
             _ => 0,

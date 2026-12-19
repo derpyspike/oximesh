@@ -33,7 +33,7 @@ const MAX_CHANNELS: u8 = crate::commands::channels::MAX_CHANNELS;
 pub const TIER: CommandSpec = CommandSpec {
     names: &["TIER"],
     usage: "TIER [STATUS|MADRID|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>]",
-    summary: "LR2021 multi-SF protocol tiers",
+    summary: help_text!("LR2021 multi-SF protocol tiers"),
     category: Category::Radio,
     scope: Scope::Any,
     run: tier,

@@ -34,6 +34,7 @@ All of them have Wi-Fi and BLE. Boards with PSRAM keep their NodeDB there
 | Seeed SenseCAP Mesh-Tracker X1 | LR2021 (TIER) | — | ✅ | ✅ | S140 7 | ✅ |
 | Seeed SenseCAP T1000-E | LR1110 | — | ✅ | — | S140 7 | ✅ |
 | Seeed XIAO nRF52840 Kit | SX1262 | — | ✅ | ✅ | S140 7 | builds |
+| Seeed XIAO nRF52840 NiceRF LR2021 (CutreTech LR2021 wiring) | LR2021 (TIER) | — | — | ✅ | S140 7 | builds |
 | RAK WisMesh Tag | SX1262 | — | ✅ | — | S140 6.1.1 | ✅ |
 | RAK3401 1W | SX1262 + 1 W PA | — | ✅ | — | S140 6.1.1 | ✅ |
 | nRF52 ProMicro DIY SX1262 | SX1262 | SSD1306 | ✅ | — | S140 6.1.1 | ✅ |

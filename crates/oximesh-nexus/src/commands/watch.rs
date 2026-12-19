@@ -1,5 +1,7 @@
 //! `WATCH`: per-node receive statistics for up to eight nodes, as C++
 //! `targetWatchlist` and `updateTargetStats`. RAM only, as in C++.
+// A command left out of the image leaves its helpers unused.
+#![cfg_attr(feature = "no-cmd-watch", allow(dead_code, unused_imports))]
 
 use core::fmt::Write as _;
 
@@ -11,10 +13,11 @@ use crate::invocation::Invocation;
 use crate::response::Response;
 
 /// `WATCH ...`.
+#[cfg(not(feature = "no-cmd-watch"))]
 pub const WATCH: CommandSpec = CommandSpec {
     names: &["WATCH"],
     usage: "WATCH ADD|DEL <node>|LIST|CLEAR|RESET|STATS <node>|ALL",
-    summary: "Receive statistics for up to 8 nodes",
+    summary: help_text!("Receive statistics for up to 8 nodes"),
     category: Category::Sigint,
     scope: Scope::Any,
     run: watch,

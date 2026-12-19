@@ -24,7 +24,7 @@ use crate::response::Response;
 pub const MQTT: CommandSpec = CommandSpec {
     names: &["MQTT"],
     usage: "MQTT [DEFAULT|ALWAYS|STRICT] | MQTT RAW [OFF|ON|UNCOVERED|ALL]",
-    summary: "MQTT link status, or set the uplink override mode",
+    summary: help_text!("MQTT link status, or set the uplink override mode"),
     category: Category::System,
     scope: Scope::Any,
     run: mqtt,

@@ -66,8 +66,9 @@ const fn spare(len: usize) -> usize {
 pub const PHONE_API_PORT: u16 = 4403;
 
 /// Sockets: DHCP, DNS, NTP, phone API (two, see [`TakeOver`]), OTA, MQTT,
-/// (with the RNode persona) two for KISS and (with OxiCore) two for the
-/// MeshCore app. A slot is internal RAM, so a build has only its own.
+/// (with the RNode persona) two for KISS, (with OxiCore) two for the
+/// MeshCore app and (with the IP modem) two for its client. A slot is
+/// internal RAM, so a build has only its own.
 const SOCKETS: usize =
     7 + if cfg!(feature = "persona-rnode") {
         2
@@ -77,7 +78,7 @@ const SOCKETS: usize =
         2
     } else {
         0
-    };
+    } + if cfg!(feature = "ip-modem") { 2 } else { 0 };
 static RESOURCES: StaticCell<StackResources<SOCKETS>> = StaticCell::new();
 
 /// Two sockets on one port, so a client that connects while another is
@@ -155,10 +156,11 @@ impl<'a> TakeOver<'a> {
         }
     }
 
-    /// Ends the current client's connection. After a takeover the new
-    /// client becomes the current one and this returns true; otherwise both
-    /// sockets are reset for [`Self::first_client`]. A client that left is
-    /// closed properly (FIN), but not waited for long.
+    /// Ends the current client's connection. After a takeover, or when a
+    /// new client connected meanwhile, the new client becomes the current
+    /// one and this returns true; otherwise both sockets are reset for
+    /// [`Self::first_client`]. A client that left is closed properly (FIN),
+    /// but not waited for long.
     async fn finish(&mut self, replaced: bool) -> bool {
         let port = self.port;
         let (current, spare) = self.pair();
@@ -172,6 +174,22 @@ impl<'a> TakeOver<'a> {
         current.close();
         let _ = with_timeout(Duration::from_secs(2), current.flush()).await;
         current.abort();
+        // The spare still listens from `until_replaced`: a client that
+        // connected while the last one left is on it, perhaps still in its
+        // handshake, and aborting it would reset that client (every other
+        // quick reconnect, 2026-12-19). It becomes the current one instead.
+        use embassy_net::tcp::State;
+        for _ in 0..50 {
+            if spare.state() != State::SynReceived {
+                break;
+            }
+            Timer::after(Duration::from_millis(20)).await;
+        }
+        if spare.state() == State::Established {
+            crate::logln!("wifi: a client on {port} came while the last one left");
+            self.current = 1 - self.current;
+            return true;
+        }
         spare.abort();
         false
     }
@@ -404,6 +422,8 @@ async fn server_after_dhcp(stack: Stack<'static>) {
     );
     #[cfg(not(feature = "persona-rnode"))]
     let services = join3(phone_server(stack), ota_server(stack), mqtt_client(stack));
+    #[cfg(feature = "ip-modem")]
+    let services = join(services, ip_modem_server(stack));
     #[cfg(feature = "persona-oxicore")]
     let _ = join3(services, ntp_client(stack), meshcore_app_server(stack)).await;
     #[cfg(not(feature = "persona-oxicore"))]
@@ -1025,6 +1045,134 @@ async fn rnode_serve(socket: &mut TcpSocket<'_>) -> Result<(), ()> {
             }
         }
     }
+}
+
+/// Serves one IP modem client (`tools/oxitun`) at a time: each IP packet
+/// is a 2-byte big-endian length, then the packet, both ways.
+#[cfg(feature = "ip-modem")]
+async fn ip_modem_server(stack: Stack<'static>) -> ! {
+    use oximesh_node::ip_modem;
+
+    let mut port = TakeOver::new(
+        stack,
+        ip_modem::TCP_PORT,
+        (socket_buffer!(1024), socket_buffer!(1024)),
+        (socket_buffer!(spare(1024)), socket_buffer!(spare(1024))),
+        // A client that vanished frees the port within a minute.
+        |socket| {
+            socket.set_keep_alive(Some(Duration::from_secs(20)));
+            socket.set_timeout(Some(Duration::from_secs(60)));
+        },
+    );
+    loop {
+        port.first_client().await;
+        loop {
+            ip_modem::set_client(true);
+            crate::logln!("ip: client connected");
+            let replaced = {
+                let (current, spare) = port.pair();
+                let session = core::pin::pin!(ip_modem_serve(current));
+                until_replaced(spare, ip_modem::TCP_PORT, session).await
+            };
+            ip_modem::set_client(false);
+            crate::logln!("ip: client left");
+            if !port.finish(replaced).await {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(feature = "ip-modem")]
+async fn ip_modem_serve(socket: &mut TcpSocket<'_>) -> Result<(), ()> {
+    use oximesh_node::ip_modem;
+
+    // The packet being read: 2 length bytes, then up to 65535 bytes, of
+    // which only up to the MTU are kept (a longer one is skipped whole).
+    let mut packet = [0u8; ip_modem::MTU];
+    let mut length = [0u8; 2];
+    let mut have_length = 0usize;
+    let mut want = 0usize;
+    let mut got = 0usize;
+    let mut input = [0u8; 256];
+    loop {
+        match select(socket.read(&mut input), ip_modem::RECEIVED.receive()).await {
+            Either::First(Ok(0)) => return Ok(()),
+            Either::First(Ok(count)) => {
+                for &byte in &input[..count] {
+                    if have_length < 2 {
+                        length[have_length] = byte;
+                        have_length += 1;
+                        if have_length == 2 {
+                            want = usize::from(u16::from_be_bytes(length));
+                            got = 0;
+                        }
+                        if have_length < 2 || want > 0 {
+                            continue;
+                        }
+                    } else {
+                        if got < packet.len() {
+                            packet[got] = byte;
+                        }
+                        got += 1;
+                        if got < want {
+                            continue;
+                        }
+                        let frame = (want <= packet.len())
+                            .then(|| ip_modem::frame_for(&packet[..want]))
+                            .flatten();
+                        if !ip_modem_queue(socket, frame).await? {
+                            ip_modem::DROPPED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                    have_length = 0;
+                }
+            }
+            Either::First(Err(error)) => {
+                crate::logln!("ip: read error: {error:?}");
+                return Err(());
+            }
+            Either::Second(packet) => ip_modem_write(socket, &packet).await?,
+        }
+    }
+}
+
+/// Hands `frame` to the radio once fewer than `MAX_IN_FLIGHT` IP frames
+/// wait there: meanwhile nothing more is read, so TCP's flow control slows
+/// the client down, while heard packets still reach it. `Ok(false)` when it
+/// was dropped (none, or a radio that took none for 2 s).
+#[cfg(feature = "ip-modem")]
+async fn ip_modem_queue(
+    socket: &mut TcpSocket<'_>,
+    frame: Option<oximesh_node::ip_modem::Frame>,
+) -> Result<bool, ()> {
+    use core::sync::atomic::Ordering::Relaxed;
+    use oximesh_node::ip_modem::{IN_FLIGHT, MAX_IN_FLIGHT, RECEIVED};
+
+    let Some(frame) = frame else {
+        return Ok(false);
+    };
+    for _ in 0..1000 {
+        if IN_FLIGHT.load(Relaxed) < MAX_IN_FLIGHT {
+            IN_FLIGHT.fetch_add(1, Relaxed);
+            state::RADIO_COMMANDS
+                .send(state::RadioCommand::IpTx(frame))
+                .await;
+            return Ok(true);
+        }
+        while let Ok(packet) = RECEIVED.try_receive() {
+            ip_modem_write(socket, &packet).await?;
+        }
+        Timer::after(Duration::from_millis(2)).await;
+    }
+    Ok(false)
+}
+
+/// Sends one heard packet to the client: length, then the packet.
+#[cfg(feature = "ip-modem")]
+async fn ip_modem_write(socket: &mut TcpSocket<'_>, packet: &[u8]) -> Result<(), ()> {
+    write_all(socket, &(packet.len() as u16).to_be_bytes()).await?;
+    write_all(socket, packet).await
 }
 
 /// Serves one phone app connection, published for `PHONE` while it lasts.

@@ -912,13 +912,17 @@ fn side_detectors_are_written_after_every_set_rx() {
     assert_eq!(run(r.set_side_detectors(&[side(6, 0x2B), side(8, 0x12)], &m)), Ok(true));
     r.spi.ops.clear();
     run(r.set_lora_sync_word(0x1424)).unwrap(); // main detector 0x12
-    for _ in 0..2 {
+    for arm in 0..2 {
         r.spi.ops.clear();
         run(r.do_rx(RxMode::Continuous)).unwrap();
+        // The RX path (and the DC-DC workaround after it) only the first
+        // time: the chip keeps it
+        let set_rx_path = |op: &Op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x01]);
+        assert_eq!(r.spi.ops.iter().any(set_rx_path), arm == 0);
         // Nexus: the main sync word, then the side detectors, before SetRx;
         // the side detectors again after it
         assert_eq!(
-            r.spi.ops[7..],
+            r.spi.ops[r.spi.ops.len() - 7..],
             [
                 w(&[0x01, 0x1E]),
                 w(&[0x02, 0x23, 0x12]),
@@ -1067,6 +1071,12 @@ fn flrc_switch_programs_the_modem_then_leaves_lora_alone() {
     assert_eq!(r.spi.ops[0], w(&[0x02, 0x48, 0x04, 0x15]));
     assert_eq!(r.spi.ops.last(), Some(&w(&[0x02, 0x49, 0x1E, 0x49, 0x00, 0x2A])));
 
+    // RX wakes the host for whole frames only: no preamble or sync word
+    // interrupt (RX_DONE 18, TIMEOUT 21, CRC 22)
+    r.spi.ops.clear();
+    run(r.set_irq_params(Some(RadioMode::Receive(RxMode::Continuous)))).unwrap();
+    assert_eq!(r.spi.ops, [w(&[0x01, 0x15, 0x05, 0x00, 0x64, 0x00, 0x00])]);
+
     // RX arms without the LoRa sync word or side detectors
     assert_eq!(run(r.set_side_detectors(&[side(8, 0x12)], &m)), Ok(true));
     r.spi.ops.clear();
@@ -1202,10 +1212,15 @@ fn adsb_switch_programs_the_receiver_and_never_transmits() {
     // RX_DONE (18), TIMEOUT (21), CRC_ERROR (22): no preamble flag
     assert_eq!(r.spi.ops, [w(&[0x01, 0x15, r.config.irq_dio, 0x00, 0x64, 0x00, 0x00])]);
 
-    // RX arms on the boosted LF path without LoRa sync words
+    // RX arms without LoRa sync words, on the boosted LF path set above,
+    // which the chip keeps: not written again
     r.spi.ops.clear();
     run(r.do_rx(RxMode::Continuous)).unwrap();
-    assert_eq!(r.spi.ops[0], w(&[0x02, 0x01, 0x00, 0x07]));
+    assert!(!r
+        .spi
+        .ops
+        .iter()
+        .any(|op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x01])));
     assert!(!r
         .spi
         .ops
@@ -1257,4 +1272,45 @@ fn convolutional_coding_rate_replaces_the_configured_one() {
         // long-interleaved 4/5 again
         assert_eq!(r.spi.ops[0], w(&[0x02, 0x20, 0x74, cr_byte]));
     }
+}
+
+#[test]
+fn settings_the_chip_holds_are_not_written_again() {
+    let mut r = radio(Config::default());
+    let m = mod_params(
+        &r,
+        SpreadingFactor::_5,
+        Bandwidth::_62KHz,
+        CodingRate::_4_5,
+        869_618_000,
+    );
+    // (the first frequency calibrates, which forgets everything)
+    run(r.set_channel(869_618_000)).unwrap();
+    run(r.set_modulation_params(&m)).unwrap();
+    run(r.set_irq_params(Some(RadioMode::Transmit))).unwrap();
+    // the same again: nothing on the bus
+    r.spi.ops.clear();
+    run(r.set_modulation_params(&m)).unwrap();
+    run(r.set_channel(869_618_000)).unwrap();
+    run(r.set_irq_params(Some(RadioMode::Transmit))).unwrap();
+    assert_eq!(r.spi.ops, []);
+    // a change is written, with RadioLib's DC-DC workaround after it
+    let m7 = mod_params(
+        &r,
+        SpreadingFactor::_7,
+        Bandwidth::_62KHz,
+        CodingRate::_4_5,
+        869_618_000,
+    );
+    run(r.set_modulation_params(&m7)).unwrap();
+    assert_eq!(r.spi.ops[0], w(&[0x02, 0x20, 0x73, 0x10]));
+    assert!(r.spi.ops.len() > 1);
+    // a packet type change forgets it all: written again
+    run(r.set_flrc(Some(flrc_650()))).unwrap();
+    run(r.set_flrc(None)).unwrap();
+    r.spi.ops.clear();
+    run(r.set_modulation_params(&m7)).unwrap();
+    run(r.set_channel(869_618_000)).unwrap();
+    assert_eq!(r.spi.ops[0], w(&[0x02, 0x20, 0x73, 0x10]));
+    assert_eq!(r.spi.ops.last(), Some(&w(&[0x02, 0x00, 0x33, 0xD5, 0x51, 0x50])));
 }

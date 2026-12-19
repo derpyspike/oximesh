@@ -16,7 +16,7 @@ use crate::response::Response;
 pub const SETADSB: CommandSpec = CommandSpec {
     names: &["SETADSB"],
     usage: "SETADSB [ON|OFF]",
-    summary: "ADS-B receive on 1090 MHz instead of the mesh (LR2021)",
+    summary: help_text!("ADS-B receive on 1090 MHz instead of the mesh (LR2021)"),
     category: Category::Radio,
     scope: Scope::Local,
     run: setadsb,

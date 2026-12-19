@@ -16,7 +16,7 @@ use crate::zero_hop::base64_decode;
 pub const SEARCHRELAY: CommandSpec = CommandSpec {
     names: &["SEARCHRELAY", "SRELAY"],
     usage: "SEARCHRELAY <[*]relay byte>",
-    summary: "Nodes whose number ends in a relay byte",
+    summary: help_text!("Nodes whose number ends in a relay byte"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: search_relay,
@@ -26,7 +26,7 @@ pub const SEARCHRELAY: CommandSpec = CommandSpec {
 pub const SEARCHKEY: CommandSpec = CommandSpec {
     names: &["SEARCHKEY"],
     usage: "SEARCHKEY <base64 public key>",
-    summary: "Nodes with this public key",
+    summary: help_text!("Nodes with this public key"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: search_key,
@@ -36,7 +36,7 @@ pub const SEARCHKEY: CommandSpec = CommandSpec {
 pub const NODECRC: CommandSpec = CommandSpec {
     names: &["NODECRC"],
     usage: "NODECRC <base64 public key>",
-    summary: "The node number a public key gives (crc32)",
+    summary: help_text!("The node number a public key gives (crc32)"),
     category: Category::Nodes,
     scope: Scope::Any,
     run: node_crc,

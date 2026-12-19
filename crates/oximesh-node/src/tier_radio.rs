@@ -17,8 +17,8 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use critical_section::Mutex;
 use oximesh_hybrid::multi_sf::{
-    carries, protocol, MultiSfConfig, TierChannels, CHANNELS_LEN, CONFIG_LEN, DEFAULT_POWER,
-    MAX_SIDE,
+    carries, protocol, tx_syncword, MultiSfConfig, TierChannels, CHANNELS_LEN, CONFIG_LEN,
+    DEFAULT_POWER, MAX_SIDE,
 };
 use oximesh_mesh::PacketHeader;
 use oximesh_proto::meshtastic::{Data, PortNum};
@@ -182,11 +182,25 @@ pub fn rx_link(link: LinkConfig) -> LinkConfig {
     }
 }
 
+/// The Meshtastic sync word of `home`, our own link: 0x2B or the operator's
+/// override.
+pub fn meshtastic_sync(home: &LinkConfig) -> u8 {
+    home.lora_sync_word().map_or(0x2B, state::sync_byte)
+}
+
 /// The link a frame without its own goes out on: the chip's main sync word,
-/// which TIER replaces.
+/// which TIER replaces (a hybrid main word is receive only: the Meshtastic
+/// word then).
 pub fn tx_home(link: LinkConfig) -> LinkConfig {
     match active() {
-        Some(config) => with_sync_byte(link, config.main_syncword),
+        Some(config) => {
+            let sync = tx_syncword(
+                config.main_syncword,
+                protocol::MESHTASTIC,
+                meshtastic_sync(&link),
+            );
+            with_sync_byte(link, sync)
+        }
         None => link,
     }
 }
@@ -220,12 +234,14 @@ fn tier_tx(
     let main_sync = if config.main_syncword != 0 {
         config.main_syncword
     } else {
-        home.lora_sync_word().map_or(0x2B, state::sync_byte)
+        meshtastic_sync(home)
     };
-    if Some(tier.sf) == home.spreading_factor() && tier.syncword == main_sync {
+    // Never the receive-only hybrid word (C++ `meshtasticTierTxSync`).
+    let sync = tx_syncword(tier.syncword, protocol::MESHTASTIC, meshtastic_sync(home));
+    if Some(tier.sf) == home.spreading_factor() && sync == main_sync {
         return None;
     }
-    let link = with_sync_byte(with_sf(*home, tier.sf), tier.syncword);
+    let link = with_sync_byte(with_sf(*home, tier.sf), sync);
     Some((
         link,
         (tier.tx_power != DEFAULT_POWER).then_some(tier.tx_power),
@@ -241,6 +257,7 @@ pub fn raw_link(link: LinkConfig, wanted: u8) -> Option<LinkConfig> {
         .then(|| meshcore_tier_at(&config, MESHCORE_SF.load(Ordering::Relaxed)))
         .flatten();
     let (sf, sync) = chosen.or_else(|| config.raw_tier(wanted))?;
+    let sync = tx_syncword(sync, wanted, meshtastic_sync(&link));
     let link = sf.map_or(link, |sf| with_sf(link, sf));
     Some(with_sync_byte(link, sync))
 }
@@ -428,6 +445,16 @@ mod tests {
         channels.set(2, 6);
         let (link, _) = tier_tx(&madrid, &channels, 2, &home).unwrap();
         assert_eq!(link.spreading_factor(), Some(6));
+    }
+
+    #[test]
+    fn catalonia_sends_meshtastic_at_sf7_on_its_own_word() {
+        // The SF7 tier listens on the 0x1B hybrid, which nobody else hears.
+        let (_, home) = madrid_home();
+        let catalonia = oximesh_hybrid::multi_sf::CATALONIA.config;
+        let (link, _) = tier_tx(&catalonia, &TierChannels::default(), 0, &home).unwrap();
+        assert_eq!(link.spreading_factor(), Some(7));
+        assert_eq!(link.lora_sync_word(), Some(0x24B4)); // 0x2B, not 0x1B
     }
 
     #[test]

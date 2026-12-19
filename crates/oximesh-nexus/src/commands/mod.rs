@@ -4,6 +4,21 @@
 //! and adding one line here. This table is the only place that needs to know
 //! the complete command surface; it contains data, not dispatch logic.
 
+/// A command's `summary`, which only `HELP` prints: empty in an image
+/// without it.
+#[cfg(not(feature = "no-cmd-help"))]
+macro_rules! help_text {
+    ($text:literal) => {
+        $text
+    };
+}
+#[cfg(feature = "no-cmd-help")]
+macro_rules! help_text {
+    ($text:literal) => {
+        ""
+    };
+}
+
 /// Defines a [`CommandSpec`] constant answering on any interface:
 /// `command!(NAME, ["NAME", "ALIAS"], Category, "usage", "summary", run)`.
 macro_rules! command {
@@ -12,7 +27,7 @@ macro_rules! command {
         pub const $name: $crate::command::CommandSpec = $crate::command::CommandSpec {
             names: &[$($alias),+],
             usage: $usage,
-            summary: $summary,
+            summary: help_text!($summary),
             category: $crate::command::Category::$category,
             scope: $crate::command::Scope::Any,
             run: $run,
@@ -23,7 +38,7 @@ macro_rules! command {
         pub const $name: $crate::command::CommandSpec = $crate::command::CommandSpec {
             names: &[$($alias),+],
             usage: $usage,
-            summary: $summary,
+            summary: help_text!($summary),
             category: $crate::command::Category::$category,
             scope: $crate::command::Scope::$scope,
             run: $run,
@@ -95,6 +110,7 @@ use crate::command::CommandSpec;
 /// explicit stubs once the framework is in place; an unknown name must never be
 /// the answer for a command the oracle supports.
 pub static COMMANDS: &[CommandSpec] = &[
+    #[cfg(not(feature = "no-cmd-help"))]
     help::HELP,
     system::INFO,
     system::VERSION,
@@ -122,6 +138,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     hop_masks::HOPMASK,
     hop_masks::CHM,
     hop_masks::PHM,
+    #[cfg(not(feature = "no-cmd-zerohop"))]
     zero_hop::ZH,
     build_info::HW,
     build_info::MCUINFO,
@@ -133,13 +150,18 @@ pub static COMMANDS: &[CommandSpec] = &[
     stats::STATS,
     sigint::RSSI,
     sigint::SHORTRSSI,
+    #[cfg(not(feature = "no-cmd-packetstats"))]
     scan::RSSILOG,
     scan::RSSITEL,
     scan::SIGSTATS,
     scan::LCS,
+    #[cfg(not(feature = "no-cmd-netscan"))]
     scan::NETSCAN,
+    #[cfg(not(feature = "no-cmd-clientscan"))]
     scan::CLIENTSCAN,
+    #[cfg(not(feature = "no-cmd-noise"))]
     scan::NOISE,
+    #[cfg(not(feature = "no-cmd-noise"))]
     scan::FREQSCAN,
     channels::CHASH,
     nodes::NODES,
@@ -180,13 +202,21 @@ pub static COMMANDS: &[CommandSpec] = &[
     node_lists::FAVS,
     node_lists::IGNORED,
     node_lists::INFRA,
+    #[cfg(not(feature = "no-cmd-relaystats"))]
     relay_stats::RELAYS,
+    #[cfg(not(feature = "no-cmd-relaystats"))]
     relay_stats::SRY,
+    #[cfg(not(feature = "no-cmd-packetstats"))]
     relay_stats::HOPSTATS,
+    #[cfg(not(feature = "no-cmd-packetstats"))]
     relay_stats::HOPMATRIX,
+    #[cfg(not(feature = "no-cmd-packetstats"))]
     traffic_stats::PACKETSTATS,
+    #[cfg(not(feature = "no-cmd-packetstats"))]
     traffic_stats::SPS,
+    #[cfg(not(feature = "no-cmd-chs"))]
     traffic_stats::CHANNELSTATS,
+    #[cfg(not(feature = "no-cmd-chs"))]
     traffic_stats::SCHS,
     traffic_stats::TRANSSTATS,
     traffic_stats::MQTTSTATS,
@@ -259,6 +289,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     trace::TRACESF,
     ble::BLE,
     pping::PPING,
+    #[cfg(not(feature = "no-cmd-watch"))]
     watch::WATCH,
     security::SECURITY,
     security::SKEY,

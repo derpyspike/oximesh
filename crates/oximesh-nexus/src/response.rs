@@ -125,6 +125,7 @@ pub struct Response {
     redirect: Option<Redirect>,
     bare: bool,
     answered_elsewhere: bool,
+    silent: bool,
 }
 
 /// Where `R`/`REDIRECT` sends the reply instead of back to the requester
@@ -148,6 +149,7 @@ impl Response {
             redirect: None,
             bare: false,
             answered_elsewhere: false,
+            silent: false,
         }
     }
 
@@ -163,6 +165,7 @@ impl Response {
             redirect: None,
             bare: false,
             answered_elsewhere: false,
+            silent: false,
         }
     }
 
@@ -199,6 +202,17 @@ impl Response {
     /// Whether the command answered by its own message.
     pub fn answered_elsewhere(&self) -> bool {
         self.answered_elsewhere
+    }
+
+    /// The command stays silent on purpose, as C++ does (a signal report
+    /// for our own broadcast): no "done" goes out for it.
+    pub fn set_silent(&mut self) {
+        self.silent = true;
+    }
+
+    /// Whether the command chose to stay silent.
+    pub fn is_silent(&self) -> bool {
+        self.silent
     }
 
     /// Sends the reply to `redirect` instead of the requester.

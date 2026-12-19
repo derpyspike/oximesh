@@ -390,10 +390,10 @@ pub fn advert_name() -> heapless::String<40> {
 pub fn self_advert(out: &mut [u8; repeater::MAX_FRAME_LEN]) -> Option<usize> {
     let now_s = state::epoch_now()?;
     let name = advert_name();
-    let node_type = repeater::node_type_for_role(crate::routing::role().0 as u32);
+    let role = crate::routing::role().0 as u32;
     let position = crate::mc_companion::advert_position();
     with(|repeater| {
-        repeater.node_type = node_type;
+        repeater.node_type = repeater.config.advert_type_for_role(role);
         repeater.advert_position = position;
         repeater.build_advert(out, &name, now_s, true)
     })
@@ -404,11 +404,11 @@ fn queue_advert(flood: bool) -> bool {
         return false;
     };
     let name = advert_name();
-    let node_type = repeater::node_type_for_role(crate::routing::role().0 as u32);
+    let role = crate::routing::role().0 as u32;
     let now = state::now_ms();
     let position = crate::mc_companion::advert_position();
     let queued = with(|repeater| {
-        repeater.node_type = node_type;
+        repeater.node_type = repeater.config.advert_type_for_role(role);
         repeater.advert_position = position;
         let mut frame = [0u8; repeater::MAX_FRAME_LEN];
         repeater

@@ -96,6 +96,9 @@ pub enum RadioCommand {
     RNodeTx(heapless::Vec<u8, 255>),
     /// Look at the power state again (a deep sleep wants the radio off).
     CheckPower,
+    /// An IP frame from the IP modem's client to transmit.
+    #[cfg(feature = "ip-modem")]
+    IpTx(crate::ip_modem::Frame),
     /// Send the MeshBeacon (`crate::mesh_beacon`).
     #[cfg(feature = "module-mesh-beacon")]
     SendMeshBeacon,
@@ -4613,6 +4616,11 @@ pub fn set_gps_fitted() {
     GPS_FITTED.store(true, Ordering::Relaxed);
 }
 
+/// See [`set_gps_fitted`].
+pub fn gps_fitted() -> bool {
+    GPS_FITTED.load(Ordering::Relaxed)
+}
+
 /// True while the GPS runs (see [`toggle_gps`]).
 pub fn gps_on() -> bool {
     GPS_ON.load(Ordering::Relaxed)
@@ -4656,8 +4664,9 @@ pub fn toggle_gps() {
 }
 
 /// The button's ping (C++ `INPUT_BROKER_SEND_PING`,
-/// `MeshService::trySendPosition`): our position to everyone, asking for
-/// replies, or our NodeInfo when we have no position.
+/// `MeshService::trySendPosition`): our position to everyone, or our NodeInfo
+/// when we have no position. Unlike C++ it does not ask for replies (Jenny,
+/// 2026-12-17).
 pub fn send_ping() {
     // C++ `trySendPosition`: the primary channel when it shares positions,
     // else the first that does, cut to its precision.
@@ -4673,7 +4682,6 @@ pub fn send_ping() {
         if oximesh_mesh::payload::encode_position(&position, &mut data).is_ok()
             && crate::position::cut_data(&mut data, precision)
         {
-            data.want_response = true;
             let _ = RADIO_COMMANDS.try_send(RadioCommand::SendOnChannel(data, channel as u8));
             return;
         }

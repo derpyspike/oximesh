@@ -22,7 +22,7 @@ use crate::response::Response;
 pub const FSIG: CommandSpec = CommandSpec {
     names: &["FSIG"],
     usage: "FSIG [LIST|SET <1-8> <hex|base64|text>|OFF <1-8>]",
-    summary: "Drop payloads containing a byte signature",
+    summary: help_text!("Drop payloads containing a byte signature"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: fsig,

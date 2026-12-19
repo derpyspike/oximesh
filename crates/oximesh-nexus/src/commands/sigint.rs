@@ -13,7 +13,7 @@ use crate::response::Response;
 pub const RSSI: CommandSpec = CommandSpec {
     names: &["RSSI", "RS"],
     usage: "RSSI",
-    summary: "Signal report for the last received packet",
+    summary: help_text!("Signal report for the last received packet"),
     category: Category::Sigint,
     scope: Scope::Any,
     run: rssi,
@@ -23,7 +23,7 @@ pub const RSSI: CommandSpec = CommandSpec {
 pub const SHORTRSSI: CommandSpec = CommandSpec {
     names: &["SHORTRSSI", "SR"],
     usage: "SHORTRSSI",
-    summary: "Compact signal report for the last received packet",
+    summary: help_text!("Compact signal report for the last received packet"),
     category: Category::Sigint,
     scope: Scope::Any,
     run: shortrssi,
@@ -35,8 +35,13 @@ fn rssi(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     // C++ reports the signal of the command packet itself and stays silent
-    // for one from this node (`isFromUs`), which every local command is.
+    // for one from this node (`isFromUs`): every local command, and our
+    // own broadcast, which has no signal (the last packet heard is not it).
     if invocation.is_local() {
+        return Ok(());
+    }
+    if context.request_from_us() {
+        out.set_silent();
         return Ok(());
     }
     let Some(rx) = context.last_rx() else {
@@ -112,8 +117,13 @@ fn shortrssi(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     // C++ reports the signal of the command packet itself and stays silent
-    // for one from this node (`isFromUs`), which every local command is.
+    // for one from this node (`isFromUs`): every local command, and our
+    // own broadcast, which has no signal (the last packet heard is not it).
     if invocation.is_local() {
+        return Ok(());
+    }
+    if context.request_from_us() {
+        out.set_silent();
         return Ok(());
     }
     let Some(rx) = context.last_rx() else {
@@ -173,6 +183,56 @@ mod tests {
         let mut context = TestContext::default();
         assert_eq!(run(RSSI, "/nexus-local RSSI", &mut context), "");
         assert_eq!(run(SHORTRSSI, "/nexus-local SR", &mut context), "");
+    }
+
+    #[test]
+    fn our_own_broadcast_gets_no_signal_report_from_us() {
+        // Other nodes answer `/nexus RSSI` from our phone; this node has
+        // no signal of its own packet to report.
+        let mut context = TestContext {
+            from_us: true,
+            ..TestContext::default()
+        };
+        assert_eq!(run(RSSI, "/nexus RSSI", &mut context), "");
+        assert_eq!(run(SHORTRSSI, "/nexus SR", &mut context), "");
+        assert_eq!(
+            run(crate::commands::scan::RSSITEL, "/nexus RT", &mut context),
+            ""
+        );
+        context.from_us = false;
+        assert!(run(RSSI, "/nexus RSSI", &mut context).contains("RSSI:-80"));
+    }
+
+    #[test]
+    fn our_own_broadcast_sends_nothing_back_to_the_mesh() {
+        // Through the dispatcher: its "every command answers" rule made
+        // Delcatty broadcast "OM RSSI: done" for its own request
+        // (2026-12-19). A local RSSI still says done, to the phone only.
+        use crate::command::{CommandTable, Origin};
+        use crate::response::Response;
+        let table = CommandTable::new(crate::commands::COMMANDS);
+        let mut context = TestContext {
+            from_us: true,
+            ..TestContext::default()
+        };
+        for line in ["/nexus RSSI", "/nexus SR", "/nexus RT"] {
+            let mut response = Response::new();
+            let _ = table.dispatch(
+                &parse(line).unwrap(),
+                Origin::Mesh,
+                &mut context,
+                &mut response,
+            );
+            assert!(response.is_empty(), "{line}: {}", response.reply());
+        }
+        let mut response = Response::new();
+        let _ = table.dispatch(
+            &parse("/nexus-local RSSI").unwrap(),
+            Origin::Local,
+            &mut context,
+            &mut response,
+        );
+        assert_eq!(response.reply(), "OM RSSI: done");
     }
 
     #[test]

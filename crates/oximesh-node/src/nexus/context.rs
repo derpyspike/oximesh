@@ -290,6 +290,10 @@ impl NexusContext for NodeContext {
         super::request().2
     }
 
+    fn request_from_us(&self) -> bool {
+        super::request().0 == state::our_num()
+    }
+
     fn redirect_request(&mut self, from: u32, channel: u8, to_us: bool) {
         super::redirect_request(from, channel, to_us);
     }
@@ -393,6 +397,12 @@ impl NexusContext for NodeContext {
     }
 
     fn gps_status(&self) -> Option<oximesh_nexus::context::GpsStatus> {
+        if state::gps_fitted() && !state::gps_on() {
+            return Some(oximesh_nexus::context::GpsStatus {
+                off: true,
+                ..Default::default()
+            });
+        }
         // Present once the receiver has said anything (C++ isConnected).
         let status = state::gps_status();
         if status == crate::gps::GpsStatus::default() {
@@ -401,6 +411,7 @@ impl NexusContext for NodeContext {
         let lock = status.fix_quality > 0;
         let position = self.position().filter(|_| lock);
         Some(oximesh_nexus::context::GpsStatus {
+            off: false,
             lock,
             satellites: u32::from(status.total_used),
             // OxiMesh tracks HDOP; C++ prints its DOP here.
@@ -1303,7 +1314,9 @@ impl NexusContext for NodeContext {
             position_secs: position.position_broadcast_secs,
             position_flags: position.position_flags,
             smart_position: position.position_broadcast_smart_enabled,
-            gps_enabled: position.gps_enabled,
+            // The running state: the deprecated `gps_enabled` is cleared
+            // once converted to `gps_mode`, so it always read 0.
+            gps_enabled: state::gps_fitted() && state::gps_on(),
             fixed_position: position.fixed_position,
             position: state::last_position()
                 .map(|position| (position.latitude_i, position.longitude_i)),

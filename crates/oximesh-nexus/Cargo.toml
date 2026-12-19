@@ -29,6 +29,28 @@ deep-sleep = []
 # The `TIER` command: LR2021 boards only, as C++ `#if USE_LR2021` (about
 # 3 KB on the others, where it is an unknown command anyway).
 tier = []
+# Commands left out of tight images, as C++ Nexus' NEXUS_COMMAND_EXCLUDE_*:
+# the command is unknown to the image. `HELP` takes the commands' help
+# texts with it.
+no-cmd-help = []
+# `ZH`.
+no-cmd-zerohop = []
+# `NETSCAN`.
+no-cmd-netscan = []
+# `CHANNELSTATS` and `SORTEDCHANNELSTATS`.
+no-cmd-chs = []
+# `PACKETSTATS`, `SORTEDPACKETSTATS`, `HOPSTATS`, `HOPMATRIX`, `RSSILOG`.
+no-cmd-packetstats = []
+# `RELAYS` and `SORTEDRELAYSTATS`.
+no-cmd-relaystats = []
+# `CLIENTSCAN`.
+no-cmd-clientscan = []
+# `WATCH`.
+no-cmd-watch = []
+# `NOISE` and `FREQSCAN`.
+no-cmd-noise = []
+# C++ NEXUS_THIN_MOBILE: the four excludes of a thin mobile node.
+thin-mobile = ["no-cmd-chs", "no-cmd-netscan", "no-cmd-help", "no-cmd-zerohop"]
 
 [dependencies]
 heapless.workspace = true

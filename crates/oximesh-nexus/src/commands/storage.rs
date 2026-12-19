@@ -14,7 +14,7 @@ use crate::response::{Deferred, Response};
 pub const SAVE: CommandSpec = CommandSpec {
     names: &["SAVE"],
     usage: "SAVE",
-    summary: "Write /nexus.bin and verify it",
+    summary: help_text!("Write /nexus.bin and verify it"),
     category: Category::Storage,
     scope: Scope::Any,
     run: save,
@@ -35,7 +35,7 @@ fn save(
 pub const BD: CommandSpec = CommandSpec {
     names: &["BD"],
     usage: "BD [GET|SET <1..300>]",
-    summary: "Longest random delay for replies to broadcast commands",
+    summary: help_text!("Longest random delay for replies to broadcast commands"),
     category: Category::Storage,
     scope: Scope::Any,
     run: bd,
@@ -89,7 +89,7 @@ fn bd(
 pub const FREEZE: CommandSpec = CommandSpec {
     names: &["FREEZE"],
     usage: "FREEZE [ON|OFF|STATUS|NODEFREEZE|WARMFREEZE|DEVICEFREEZE|CONFIGFREEZE|MC|HS [ON|OFF]]",
-    summary: "Stop writing /prefs files (read-only node); SAVE persists it",
+    summary: help_text!("Stop writing /prefs files (read-only node); SAVE persists it"),
     category: Category::Storage,
     scope: Scope::Any,
     run: freeze,
@@ -99,7 +99,7 @@ pub const FREEZE: CommandSpec = CommandSpec {
 pub const DBFLUSH: CommandSpec = CommandSpec {
     names: &["DBFLUSH"],
     usage: "DBFLUSH",
-    summary: "Save the node database now, even while frozen",
+    summary: help_text!("Save the node database now, even while frozen"),
     category: Category::Storage,
     scope: Scope::Any,
     run: dbflush,

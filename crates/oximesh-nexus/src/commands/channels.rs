@@ -59,7 +59,7 @@ pub fn channel_name(context: &dyn NexusContext, index: u8) -> heapless::String<1
 pub const CHASH: CommandSpec = CommandSpec {
     names: &["CHASH", "CH", "CHANNELS", "CHHASHES"],
     usage: "CHASH",
-    summary: "List channel slots, names, roles and hashes",
+    summary: help_text!("List channel slots, names, roles and hashes"),
     category: Category::Channels,
     scope: Scope::Any,
     run: chash,

@@ -1,0 +1,13 @@
+[package]
+name = "oxitun"
+version = "0.1.0"
+edition = "2021"
+description = "TUN interface over an OxiMesh node's IP modem (TCP port 4430)"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Its own workspace: a Linux host tool, never built with the firmware.
+[workspace]
+
+[dependencies]
+libc = "0.2"

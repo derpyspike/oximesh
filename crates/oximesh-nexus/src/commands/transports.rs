@@ -13,7 +13,7 @@ use crate::response::Response;
 pub const PHONE: CommandSpec = CommandSpec {
     names: &["PHONE"],
     usage: "PHONE",
-    summary: "USB, BLE and WiFi phone transport state",
+    summary: help_text!("USB, BLE and WiFi phone transport state"),
     category: Category::System,
     scope: Scope::Any,
     run: phone,
@@ -23,7 +23,7 @@ pub const PHONE: CommandSpec = CommandSpec {
 pub const WIFI: CommandSpec = CommandSpec {
     names: &["WIFI"],
     usage: "WIFI",
-    summary: "WiFi association and IP address",
+    summary: help_text!("WiFi association and IP address"),
     category: Category::System,
     scope: Scope::Any,
     run: wifi,

@@ -26,7 +26,7 @@ command!(
     run
 );
 
-const USAGE: &str = "OM JENCORE: Usage: JENCORE [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
+const USAGE: &str = "OM JENCORE: Usage: JENCORE [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|ADVTYPE AUTO/COMPANION/REPEATER|ADVTAG ON/OFF|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
 
 const fn on_off(on: bool) -> &'static str {
     if on {
@@ -110,6 +110,62 @@ fn run(
                 write!(out, "OM JENCORE: PathHash = {bytes} byte(s)")?;
             }
         }
+    } else if let Some(arg) = word(sub, "ADVTAG") {
+        let on = if arg.eq_ignore_ascii_case("ON") {
+            true
+        } else if arg.eq_ignore_ascii_case("OFF") {
+            false
+        } else if arg.is_empty() {
+            config.advert_tag
+        } else {
+            write!(out, "OM JENCORE: ADVTAG must be ON or OFF")?;
+            return Ok(());
+        };
+        if !arg.is_empty() {
+            update(context, |config| config.advert_tag = on);
+        }
+        let tag = oximesh_meshcore::repeater::OWN_FIRMWARE_TAG;
+        if on {
+            write!(
+                out,
+                "OM JENCORE: AdvTag = ON (0x{tag:04X}: OxiCore {} in the adverts)",
+                env!("CARGO_PKG_VERSION")
+            )?;
+        } else {
+            write!(out, "OM JENCORE: AdvTag = OFF")?;
+        }
+    } else if let Some(arg) = word(sub, "ADVTYPE") {
+        use oximesh_meshcore::repeater::{ADV_TYPE_CHAT, ADV_TYPE_REPEATER};
+        let wanted = [
+            ("AUTO", 0),
+            ("COMPANION", ADV_TYPE_CHAT),
+            ("REPEATER", ADV_TYPE_REPEATER),
+        ]
+        .into_iter()
+        .find(|(name, _)| arg.eq_ignore_ascii_case(name));
+        let kind = match wanted {
+            Some((_, kind)) => {
+                update(context, |config| config.set_advert_type(kind));
+                kind
+            }
+            None if arg.is_empty() => config.advert_type,
+            None => {
+                write!(
+                    out,
+                    "OM JENCORE: ADVTYPE must be AUTO, COMPANION or REPEATER"
+                )?;
+                return Ok(());
+            }
+        };
+        write!(
+            out,
+            "OM JENCORE: AdvType = {}",
+            match kind {
+                ADV_TYPE_CHAT => "COMPANION",
+                ADV_TYPE_REPEATER => "REPEATER",
+                _ => "AUTO (by the Meshtastic role)",
+            }
+        )?;
     } else if is("IDENTITY") || is("ID") {
         match view.identity {
             None => write!(
@@ -1245,6 +1301,62 @@ mod tests {
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC PATHSIZE 1"),
             "OM JENCORE: PathHash = 1 byte(s)"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE"),
+            "OM JENCORE: AdvType = AUTO (by the Meshtastic role)"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE repeater"),
+            "OM JENCORE: AdvType = REPEATER"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE"),
+            "OM JENCORE: AdvType = REPEATER"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE ROOM"),
+            "OM JENCORE: ADVTYPE must be AUTO, COMPANION or REPEATER"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE COMPANION"),
+            "OM JENCORE: AdvType = COMPANION"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE AUTO"),
+            "OM JENCORE: AdvType = AUTO (by the Meshtastic role)"
+        );
+        assert!(run(&mut context, &JENCORE, "/nexus-local JC ADVTAG")
+            .starts_with("OM JENCORE: AdvTag = ON (0x"));
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTAG maybe"),
+            "OM JENCORE: ADVTAG must be ON or OFF"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTAG off"),
+            "OM JENCORE: AdvTag = OFF"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTAG"),
+            "OM JENCORE: AdvTag = OFF"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE REPEATER"),
+            "OM JENCORE: AdvType = REPEATER"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTAG"),
+            "OM JENCORE: AdvTag = OFF"
+        );
+        assert!(run(&mut context, &JENCORE, "/nexus-local JC ADVTAG ON")
+            .starts_with("OM JENCORE: AdvTag = ON (0x"));
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE"),
+            "OM JENCORE: AdvType = REPEATER"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE AUTO"),
+            "OM JENCORE: AdvType = AUTO (by the Meshtastic role)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC FLOODMAX 10 20"),

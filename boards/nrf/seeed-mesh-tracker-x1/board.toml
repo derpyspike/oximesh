@@ -128,10 +128,12 @@ features = ["ble-s140", "crash-capture", "module-position-gps", "module-external
 suffix = "oxicore"
 features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
 
-# and everything that fits, OxiRNode included.
+# and everything that fits, OxiRNode included. Without the Nexus `HELP`
+# command and its texts: flash (320 B over with it at 3d42775; Jenny,
+# 2026-12-17).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

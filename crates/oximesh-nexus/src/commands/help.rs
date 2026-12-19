@@ -2,6 +2,8 @@
 //!
 //! Help is generated from the same [`CommandSpec`] table that dispatches the
 //! commands, so a new command cannot silently ship without documentation.
+// A command left out of the image leaves its helpers unused.
+#![cfg_attr(feature = "no-cmd-help", allow(dead_code, unused_imports))]
 
 use core::fmt::Write as _;
 
@@ -13,10 +15,11 @@ use crate::invocation::Invocation;
 use crate::response::Response;
 
 /// `HELP` / `?`.
+#[cfg(not(feature = "no-cmd-help"))]
 pub const HELP: CommandSpec = CommandSpec {
     names: &["HELP", "?"],
     usage: "HELP [topic]",
-    summary: "List commands or show help for one command",
+    summary: help_text!("List commands or show help for one command"),
     category: Category::Help,
     scope: Scope::Any,
     run: help,

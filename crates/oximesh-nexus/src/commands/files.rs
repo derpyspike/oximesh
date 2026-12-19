@@ -46,7 +46,7 @@ const VAULT_PATH: &str = "/nexus.bin";
 pub const LS: CommandSpec = CommandSpec {
     names: &["LS"],
     usage: "LS",
-    summary: "List files",
+    summary: help_text!("List files"),
     category: Category::Storage,
     scope: Scope::Any,
     run: |_, _, out| defer(out, FileJob::List),
@@ -56,7 +56,7 @@ pub const LS: CommandSpec = CommandSpec {
 pub const FS: CommandSpec = CommandSpec {
     names: &["FS"],
     usage: "FS",
-    summary: "Filesystem space",
+    summary: help_text!("Filesystem space"),
     category: Category::Storage,
     scope: Scope::Any,
     run: |_, _, out| defer(out, FileJob::Usage),
@@ -66,7 +66,7 @@ pub const FS: CommandSpec = CommandSpec {
 pub const CAT: CommandSpec = CommandSpec {
     names: &["CAT"],
     usage: "CAT <file>",
-    summary: "Send a file (up to 700 B) as base64",
+    summary: help_text!("Send a file (up to 700 B) as base64"),
     category: Category::Storage,
     scope: Scope::Any,
     run: |invocation, _, out| with_file(invocation, out, FileJob::Cat),
@@ -76,7 +76,7 @@ pub const CAT: CommandSpec = CommandSpec {
 pub const RM: CommandSpec = CommandSpec {
     names: &["RM"],
     usage: "RM <file>",
-    summary: "Delete a file",
+    summary: help_text!("Delete a file"),
     category: Category::Storage,
     scope: Scope::Any,
     run: |invocation, _, out| with_file(invocation, out, FileJob::Remove),
@@ -86,7 +86,7 @@ pub const RM: CommandSpec = CommandSpec {
 pub const LOAD: CommandSpec = CommandSpec {
     names: &["LOAD"],
     usage: "LOAD",
-    summary: "Reload /nexus.bin into RAM, dropping unsaved changes",
+    summary: help_text!("Reload /nexus.bin into RAM, dropping unsaved changes"),
     category: Category::Storage,
     scope: Scope::Any,
     run: |_, _, out| defer(out, FileJob::Load),
@@ -96,7 +96,7 @@ pub const LOAD: CommandSpec = CommandSpec {
 pub const VAULT: CommandSpec = CommandSpec {
     names: &["VAULT", "VST"],
     usage: "VAULT",
-    summary: "Summary of the saved /nexus.bin",
+    summary: help_text!("Summary of the saved /nexus.bin"),
     category: Category::Storage,
     scope: Scope::Any,
     run: |invocation, _, out| {
@@ -112,7 +112,7 @@ pub const VAULT: CommandSpec = CommandSpec {
 pub const VDF: CommandSpec = CommandSpec {
     names: &["VDF"],
     usage: "VDF",
-    summary: "Vault fields that SAVE would change",
+    summary: help_text!("Vault fields that SAVE would change"),
     category: Category::Storage,
     scope: Scope::Any,
     run: |_, _, out| defer(out, FileJob::Diff),

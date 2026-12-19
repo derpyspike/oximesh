@@ -14,7 +14,7 @@ use crate::response::Response;
 pub const BLE: CommandSpec = CommandSpec {
     names: &["BLE"],
     usage: "BLE [STATUS|dBm]",
-    summary: "Bluetooth TX power until reboot",
+    summary: help_text!("Bluetooth TX power until reboot"),
     category: Category::System,
     scope: Scope::Any,
     run: ble,

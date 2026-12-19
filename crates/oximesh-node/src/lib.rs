@@ -60,6 +60,8 @@ pub mod flrc;
 pub mod gps;
 pub mod hardcoded_defaults;
 pub mod hop_scaling;
+#[cfg(feature = "ip-modem")]
+pub mod ip_modem;
 #[cfg(feature = "oxicore-repeater-admin")]
 pub mod jc_admin;
 pub mod jc_companion;

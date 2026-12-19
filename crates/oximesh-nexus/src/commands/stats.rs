@@ -12,7 +12,7 @@ use crate::response::Response;
 pub const STATS: CommandSpec = CommandSpec {
     names: &["STATS"],
     usage: "STATS",
-    summary: "Packet counters and node database size",
+    summary: help_text!("Packet counters and node database size"),
     category: Category::Stats,
     scope: Scope::Any,
     run: stats,

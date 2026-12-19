@@ -2489,9 +2489,9 @@ mod tests {
             .is_some());
         assert_eq!(last(&a), 1001);
 
-        // Exactly 32 signed app bytes (flags + 31 name bytes), then unsigned
-        // bytes: they never reach the name.
-        let name = "N".repeat(31);
+        // Exactly 32 signed app bytes (flags, the firmware tag and 29 name
+        // bytes), then unsigned bytes: they never reach the name.
+        let name = "N".repeat(29);
         let mut padded = advert_at(&bob, &name, 1002);
         padded.extend_from_slice(b"EVIL").unwrap();
         let Some(Event::Node { name: got, .. }) = a.handle_frame(&padded, core::iter::empty(), 0)

@@ -273,8 +273,13 @@ impl CommandTable {
         invocation.origin = origin;
         let result = (spec.run)(&invocation, context, response);
         // Every command answers (Jenny's rule): one that wrote nothing and
-        // left no job behind says so, error or not.
-        if response.is_empty() && response.deferred().is_none() && !response.answered_elsewhere() {
+        // left no job behind says so, error or not, unless it stays silent
+        // on purpose.
+        if response.is_empty()
+            && response.deferred().is_none()
+            && !response.answered_elsewhere()
+            && !response.is_silent()
+        {
             let _ = match result {
                 Err(error) => core::write!(response, "OM {}: {}", spec.name(), error.text()),
                 Ok(()) => core::write!(response, "OM {}: done", spec.name()),

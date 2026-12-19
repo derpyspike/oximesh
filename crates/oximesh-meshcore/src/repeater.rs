@@ -43,6 +43,34 @@ const SIGNATURE_SIZE: usize = 64;
 const MAX_ADVERT_DATA_SIZE: usize = 32;
 const ADV_NAME_MASK: u8 = 0x80;
 const ADV_LATLON_MASK: u8 = 0x10;
+/// Upstream `ADV_FEAT2_MASK`: a u16 after the position (and FEAT1).
+const ADV_FEAT2_MASK: u8 = 0x40;
+
+/// The firmware tag our ADVERTs carry in FEAT2, laid out as ZephCore's
+/// (1.19.1, marker 'Z'): low byte 'O' for OxiCore, high byte
+/// `(minor << 3) | min(patch, 7)` of version `minor.patch`.
+pub const fn firmware_tag(minor: u8, patch: u8) -> u16 {
+    let patch = if patch > 7 { 7 } else { patch };
+    u16::from_le_bytes([b'O', (minor << 3) | patch])
+}
+
+/// One decimal part of the crate version.
+const fn version_part(text: &str) -> u8 {
+    let bytes = text.as_bytes();
+    let mut value = 0u8;
+    let mut at = 0;
+    while at < bytes.len() {
+        value = value * 10 + (bytes[at] - b'0');
+        at += 1;
+    }
+    value
+}
+
+/// This build's [`firmware_tag`].
+pub const OWN_FIRMWARE_TAG: u16 = firmware_tag(
+    version_part(env!("CARGO_PKG_VERSION_MINOR")),
+    version_part(env!("CARGO_PKG_VERSION_PATCH")),
+);
 const CTL_DISCOVER_REQ: u8 = 0x80;
 const CTL_DISCOVER_RESP: u8 = 0x90;
 const PATH_COUNT_MASK: u8 = 0x3F;
@@ -109,6 +137,11 @@ pub struct Config {
     pub advert_local_min: u16,
     /// Automatic flood ADVERT interval, minutes (0 = off).
     pub advert_flood_min: u16,
+    /// `JC ADVTYPE`: the type our ADVERTs carry whatever the Meshtastic
+    /// role, `ADV_TYPE_CHAT` or `ADV_TYPE_REPEATER`; 0 = by the role.
+    pub advert_type: u8,
+    /// `JC ADVTAG`: our ADVERTs carry the firmware tag.
+    pub advert_tag: bool,
 }
 
 impl Default for Config {
@@ -122,6 +155,8 @@ impl Default for Config {
             flood_max_advert: 8,
             advert_local_min: 0,
             advert_flood_min: 0,
+            advert_type: 0,
+            advert_tag: true,
         }
     }
 }
@@ -143,6 +178,33 @@ impl Config {
     pub fn set_advert_intervals(&mut self, local: u16, flood: u16) {
         self.advert_local_min = local.min(10_080);
         self.advert_flood_min = flood.min(10_080);
+    }
+
+    /// The FEAT2 value for our ADVERTs: this build's tag unless
+    /// `JC ADVTAG OFF`.
+    pub const fn firmware_tag(&self) -> Option<u16> {
+        if self.advert_tag {
+            Some(OWN_FIRMWARE_TAG)
+        } else {
+            None
+        }
+    }
+
+    /// `JC ADVTYPE`: chat or repeater; anything else is by the role (0).
+    pub fn set_advert_type(&mut self, kind: u8) {
+        self.advert_type = match kind {
+            ADV_TYPE_CHAT | ADV_TYPE_REPEATER => kind,
+            _ => 0,
+        };
+    }
+
+    /// The type our ADVERTs carry with Meshtastic role `role`: the forced
+    /// one, else [`node_type_for_role`].
+    pub const fn advert_type_for_role(&self, role: u32) -> u8 {
+        match self.advert_type {
+            0 => node_type_for_role(role),
+            forced => forced,
+        }
     }
 
     /// C++ `ownPathLenByte`: no hops yet, our path-hash width.
@@ -754,13 +816,14 @@ const TEST_CLIENT_PUBLIC: [u8; 32] = [
 ];
 
 /// A signed ADVERT of `identity` as `node_type` (upstream
-/// `AdvertDataBuilder`: latitude and longitude before the name, which gets
-/// the rest of the 32 bytes): a flood with `flood_path_len` as its path
-/// length byte, or zero-hop. Its length.
+/// `AdvertDataBuilder`: latitude and longitude, then FEAT2 (`tag`), before
+/// the name, which gets the rest of the 32 bytes): a flood with
+/// `flood_path_len` as its path length byte, or zero-hop. Its length.
 pub fn advert_frame(
     identity: &Identity,
     node_type: u8,
     position: Option<(i32, i32)>,
+    tag: Option<u16>,
     name: &str,
     timestamp: u32,
     flood_path_len: Option<u8>,
@@ -774,6 +837,11 @@ pub fn advert_frame(
         app[1..5].copy_from_slice(&lat.to_le_bytes());
         app[5..9].copy_from_slice(&lon.to_le_bytes());
         app_len += 8;
+    }
+    if let Some(tag) = tag {
+        app[0] |= ADV_FEAT2_MASK;
+        app[app_len..app_len + 2].copy_from_slice(&tag.to_le_bytes());
+        app_len += 2;
     }
     if !name.is_empty() {
         let mut len = name.len().min(MAX_ADVERT_DATA_SIZE - app_len);
@@ -1380,7 +1448,9 @@ impl Repeater {
         if req[0] & 0xF0 != CTL_DISCOVER_REQ
             || !allow_reply
             || self.policy.has(FEATURE_BLOCK_DISC)
-            || req[1] & (1 << self.node_type) == 0
+            // We answer as a repeater only (and only while relaying,
+            // `allow_reply`), whatever our ADVERTs say (Jenny, 2026-12-14).
+            || req[1] & (1 << ADV_TYPE_REPEATER) == 0
         {
             return;
         }
@@ -1398,7 +1468,7 @@ impl Repeater {
         let mut reply = [0u8; 8 + PUB_KEY_SIZE];
         reply[0] = (0x0B << 2) | 0x02;
         reply[1] = 0;
-        reply[2] = CTL_DISCOVER_RESP | self.node_type;
+        reply[2] = CTL_DISCOVER_RESP | ADV_TYPE_REPEATER;
         reply[3] = (snr * 4.0) as i8 as u8;
         reply[4..8].copy_from_slice(&req[2..6]);
         reply[8..8 + key_len].copy_from_slice(&our_key[..key_len]);
@@ -1684,6 +1754,7 @@ impl Repeater {
             self.identity.as_ref()?,
             self.node_type,
             self.advert_position,
+            self.config.firmware_tag(),
             name,
             timestamp,
             path_len,
@@ -2090,6 +2161,14 @@ mod tests {
         assert_eq!(&out[8..len], &key);
         repeater.clear_pending(20);
 
+        // A node that advertises as a companion still answers as a repeater.
+        let mut chat = relay_with_identity();
+        chat.node_type = ADV_TYPE_CHAT;
+        chat.handle_received(&request, 6.25, 40, true, true, 0, &mut Low);
+        let mut reply = [0u8; MAX_FRAME_LEN];
+        chat.take_pending(&mut reply, 20).unwrap();
+        assert_eq!(reply[2], 0x90 | ADV_TYPE_REPEATER);
+
         // Our own discovery collects the reply.
         let mut asker = relay_with_identity();
         asker.identity = Identity::from_seed(&[0x5A; 32]).or(Identity::from_seed(&[0x5B; 32]));
@@ -2098,6 +2177,61 @@ mod tests {
         assert_eq!(asker.neighbors().len(), 1);
         assert_eq!(asker.neighbors()[0].public_key, key);
         assert!(!asker.discovery_active(60_000));
+    }
+
+    #[test]
+    fn the_firmware_tag_sits_between_the_position_and_the_name() {
+        // 0.2.0 as ZephCore would pack it, with 'O' for OxiCore.
+        assert_eq!(firmware_tag(2, 0), 0x104F);
+        assert_eq!(firmware_tag(2, 9), 0x174F);
+        let identity = Identity::from_seed(&[7; 32]).unwrap();
+        let mut frame = [0u8; MAX_FRAME_LEN];
+        let len = advert_frame(
+            &identity,
+            ADV_TYPE_REPEATER,
+            Some((1, 2)),
+            Some(0x104F),
+            "Oxi",
+            1_764_633_600,
+            None,
+            &mut frame,
+        );
+        let app = &frame[102..len];
+        assert_eq!(app[0], ADV_TYPE_REPEATER | 0x80 | 0x40 | 0x10);
+        assert_eq!(&app[9..11], &[0x4F, 0x10]);
+        assert_eq!(&app[11..], b"Oxi");
+        assert!(verify_advert(&frame[2..len]));
+
+        // Without the tag the name follows the flags, and gets two more
+        // bytes of the 32.
+        let long = "0123456789012345678901234567890123456789";
+        let len = advert_frame(&identity, 1, None, None, long, 1, None, &mut frame);
+        assert_eq!(frame[102], 1 | 0x80);
+        assert_eq!(len - 103, 31);
+        let len = advert_frame(&identity, 1, None, Some(0x104F), long, 1, None, &mut frame);
+        assert_eq!(len - 103, 31);
+        assert_eq!(&frame[105..len], &long.as_bytes()[..29]);
+
+        let mut config = Config::default();
+        assert_eq!(config.firmware_tag(), Some(OWN_FIRMWARE_TAG));
+        assert_eq!(OWN_FIRMWARE_TAG.to_le_bytes()[0], b'O');
+        config.advert_tag = false;
+        assert_eq!(config.firmware_tag(), None);
+    }
+
+    #[test]
+    fn a_forced_advert_type_wins_over_the_role() {
+        let mut config = Config::default();
+        // By the role: ROUTER (2) is a repeater, CLIENT (0) a companion.
+        assert_eq!(config.advert_type_for_role(2), ADV_TYPE_REPEATER);
+        assert_eq!(config.advert_type_for_role(0), ADV_TYPE_CHAT);
+        config.set_advert_type(ADV_TYPE_CHAT);
+        assert_eq!(config.advert_type_for_role(2), ADV_TYPE_CHAT);
+        config.set_advert_type(ADV_TYPE_REPEATER);
+        assert_eq!(config.advert_type_for_role(0), ADV_TYPE_REPEATER);
+        // Room and sensor cannot be forced.
+        config.set_advert_type(ADV_TYPE_ROOM);
+        assert_eq!(config.advert_type, 0);
     }
 
     #[test]
@@ -2110,22 +2244,24 @@ mod tests {
         let info = FrameInfo::parse(&out[..len]).unwrap();
         assert_eq!(info.payload_type, PayloadType::Advert);
         assert!(verify_advert(&out[info.header_len..len]));
-        assert_eq!(out[102], ADV_TYPE_REPEATER | 0x80);
+        assert_eq!(out[102], ADV_TYPE_REPEATER | 0x80 | 0x40);
+        assert_eq!(&out[103..105], &OWN_FIRMWARE_TAG.to_le_bytes());
         out[len - 1] ^= 1;
         assert!(!verify_advert(&out[info.header_len..len]));
 
-        // With a position: flag 0x10, latitude and longitude, then a name
-        // cut to the 23 bytes left.
+        // With a position: flag 0x10, latitude and longitude, the firmware
+        // tag, then a name cut to the 21 bytes left.
         let mut repeater = relay_with_identity();
         repeater.advert_position = Some((40_416_775, -3_703_790));
         let long = "A rather long node name here";
         let len = repeater.build_advert(&mut out, long, 1, true).unwrap();
         let info = FrameInfo::parse(&out[..len]).unwrap();
         assert!(verify_advert(&out[info.header_len..len]));
-        assert_eq!(out[102], ADV_TYPE_REPEATER | 0x80 | 0x10);
+        assert_eq!(out[102], ADV_TYPE_REPEATER | 0x80 | 0x40 | 0x10);
         assert_eq!(&out[103..107], &40_416_775i32.to_le_bytes());
         assert_eq!(&out[107..111], &(-3_703_790i32).to_le_bytes());
-        assert_eq!(&out[111..len], &long.as_bytes()[..23]);
+        assert_eq!(&out[111..113], &OWN_FIRMWARE_TAG.to_le_bytes());
+        assert_eq!(&out[113..len], &long.as_bytes()[..21]);
     }
 
     #[test]

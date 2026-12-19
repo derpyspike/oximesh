@@ -8,6 +8,12 @@ use oximesh_store::nexus_vault::{fields, NexusVault};
 const ENABLED: usize = 4;
 const RELAY: usize = 5;
 const PATH_HASH: usize = 6;
+/// C++ `reserved`: `JC ADVTYPE` in the low bits (0 = by the role), and
+/// [`ADVERT_TAG_OFF`].
+const ADVERT_TYPE: usize = 7;
+/// `JC ADVTAG OFF`. The set bit is "off", so a vault from before the tag
+/// has it on.
+const ADVERT_TAG_OFF: u8 = 0x80;
 
 /// The relay settings.
 pub fn config(vault: &NexusVault) -> Config {
@@ -20,6 +26,8 @@ pub fn config(vault: &NexusVault) -> Config {
         ..Config::default()
     };
     config.set_path_hash_size(jen[PATH_HASH]);
+    config.set_advert_type(jen[ADVERT_TYPE] & !ADVERT_TAG_OFF);
+    config.advert_tag = jen[ADVERT_TYPE] & ADVERT_TAG_OFF == 0;
     config.set_flood_limits(flood[0], flood[1], flood[2]);
     config.set_advert_intervals(
         u16::from_le_bytes([advert[0], advert[1]]),
@@ -35,6 +43,7 @@ pub fn set_config(vault: &mut NexusVault, config: &Config) {
     jen[ENABLED] = u8::from(config.enabled);
     jen[RELAY] = u8::from(config.relay);
     jen[PATH_HASH] = config.path_hash_size;
+    jen[ADVERT_TYPE] = config.advert_type | if config.advert_tag { 0 } else { ADVERT_TAG_OFF };
     vault.set_bytes(fields::JEN_CONFIG, &jen);
     let mut flood = [0u8; 4];
     flood.copy_from_slice(vault.bytes(fields::JEN_FLOOD));

@@ -16,7 +16,7 @@ use crate::response::Response;
 pub const PRALLOW: CommandSpec = CommandSpec {
     names: &["PRALLOW", "PRWHITELIST"],
     usage: "PRALLOW [ADD|REM <hash>|LIST]",
-    summary: "Only relay undecodable packets on these channel hashes",
+    summary: help_text!("Only relay undecodable packets on these channel hashes"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: private_list,
@@ -26,7 +26,7 @@ pub const PRALLOW: CommandSpec = CommandSpec {
 pub const PRBLOCK: CommandSpec = CommandSpec {
     names: &["PRBLOCK", "PRBLACKLIST"],
     usage: "PRBLOCK [ADD|REM <hash>|LIST]",
-    summary: "Drop undecodable packets on these channel hashes",
+    summary: help_text!("Drop undecodable packets on these channel hashes"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: private_list,
@@ -36,7 +36,7 @@ pub const PRBLOCK: CommandSpec = CommandSpec {
 pub const RDROP: CommandSpec = CommandSpec {
     names: &["RDROP", "RUNDROP"],
     usage: "RDROP [<relay hex>|CLEAR|LIST]",
-    summary: "Drop packets relayed by a node (relay byte)",
+    summary: help_text!("Drop packets relayed by a node (relay byte)"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: rdrop,
@@ -46,7 +46,7 @@ pub const RDROP: CommandSpec = CommandSpec {
 pub const IDR: CommandSpec = CommandSpec {
     names: &["IDR", "IGNORE-DUPE-RELAY", "UNIDR"],
     usage: "IDR [<relay hex>|CLEAR|LIST], UNIDR <relay hex>",
-    summary: "Never cancel our relay because of these relays' copies",
+    summary: help_text!("Never cancel our relay because of these relays' copies"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: idr,
@@ -56,7 +56,7 @@ pub const IDR: CommandSpec = CommandSpec {
 pub const NIGN: CommandSpec = CommandSpec {
     names: &["NIGN"],
     usage: "NIGN [ADD|REM <!id>|LIST]",
-    summary: "Drop every packet from a node",
+    summary: help_text!("Drop every packet from a node"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: nign,

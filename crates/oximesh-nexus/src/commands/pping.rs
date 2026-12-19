@@ -23,7 +23,7 @@ use crate::response::{floor_char_boundary, Response};
 pub const PPING: CommandSpec = CommandSpec {
     names: &["PPING*"],
     usage: "PPING [ON|OFF|RSSI|SNR|FREQERR|FLAGS|CHAN|EMOJI|HEADER|SETHEX|GETHEX ...]",
-    summary: "Public ping responder (/ping, /test, /prueba)",
+    summary: help_text!("Public ping responder (/ping, /test, /prueba)"),
     category: Category::Text,
     scope: Scope::Any,
     run: pping,

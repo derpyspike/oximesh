@@ -16,7 +16,7 @@ use crate::response::Response;
 pub const WIFIOTA: CommandSpec = CommandSpec {
     names: &["WIFIOTA", "OTA", "OTAINFO"],
     usage: "WIFIOTA",
-    summary: "ESP32 OTA loader info, update mode and running slot",
+    summary: help_text!("ESP32 OTA loader info, update mode and running slot"),
     category: Category::System,
     scope: Scope::Any,
     run: wifiota,
@@ -26,7 +26,7 @@ pub const WIFIOTA: CommandSpec = CommandSpec {
 pub const OTAMODE: CommandSpec = CommandSpec {
     names: &["OTAMODE"],
     usage: "OTAMODE [MT|AB]",
-    summary: "Show or set how updates are taken: OTA loader (MT) or A/B slots",
+    summary: help_text!("Show or set how updates are taken: OTA loader (MT) or A/B slots"),
     category: Category::System,
     scope: Scope::Any,
     run: otamode,
@@ -36,7 +36,7 @@ pub const OTAMODE: CommandSpec = CommandSpec {
 pub const ROLLBACK: CommandSpec = CommandSpec {
     names: &["ROLLBACK"],
     usage: "ROLLBACK",
-    summary: "Boot the firmware in the other app slot",
+    summary: help_text!("Boot the firmware in the other app slot"),
     category: Category::System,
     scope: Scope::Any,
     run: rollback,
@@ -47,7 +47,9 @@ pub const ROLLBACK: CommandSpec = CommandSpec {
 pub const OXIOTA: CommandSpec = CommandSpec {
     names: &["OXIOTA"],
     usage: "OXIOTA [OFFER [ch]|QUERY [ch]|STOP]",
-    summary: "Updates in checked blocks: status, offer to or ask radio neighbours, stop",
+    summary: help_text!(
+        "Updates in checked blocks: status, offer to or ask radio neighbours, stop"
+    ),
     category: Category::System,
     scope: Scope::Any,
     run: ota,

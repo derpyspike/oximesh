@@ -22,7 +22,7 @@ use crate::sf_relay::{role, Kind, COUNT, SF_MIN, UNSET};
 pub const SETROLESF: CommandSpec = CommandSpec {
     names: &["SETROLESF"],
     usage: "SETROLESF <5-12> <CLIENT|MUTE|ROUTER|LATE|BASE|OFF>",
-    summary: "Relay role per SF. Bare: list",
+    summary: help_text!("Relay role per SF. Bare: list"),
     category: Category::Radio,
     scope: Scope::Any,
     run: set_role_sf,
@@ -32,7 +32,7 @@ pub const SETROLESF: CommandSpec = CommandSpec {
 pub const SETREBROADCASTSF: CommandSpec = CommandSpec {
     names: &["SETREBROADCASTSF"],
     usage: "SETREBROADCASTSF <5-12> <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|OFF>",
-    summary: "Relay rebroadcast mode per SF. Bare: list",
+    summary: help_text!("Relay rebroadcast mode per SF. Bare: list"),
     category: Category::Radio,
     scope: Scope::Any,
     run: set_rebroadcast_sf,

@@ -16,7 +16,7 @@ use crate::response::Response;
 pub const FIREWALL: CommandSpec = CommandSpec {
     names: &["FIREWALL", "FW"],
     usage: "FIREWALL [DROPS|OUTDROPS|INVALIDS]",
-    summary: "Firewall status, or one section such as FW OUTDROPS",
+    summary: help_text!("Firewall status, or one section such as FW OUTDROPS"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: firewall,
@@ -26,7 +26,7 @@ pub const FIREWALL: CommandSpec = CommandSpec {
 pub const OUTDROP: CommandSpec = CommandSpec {
     names: &["OUTDROP"],
     usage: "OUTDROP <NI|PO|TL|TR|AD|RO>",
-    summary: "Stop sending our own packets of a kind",
+    summary: help_text!("Stop sending our own packets of a kind"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: outdrop,
@@ -36,7 +36,7 @@ pub const OUTDROP: CommandSpec = CommandSpec {
 pub const UNOUTDROP: CommandSpec = CommandSpec {
     names: &["UNOUTDROP"],
     usage: "UNOUTDROP <NI|PO|TL|TR|AD|RO>",
-    summary: "Send our own packets of a kind again",
+    summary: help_text!("Send our own packets of a kind again"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: outdrop,
@@ -46,7 +46,7 @@ pub const UNOUTDROP: CommandSpec = CommandSpec {
 pub const OUTDROPS: CommandSpec = CommandSpec {
     names: &["OUTDROPS"],
     usage: "OUTDROPS",
-    summary: "List the active output drops",
+    summary: help_text!("List the active output drops"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: outdrops,
@@ -56,7 +56,7 @@ pub const OUTDROPS: CommandSpec = CommandSpec {
 pub const HEXOUTDROPS: CommandSpec = CommandSpec {
     names: &["HEXOUTDROPS"],
     usage: "HEXOUTDROPS",
-    summary: "Show the output drop mask as hex",
+    summary: help_text!("Show the output drop mask as hex"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: hexoutdrops,
@@ -66,7 +66,7 @@ pub const HEXOUTDROPS: CommandSpec = CommandSpec {
 pub const SETHEXOUT: CommandSpec = CommandSpec {
     names: &["SETHEXOUT"],
     usage: "SETHEXOUT <hex>",
-    summary: "Set the whole output drop mask from hex",
+    summary: help_text!("Set the whole output drop mask from hex"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: sethexout,

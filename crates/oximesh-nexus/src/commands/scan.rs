@@ -1,6 +1,16 @@
 //! Signal analysis: `RSSILOG`, `RSSITEL`, `SIGSTATS`, `LCS`, and the scans
 //! that answer later (`NETSCAN`, `CLIENTSCAN`, `NOISE`, `FREQSCAN`), with
 //! the C++ texts.
+// A command left out of the image leaves its helpers unused.
+#![cfg_attr(
+    any(
+        feature = "no-cmd-clientscan",
+        feature = "no-cmd-netscan",
+        feature = "no-cmd-noise",
+        feature = "no-cmd-packetstats"
+    ),
+    allow(dead_code, unused_imports)
+)]
 
 use core::fmt::Write as _;
 
@@ -10,6 +20,7 @@ use crate::error::CommandError;
 use crate::invocation::Invocation;
 use crate::response::Response;
 
+#[cfg(not(feature = "no-cmd-packetstats"))]
 command!(
     RSSILOG,
     ["RSSILOG", "PL"],
@@ -42,6 +53,7 @@ command!(
     "Radio chip state samples",
     lcs
 );
+#[cfg(not(feature = "no-cmd-netscan"))]
 command!(
     NETSCAN,
     ["NETSCAN"],
@@ -50,6 +62,7 @@ command!(
     "Zero-hop traceroute, then 60 s of who answers",
     netscan
 );
+#[cfg(not(feature = "no-cmd-clientscan"))]
 command!(
     CLIENTSCAN,
     ["CLIENTSCAN"],
@@ -58,6 +71,7 @@ command!(
     "Send a text and list who repeats it (1-600 s)",
     clientscan
 );
+#[cfg(not(feature = "no-cmd-noise"))]
 command!(
     NOISE,
     ["NOISE"],
@@ -66,6 +80,7 @@ command!(
     "Noise floor snapshot (100 samples)",
     noise
 );
+#[cfg(not(feature = "no-cmd-noise"))]
 command!(
     FREQSCAN,
     ["FREQSCAN"],
@@ -108,8 +123,12 @@ fn rssitel(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     // Like RSSI and SR: the signal of the command packet, none for a local
-    // command (C++ `isFromUs`).
+    // command or our own broadcast (C++ `isFromUs`).
     if invocation.is_local() {
+        return Ok(());
+    }
+    if context.request_from_us() {
+        out.set_silent();
         return Ok(());
     }
     let Some(rx) = context.last_rx() else {

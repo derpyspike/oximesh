@@ -14,7 +14,7 @@ use crate::response::Response;
 pub const INFO: CommandSpec = CommandSpec {
     names: &["INFO"],
     usage: "INFO",
-    summary: "Node identity, firmware version, hardware and role",
+    summary: help_text!("Node identity, firmware version, hardware and role"),
     category: Category::System,
     scope: Scope::Any,
     run: info,
@@ -24,7 +24,7 @@ pub const INFO: CommandSpec = CommandSpec {
 pub const VERSION: CommandSpec = CommandSpec {
     names: &["VERSION", "V"],
     usage: "VERSION",
-    summary: "Firmware version string",
+    summary: help_text!("Firmware version string"),
     category: Category::System,
     scope: Scope::Any,
     run: version,
@@ -34,7 +34,7 @@ pub const VERSION: CommandSpec = CommandSpec {
 pub const SYS: CommandSpec = CommandSpec {
     names: &["SYS"],
     usage: "SYS",
-    summary: "System health: chip temperature, heap and uptime",
+    summary: help_text!("System health: chip temperature, heap and uptime"),
     category: Category::System,
     scope: Scope::Any,
     run: sys,
@@ -44,7 +44,7 @@ pub const SYS: CommandSpec = CommandSpec {
 pub const UPTIME: CommandSpec = CommandSpec {
     names: &["UPTIME", "UP"],
     usage: "UPTIME",
-    summary: "Time since boot",
+    summary: help_text!("Time since boot"),
     category: Category::System,
     scope: Scope::Any,
     run: uptime,
@@ -54,7 +54,7 @@ pub const UPTIME: CommandSpec = CommandSpec {
 pub const ROLE: CommandSpec = CommandSpec {
     names: &["ROLE"],
     usage: "ROLE",
-    summary: "Active device role",
+    summary: help_text!("Active device role"),
     category: Category::System,
     scope: Scope::Any,
     run: role,
@@ -64,7 +64,7 @@ pub const ROLE: CommandSpec = CommandSpec {
 pub const HEAP: CommandSpec = CommandSpec {
     names: &["HEAP"],
     usage: "HEAP",
-    summary: "Heap usage and free bytes",
+    summary: help_text!("Heap usage and free bytes"),
     category: Category::System,
     scope: Scope::Any,
     run: heap,
@@ -74,7 +74,7 @@ pub const HEAP: CommandSpec = CommandSpec {
 pub const RAM: CommandSpec = CommandSpec {
     names: &["RAM", "MEM"],
     usage: "RAM",
-    summary: "Heap, static RAM and free stack at its high-water mark",
+    summary: help_text!("Heap, static RAM and free stack at its high-water mark"),
     category: Category::System,
     scope: Scope::Any,
     run: ram,
@@ -127,7 +127,7 @@ fn ram(
 pub const CPU: CommandSpec = CommandSpec {
     names: &["CPU", "CPUFREQ"],
     usage: "CPU [80|160|240]",
-    summary: "Show or set the CPU clock (SAVE keeps it)",
+    summary: help_text!("Show or set the CPU clock (SAVE keeps it)"),
     category: Category::System,
     scope: Scope::Any,
     run: cpu,
@@ -139,7 +139,7 @@ pub const CPU: CommandSpec = CommandSpec {
 pub const FAULTS: CommandSpec = CommandSpec {
     names: &["FAULTS", "HEALTH"],
     usage: "FAULTS",
-    summary: "Show subsystems that are degraded or failed",
+    summary: help_text!("Show subsystems that are degraded or failed"),
     category: Category::System,
     scope: Scope::Any,
     run: faults,
@@ -172,7 +172,7 @@ fn faults(
 pub const FSFORMAT: CommandSpec = CommandSpec {
     names: &["FSFORMAT"],
     usage: "FSFORMAT CONFIRM",
-    summary: "Erase and format unreadable storage on the next boot",
+    summary: help_text!("Erase and format unreadable storage on the next boot"),
     category: Category::System,
     scope: Scope::Targeted,
     run: fsformat,
@@ -222,7 +222,7 @@ fn fsformat(
 pub const AUTOFORMAT: CommandSpec = CommandSpec {
     names: &["AUTOFORMAT"],
     usage: "AUTOFORMAT [ON|OFF]",
-    summary: "Format unreadable storage at boot (default ON)",
+    summary: help_text!("Format unreadable storage at boot (default ON)"),
     category: Category::System,
     scope: Scope::Any,
     run: autoformat,
@@ -262,7 +262,7 @@ fn autoformat(
 pub const OXIBACKUP: CommandSpec = CommandSpec {
     names: &["OXIBACKUP", "NBACKUP"],
     usage: "OXIBACKUP [NOW|RESTORE [CONFIRM]]",
-    summary: "Show, write or restore the identity/settings backup",
+    summary: help_text!("Show, write or restore the identity/settings backup"),
     category: Category::System,
     scope: Scope::Any,
     run: oxibackup,

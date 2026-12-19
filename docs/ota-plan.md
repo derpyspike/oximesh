@@ -153,9 +153,9 @@ Compression would shorten this; how much is not measured.
 - How big an FLRC frame the bursts use. The LR2021 takes 6 to 511 bytes
   (Semtech datasheet rev. 2.2, 18.4.2 `SetFlrcPacketParams`); above 256
   bytes the driver has to feed and drain the FIFO during the packet (FIFOs
-  are 256 bytes by default). The 127 bytes in `flrc.rs` are the SX1280's,
-  kept for the mesh's FLRC frames. Up to 255 bytes needs no driver change
-  beyond the length limit.
+  are 256 bytes by default). The mesh's FLRC frames went from the
+  SX1280's 127 bytes to 255 on 2026-12-19 (lora-phy passes lengths as a
+  byte); more needs FIFO streaming.
 - The command for the manual fast setting, and where it is stored.
 - Whether a node may refuse to serve updates (airtime of a relay is its
   owner's).

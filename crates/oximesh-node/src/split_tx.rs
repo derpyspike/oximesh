@@ -175,6 +175,12 @@ fn pinned_override(pin: Pin, home: &LinkConfig) -> TxOverride {
         params.spreading_factor = pin.sf;
     }
     if let Some(byte) = pin.sync_byte {
+        // A pin is a Meshtastic frame: never the receive-only hybrid word.
+        let byte = oximesh_hybrid::multi_sf::tx_syncword(
+            byte,
+            oximesh_hybrid::multi_sf::protocol::MESHTASTIC,
+            crate::tier_radio::meshtastic_sync(home),
+        );
         link.sync_word = oximesh_radio::SyncWord::Lora(state::sx126x_sync_word(byte));
     }
     TxOverride {

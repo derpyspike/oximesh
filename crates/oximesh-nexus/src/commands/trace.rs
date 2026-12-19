@@ -20,7 +20,7 @@ use crate::response::Response;
 pub const TRACE: CommandSpec = CommandSpec {
     names: &["TRACE", "TR"],
     usage: "TRACE <!id|name>",
-    summary: "Traceroute to a node; the route is the reply",
+    summary: help_text!("Traceroute to a node; the route is the reply"),
     category: Category::Routing,
     scope: Scope::Any,
     run: trace,
@@ -30,7 +30,7 @@ pub const TRACE: CommandSpec = CommandSpec {
 pub const TRACESF: CommandSpec = CommandSpec {
     names: &["TRACESF"],
     usage: "TRACESF <sf> <node>",
-    summary: "TRACE sent at <sf>",
+    summary: help_text!("TRACE sent at <sf>"),
     category: Category::Routing,
     scope: Scope::Any,
     run: trace_sf,

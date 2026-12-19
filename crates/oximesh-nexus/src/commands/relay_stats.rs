@@ -1,6 +1,11 @@
 //! `RELAYS`/`RY`, `SORTEDRELAYSTATS`/`SRY`, `HOPSTATS`/`HS` and
 //! `HOPMATRIX`/`HM` over the [`crate::traffic`] counters, with the C++
 //! texts.
+// A command left out of the image leaves its helpers unused.
+#![cfg_attr(
+    any(feature = "no-cmd-packetstats", feature = "no-cmd-relaystats"),
+    allow(dead_code, unused_imports)
+)]
 
 use core::fmt::Write as _;
 
@@ -13,40 +18,44 @@ use crate::response::Response;
 use crate::traffic::RelayCounter;
 
 /// `RELAYS` / `RY`.
+#[cfg(not(feature = "no-cmd-relaystats"))]
 pub const RELAYS: CommandSpec = CommandSpec {
     names: &["RELAYS", "RY"],
     usage: "RELAYS [<relay byte>]",
-    summary: "Packets heard per relay byte (direct and relayed)",
+    summary: help_text!("Packets heard per relay byte (direct and relayed)"),
     category: Category::Stats,
     scope: Scope::Any,
     run: relays,
 };
 
 /// `SORTEDRELAYSTATS` / `SRY`.
+#[cfg(not(feature = "no-cmd-relaystats"))]
 pub const SRY: CommandSpec = CommandSpec {
     names: &["SORTEDRELAYSTATS", "SRY"],
     usage: "SRY [<top N>]",
-    summary: "Relay stats sorted by total, busiest first",
+    summary: help_text!("Relay stats sorted by total, busiest first"),
     category: Category::Stats,
     scope: Scope::Any,
     run: sorted_relays,
 };
 
 /// `HOPSTATS` / `HS`.
+#[cfg(not(feature = "no-cmd-packetstats"))]
 pub const HOPSTATS: CommandSpec = CommandSpec {
     names: &["HOPSTATS", "HS"],
     usage: "HOPSTATS",
-    summary: "Received packets by hops used",
+    summary: help_text!("Received packets by hops used"),
     category: Category::Stats,
     scope: Scope::Any,
     run: hop_stats,
 };
 
 /// `HOPMATRIX` / `HM`.
+#[cfg(not(feature = "no-cmd-packetstats"))]
 pub const HOPMATRIX: CommandSpec = CommandSpec {
     names: &["HOPMATRIX", "HM"],
     usage: "HOPMATRIX",
-    summary: "Received packets by hop start and hops used",
+    summary: help_text!("Received packets by hop start and hops used"),
     category: Category::Stats,
     scope: Scope::Any,
     run: hop_matrix,

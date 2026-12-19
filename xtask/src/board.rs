@@ -654,6 +654,7 @@ mod tests {
                 "seeed-tracker-t1000-e",
                 "seeed-wio-tracker-l1",
                 "seeed-xiao-nrf52840-kit",
+                "seeed-xiao-nrf52840-nicerf-lr2021",
                 "seeed-xiao-s3",
                 "seeed-xiao-s3-nicerf-lr2021",
                 "station-g2",

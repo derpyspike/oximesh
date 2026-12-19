@@ -22,7 +22,7 @@ const REPLY_MAX: usize = 199;
 pub const HOPMASK: CommandSpec = CommandSpec {
     names: &["HOPMASK"],
     usage: "HOPMASK [<start> <limit>|OFF]",
-    summary: "Hop start/limit for every packet this node sends",
+    summary: help_text!("Hop start/limit for every packet this node sends"),
     category: Category::Routing,
     scope: Scope::Any,
     run: hopmask,
@@ -32,7 +32,7 @@ pub const HOPMASK: CommandSpec = CommandSpec {
 pub const CHM: CommandSpec = CommandSpec {
     names: &["CH-HOPMASK", "CHM"],
     usage: "CHM [<ch> <start> <limit>|<ch> OFF]",
-    summary: "Hop start/limit for packets this node sends on a channel",
+    summary: help_text!("Hop start/limit for packets this node sends on a channel"),
     category: Category::Routing,
     scope: Scope::Any,
     run: chm,
@@ -42,7 +42,7 @@ pub const CHM: CommandSpec = CommandSpec {
 pub const PHM: CommandSpec = CommandSpec {
     names: &["PORT-HOPMASK", "PHM"],
     usage: "PHM [<NI|TL|PO|TR|TX> <start> <limit>|<port> OFF]",
-    summary: "Hop start/limit for packets this node sends on a port",
+    summary: help_text!("Hop start/limit for packets this node sends on a port"),
     category: Category::Routing,
     scope: Scope::Any,
     run: phm,

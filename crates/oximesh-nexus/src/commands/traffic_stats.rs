@@ -5,6 +5,11 @@
 //!
 //! Each view copies the few numbers it needs out of
 //! [`crate::traffic::TrafficStats`] (4.8 KiB, never copied whole).
+// A command left out of the image leaves its helpers unused.
+#![cfg_attr(
+    any(feature = "no-cmd-chs", feature = "no-cmd-packetstats"),
+    allow(dead_code, unused_imports)
+)]
 
 use core::fmt::{self, Write as _};
 
@@ -17,6 +22,7 @@ use crate::invocation::Invocation;
 use crate::response::Response;
 use crate::traffic::TrafficStats;
 
+#[cfg(not(feature = "no-cmd-packetstats"))]
 command!(
     PACKETSTATS,
     ["PACKETSTATS", "PS"],
@@ -25,6 +31,7 @@ command!(
     "Received packets and bytes per port",
     packet_stats
 );
+#[cfg(not(feature = "no-cmd-packetstats"))]
 command!(
     SPS,
     ["SORTEDPACKETSTATS", "SPS"],
@@ -33,6 +40,7 @@ command!(
     "Ports sorted by packets, with rates since CLRSTATS",
     sorted_packet_stats
 );
+#[cfg(not(feature = "no-cmd-chs"))]
 command!(
     CHANNELSTATS,
     ["CHANNELSTATS", "CHS"],
@@ -41,6 +49,7 @@ command!(
     "Received packets and bytes per channel",
     channel_stats
 );
+#[cfg(not(feature = "no-cmd-chs"))]
 command!(
     SCHS,
     ["SORTEDCHANNELSTATS", "SCHS"],

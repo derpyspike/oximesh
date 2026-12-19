@@ -371,13 +371,18 @@ pub fn advert_now(flood: bool) -> bool {
     let Some(identity) = Identity::from_seed(&seed) else {
         return false;
     };
-    let path_len =
-        flood.then(|| crate::jencore::with(|repeater| repeater.config.own_path_len_byte()));
+    let (path_len, tag) = crate::jencore::with(|repeater| {
+        (
+            flood.then(|| repeater.config.own_path_len_byte()),
+            repeater.config.firmware_tag(),
+        )
+    });
     let mut frame = [0u8; MAX_FRAME_LEN];
     let len = repeater::advert_frame(
         &identity,
         repeater::ADV_TYPE_ROOM,
         None,
+        tag,
         &name,
         now_s,
         path_len,
@@ -852,6 +857,7 @@ mod tests {
         let len = repeater::advert_frame(
             &Identity::from_seed(&seed).unwrap(),
             repeater::ADV_TYPE_ROOM,
+            None,
             None,
             "Sala",
             1_764_633_600,

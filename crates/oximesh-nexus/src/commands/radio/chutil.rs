@@ -19,7 +19,7 @@ use crate::sf_airtime::{slot_for_sf, SF_MIN, SLOTS, UNKNOWN};
 pub const CHUTIL: CommandSpec = CommandSpec {
     names: &["CHUTIL"],
     usage: "CHUTIL",
-    summary: "Channel and TX use per SF (* = TX SF, ? = SF unknown)",
+    summary: help_text!("Channel and TX use per SF (* = TX SF, ? = SF unknown)"),
     category: Category::Radio,
     scope: Scope::Any,
     run: chutil_command,
@@ -30,7 +30,7 @@ pub const CHUTIL: CommandSpec = CommandSpec {
 pub const MSF: CommandSpec = CommandSpec {
     names: &["MSF"],
     usage: "MSF CHUTIL",
-    summary: "Same as CHUTIL",
+    summary: help_text!("Same as CHUTIL"),
     category: Category::Radio,
     scope: Scope::Any,
     run: msf,

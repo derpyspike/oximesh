@@ -1,0 +1,95 @@
+# Seeed XIAO nRF52840 with a NiceRF LR2021 module wired as the CutreTech
+# LR2021 (Jenny, 2026-12-19): the same XIAO pins the XIAO nRF52840 kit's
+# Wio-SX1262 uses for the radio (D1..D4, D8..D10), and the CutreTech's
+# button on D0. No screen (Jenny: none is soldered; the OLED code would not
+# leave room for the MeshCore images), D6/D7 unused. No C++ env for it.
+#
+# XIAO pins from variants/nrf52840/seeed_xiao_nrf52840_kit (variant.h, D-pins
+# through variant.cpp g_ADigitalPinMap, as boards/nrf/seeed-xiao-nrf52840-kit);
+# their use from variants/esp32s3/cutretech-esp32s3-lr2021/variant.h. The radio
+# settings are the NiceRF module's, as boards/esp/cutretech-esp32s3-lr2021 and
+# boards/nrf/nrf52-promicro-diy-nicerf-lr2021.
+
+name = "seeed-xiao-nrf52840-nicerf-lr2021"
+display_name = "Seeed XIAO nRF52840 NiceRF LR2021"
+mcu = "nrf52840"
+target = "thumbv7em-none-eabihf"
+firmware_crate = "oximesh-fw-nrf52"
+flash_tool = "nrfutil"
+# The XIAO nRF52840 kit's model: no Meshtastic model for this wiring.
+hw_model = "XiaoNrf52Kit"
+cpp_env = "seeed_xiao_nrf52840_kit"
+# The XIAO nRF52840 bootloader, as the kit: S140 7.x.
+ble = "softdevice-s140-v7"
+softdevice = "s140-v7"
+# No screen, no GPS.
+gps = false
+psram = false
+# The XIAO's 2 MB QSPI flash.
+external_flash = true
+# LED_STATE_ON 0 (common anode).
+led_active_low = true
+# The XIAO's battery divider: ADC_MULTIPLIER 3, switched on by VBAT_ENABLE low.
+battery_multiplier = 3.0
+battery_ctrl_active_low = true
+features = ["nodes-50", "tier"]
+
+[radio]
+kind = "lr2021"
+cs = "P0_04"     # D4
+sck = "P1_13"    # D8
+mosi = "P1_15"   # D10
+miso = "P1_14"   # D9
+reset = "P0_28"  # D2
+busy = "P0_29"   # D3
+dio1 = "P0_03"   # D1
+# NiceRF routes the module IRQ from DIO9 (LR2021_IRQ_DIO_NUM); RadioLib's
+# default DIO5 is the 2.4 GHz LNA switch here.
+irq_dio = 9
+# NiceRF: LR2021_DIO3_TCXO_VOLTAGE 3.3.
+tcxo_voltage_mv = 3300
+dcdc = true
+rx_boost = true
+max_power = 22
+# DIO7, the module's 2.4 GHz PA enable, held high (C++ LR2021_DIO7_PAEN_ALWAYS_HIGH).
+lr2021_gpio_high = [7]
+
+# The module's internal RF switch (the NiceRF rfswitch.h table).
+[radio.lr2021_rf_switch]
+dio5 = ["rx_hf"]
+dio6 = ["tx"]
+dio7 = ["rx_hf", "tx_hf"]
+dio8 = ["tx_hf"]
+
+[pins]
+# HICHG low: 100 mA charging (kit variant.cpp).
+charge_rate = "P0_13"
+led = "P0_30"           # green, PIN_LED1
+# The CutreTech's button on D0 (pull-up).
+button = "P0_02"        # D0
+battery = "P0_31"
+battery_ctrl = "P0_14"
+qspi_sck = "P0_21"
+qspi_csn = "P0_25"
+qspi_io0 = "P0_20"
+qspi_io1 = "P0_24"
+qspi_io2 = "P0_22"
+qspi_io3 = "P0_23"
+
+# Release images: the XIAO kit's, with the LR2021's ADS-B and without GPS.
+[release]
+features = ["ble-s140", "crash-capture", "module-external-notification", "persona-oxicore", "ext-contacts", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
+
+[[release.variant]]
+suffix = "oxicore"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
+
+[[release.variant]]
+suffix = "oxicore-rnode-all"
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
+
+# As the kit's C++ env: the satellite NodeDBs off.
+[satellites]
+positions = 0
+telemetry = 0
+environment = 0

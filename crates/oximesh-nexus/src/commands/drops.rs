@@ -16,7 +16,7 @@ use crate::response::Response;
 pub const DROP: CommandSpec = CommandSpec {
     names: &["DROP"],
     usage: "DROP <tag>",
-    summary: "Drop received packets of a kind (HELP DROP for tags)",
+    summary: help_text!("Drop received packets of a kind (HELP DROP for tags)"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: drop,
@@ -26,7 +26,7 @@ pub const DROP: CommandSpec = CommandSpec {
 pub const UNDROP: CommandSpec = CommandSpec {
     names: &["UNDROP"],
     usage: "UNDROP <tag>",
-    summary: "Stop dropping received packets of a kind",
+    summary: help_text!("Stop dropping received packets of a kind"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: drop,
@@ -36,7 +36,7 @@ pub const UNDROP: CommandSpec = CommandSpec {
 pub const DROPS: CommandSpec = CommandSpec {
     names: &["DROPS"],
     usage: "DROPS",
-    summary: "List the active drop tags",
+    summary: help_text!("List the active drop tags"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: drops,
@@ -46,7 +46,7 @@ pub const DROPS: CommandSpec = CommandSpec {
 pub const HEXDROPS: CommandSpec = CommandSpec {
     names: &["HEXDROPS"],
     usage: "HEXDROPS",
-    summary: "Show the drop mask as hex",
+    summary: help_text!("Show the drop mask as hex"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: hexdrops,
@@ -56,7 +56,7 @@ pub const HEXDROPS: CommandSpec = CommandSpec {
 pub const SETHEX: CommandSpec = CommandSpec {
     names: &["SETHEX"],
     usage: "SETHEX <hex>",
-    summary: "Set the whole drop mask from hex",
+    summary: help_text!("Set the whole drop mask from hex"),
     category: Category::Firewall,
     scope: Scope::Any,
     run: sethex,

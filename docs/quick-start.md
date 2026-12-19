@@ -174,9 +174,41 @@ It is in every image and **off by default**.
   DM, and their DMs arrive as direct texts. Repeaters show up but cannot be
   messaged. Sending needs the node's clock set (the phone sets it).
 - **Useful subcommands.** `JC STATUS`, `JC RELAY ON/OFF`, `JC NAME <name>`,
+  `JC ADVTYPE AUTO/COMPANION/REPEATER` (the type in the node's adverts:
+  by the Meshtastic role, or forced),
+  `JC ADVTAG ON/OFF` (on by default: the adverts say that the node runs
+  OxiCore and which version, in two bytes taken from the name),
   `JC ADVERT INTERVAL <local-min> <flood-min>` (automatic adverts, off by
   default), `JC CONTACTS`, `JC DISCOVER`, `JC PING`, `JC TRACE`,
   `JC REGION ...`. `HELP JC` lists them all.
+- **A repeater that shows up as one.** By default the adverts carry the
+  type of the Meshtastic role (ROUTER, ROUTER_LATE and REPEATER advertise
+  as repeaters, every other role as a companion). To force it:
+
+  ```text
+  /nexus-local JC ADVTYPE REPEATER   adverts say repeater (AUTO: by the role)
+  /nexus-local SAVE                  keep it after a reboot
+  /nexus-local JC ADVERT             send a flood advert now
+  /nexus-local JC ADVERT LOCAL       or a zero-hop one, direct range only
+  ```
+
+  `JC ADVERT` answers `flood ADVERT queued`, or says why not (OxiCore off,
+  no identity or clock time yet, queue full). With TIER on it goes out on
+  the tier that carries MeshCore (SF8 with `TIER MADRID`).
+- **Remote admin from the MeshCore app** (images with
+  `oxicore-repeater-admin`): off until a password is set, and saved at
+  once (no `SAVE` needed):
+
+  ```text
+  /nexus-local JC ADMIN PW <password>   1 to 15 characters
+  /nexus-local JC ADMIN ON              refused while there is no password
+  /nexus-local JC GUEST PW [<password>] empty: anyone may log in as a guest
+  /nexus-local JC GUEST ON
+  /nexus-local JC ADMIN                 shows both, never the passwords
+  ```
+
+  An admin password gives as much power as a trusted Nexus admin. All
+  the details: [`oxicore-repeater-admin.md`](oxicore-repeater-admin.md).
 
 ## 6. MeshCore phone apps
 
