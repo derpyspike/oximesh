@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Wio-LR2021 Dev Kit's PCA9535 I/O expander, at 0x21 on the OLED bus.
 //!
 //! The kit gates the OLED, camera and audio rails, the OLED and radio
