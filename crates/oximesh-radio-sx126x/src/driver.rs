@@ -466,6 +466,9 @@ where
     }
 
     async fn set_link(&mut self, link: &LinkConfig) -> Result<(), Self::Error> {
+        // A link the chip cannot do is refused here, and the old one stays:
+        // found only at the next arm, it left the node deaf.
+        self.modulation(link)?;
         self.ensure_modem(link).await?;
         if self.link != Some(*link) {
             // A new link needs a new arm.
@@ -725,6 +728,8 @@ fn bandwidth(value: u32) -> Result<Bandwidth, RadioError> {
         125_000 => Ok(Bandwidth::_125KHz),
         250_000 => Ok(Bandwidth::_250KHz),
         500_000 => Ok(Bandwidth::_500KHz),
+        406_250 => Ok(Bandwidth::_406KHz),
+        812_500 => Ok(Bandwidth::_812KHz),
         _ => Err(RadioError::InvalidConfiguration),
     }
 }

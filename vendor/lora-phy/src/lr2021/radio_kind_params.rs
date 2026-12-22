@@ -684,6 +684,8 @@ pub fn bandwidth_value(bw: Bandwidth) -> Result<u8, RadioError> {
         Bandwidth::_125KHz => Ok(0x04),
         Bandwidth::_250KHz => Ok(0x05),
         Bandwidth::_500KHz => Ok(0x06),
+        Bandwidth::_406KHz => Ok(0x0E),
+        Bandwidth::_812KHz => Ok(0x0F),
         Bandwidth::_7KHz | Bandwidth::_10KHz | Bandwidth::_15KHz | Bandwidth::_20KHz => {
             Err(RadioError::UnavailableBandwidth)
         }

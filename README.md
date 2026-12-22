@@ -239,6 +239,7 @@ keep their licence files under [`vendor/`](vendor/).
 | esp32-unified-ota | <https://github.com/derpyspike/esp32-unified-ota> | Jenny (`derpyspike`) and contributors | GPL-3.0 | The Wi-Fi/BLE OTA loader (MeshtasticOTA) in the second app slot; the Heltec V3 boot image includes the pinned release binary (`scripts/fetch-ota-loader.py`), not compiled from source |
 | nrf-softdevice | <https://github.com/embassy-rs/nrf-softdevice> | Embassy project and contributors | MIT OR Apache-2.0 (S140 bindings: Nordic licence) | The S140 SoftDevice BLE stack on nRF52 (vendored) |
 | lora-phy | <https://github.com/embassy-rs/lora-phy> | Embassy project and contributors | MIT OR Apache-2.0 | SX126x / LR11x0 radio driver, with OxiMesh's LR2021 driver added (vendored) |
+| lora-modulation | <https://github.com/lora-rs/lora-rs> | Louis Thiery and lora-rs contributors | MIT | LoRa modulation types for lora-phy (vendored, with the LR2021's 2.4 GHz bandwidths added) |
 | RadioLib | <https://github.com/jgromes/RadioLib> | Jan Gromeš (`jgromes`) and contributors | MIT | LR2021 opcodes, constants and sequences (7.7.1) |
 | littlefs2-rust | <https://github.com/duanjr/littlefs-rust> | `duanjr` and contributors | MIT | LittleFS in Rust (vendored, with OxiMesh's fixes) |
 | micropb | <https://github.com/YuhanLiin/micropb> | Yuhan Lin (`YuhanLiin`) and contributors | MIT OR Apache-2.0 | Protobuf code for the Meshtastic messages |

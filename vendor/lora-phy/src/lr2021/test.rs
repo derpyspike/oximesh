@@ -349,6 +349,28 @@ fn modulation_params() {
             2_450_000_000,
             [0xB6, 0x11],
         ),
+        // The 2.4 GHz presets MADRID24, SF24 and LF24
+        (
+            SpreadingFactor::_9,
+            Bandwidth::_406KHz,
+            CodingRate::_4_5,
+            2_482_000_000,
+            [0x9E, 0x10],
+        ),
+        (
+            SpreadingFactor::_7,
+            Bandwidth::_812KHz,
+            CodingRate::_4_5,
+            2_482_000_000,
+            [0x7F, 0x10],
+        ),
+        (
+            SpreadingFactor::_11,
+            Bandwidth::_812KHz,
+            CodingRate::_4_5,
+            2_482_000_000,
+            [0xBF, 0x11],
+        ),
     ];
     for (sf, bw, cr, hz, expected) in cases {
         r.spi.ops.clear();

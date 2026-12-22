@@ -2,7 +2,7 @@
 # Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 [workspace]
 resolver = "3"
-exclude = ["vendor/esp-storage", "vendor/lora-phy", "vendor/trouble-host", "vendor/nrf-softdevice", "vendor/littlefs2-rust"]
+exclude = ["vendor/esp-storage", "vendor/lora-modulation", "vendor/lora-phy", "vendor/trouble-host", "vendor/nrf-softdevice", "vendor/littlefs2-rust"]
 members = [
     "crates/oximesh-aprs",
     "crates/oximesh-crypto",

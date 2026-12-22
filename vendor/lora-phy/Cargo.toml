@@ -15,7 +15,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 defmt = { version = "0.3", optional = true }
 embassy-futures = "0.1"
-lora-modulation = { git = "https://github.com/lora-rs/lora-rs", rev = "2b70485d7847e1be19e40b40965d4fe5b8a3f893", version = ">=0.1.2" }
+lora-modulation = { path = "../lora-modulation", version = ">=0.1.2" }
 num-traits = { version = "0.2", default-features = false }
 embedded-hal = { version = "1" }
 embedded-hal-async = { version = "1" }

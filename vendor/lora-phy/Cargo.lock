@@ -93,7 +93,6 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 [[package]]
 name = "lora-modulation"
 version = "0.1.5"
-source = "git+https://github.com/lora-rs/lora-rs?rev=2b70485d7847e1be19e40b40965d4fe5b8a3f893#2b70485d7847e1be19e40b40965d4fe5b8a3f893"
 dependencies = [
  "defmt 0.3.101",
 ]

@@ -2142,7 +2142,6 @@ dependencies = [
 [[package]]
 name = "lora-modulation"
 version = "0.1.5"
-source = "git+https://github.com/lora-rs/lora-rs?rev=2b70485d7847e1be19e40b40965d4fe5b8a3f893#2b70485d7847e1be19e40b40965d4fe5b8a3f893"
 
 [[package]]
 name = "lora-phy"

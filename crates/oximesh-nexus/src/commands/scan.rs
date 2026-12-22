@@ -613,7 +613,7 @@ mod tests {
         let sub_ghz = names("SX1262");
         assert_eq!(sub_ghz.len(), 38);
         assert!(sub_ghz.iter().all(|preset| preset.freq_mhz < 1_000.0));
-        assert_eq!(names("LR2021").len(), 48);
+        assert_eq!(names("LR2021").len(), 46);
         assert!(sub_ghz.iter().any(|preset| preset.name == "SFNARROW"));
         assert!(sub_ghz.iter().all(|preset| preset.name.len() > 3));
         for (at, preset) in sub_ghz.iter().enumerate() {

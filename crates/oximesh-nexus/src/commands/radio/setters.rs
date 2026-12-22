@@ -737,6 +737,8 @@ fn preset_refusal(radio: &str, params: &Params) -> Option<&'static str> {
         Some("OM: Cannot set 2.4GHz preset on this single-band radio.")
     } else if !on_24 && !cap_sub {
         Some("OM: Cannot set Sub-GHz preset on this single-band radio.")
+    } else if params.bw == 1600 && radio.eq_ignore_ascii_case("LR2021") {
+        Some("OM: Turbo 2.4GHz presets (BW 1625 kHz) are not supported on this radio.")
     } else if params.bw == 31 && no_mini {
         Some("OM: Mini presets (BW 31.25 kHz) are not supported on this radio.")
     } else {

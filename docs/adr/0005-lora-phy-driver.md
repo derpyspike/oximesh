@@ -59,6 +59,5 @@ dependency:
   contention scheduler. There is no patch log file in the vendor directory
   yet; `git log -- vendor/lora-phy` is the record.
 - The pin `2b70485d…` above and the "unreleased commit" consequence are
-  historical. The vendored crate still pulls `lora-modulation` from that same
-  git revision (`vendor/lora-phy/Cargo.toml`), so builds are not yet fully
-  offline.
+  historical. Since 2026-12-22 `lora-modulation` from that revision is vendored
+  as well (`vendor/lora-modulation`), for the 2.4 GHz bandwidths.
