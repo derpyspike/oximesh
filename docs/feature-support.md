@@ -41,6 +41,7 @@ as `-spain` (SFNarrow built in, see [`../defaults/README.md`](../defaults/README
 | Heltec V4, Station G2, Station G3 | GPS position, XModem, MeshBeacon, OxiRNode, room server | — |
 | Vision Master E290, XIAO ESP32S3, CutreTech ESP32-S3 | XModem, MeshBeacon, OxiRNode, room server | — |
 | CutreTech ESP32-S3 LR2021, XIAO ESP32-S3 NiceRF LR2021 | XModem, MeshBeacon, OxiRNode, room server, ADS-B | — |
+| Wio-LR2021 Dev Kit | XModem, MeshBeacon, OxiRNode, room server, ADS-B | — |
 | Wio Tracker L1 | contacts on QSPI flash | `-oxicore`, `-oxicore-rnode-all` (without MeshBeacon: flash) |
 | Mesh-Tracker X1 | environment telemetry (SPA06), contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` (without the Nexus `HELP` command: flash) |
 | ProMicro NiceRF LR2021 | repeater admin, ADS-B | `-oxicore`, `-oxicore-rnode-all` |

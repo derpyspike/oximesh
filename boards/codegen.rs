@@ -57,11 +57,13 @@ const RADIO_SETTINGS: [&str; 12] = [
     "max_power",
 ];
 
-/// One assigned pin: its manifest key and the HAL field.
+/// One assigned pin: its manifest key and the HAL field. `number` is `None`
+/// for a line behind an I/O expander, which has no HAL field and no GPIO
+/// number; the firmware builds its own driver around its cfg.
 struct Pin {
     key: String,
     field: String,
-    number: u8,
+    number: Option<u8>,
 }
 
 /// Declares the board cfgs (`oximesh_pin`, `oximesh_display`,
@@ -529,6 +531,11 @@ pub fn generate(boards_dir: &Path, family: Family, board: &str, out: &Path) {
          macro_rules! board_pin {\n",
     );
     for pin in &pins {
+        // Expander lines have no HAL field: the firmware drives them
+        // itself, through its own cfg.
+        if pin.number.is_none() {
+            continue;
+        }
         code.push_str(&format!(
             "    ($p:ident, {}) => {{ $p.{} }};\n",
             pin.key, pin.field
@@ -538,7 +545,10 @@ pub fn generate(boards_dir: &Path, family: Family, board: &str, out: &Path) {
     // Pin numbers the sleep code needs without owning the pin: the radio
     // chip select it holds high, the button that wakes deep sleep.
     for key in ["radio_cs", "button"] {
-        let number = pins.iter().find(|pin| pin.key == key).map(|pin| pin.number);
+        let number = pins
+            .iter()
+            .find(|pin| pin.key == key)
+            .and_then(|pin| pin.number);
         code.push_str(&format!(
             "\n/// GPIO number of the manifest's `{key}`, if it has one.\n\
              #[allow(dead_code)]\n\
@@ -548,7 +558,7 @@ pub fn generate(boards_dir: &Path, family: Family, board: &str, out: &Path) {
     }
     fs::write(out.join("board.rs"), code).expect("write board.rs");
 
-    let mut numbers: Vec<u8> = pins.iter().map(|pin| pin.number).collect();
+    let mut numbers: Vec<u8> = pins.iter().filter_map(|pin| pin.number).collect();
     numbers.sort_unstable();
     numbers.dedup();
     fs::write(
@@ -593,8 +603,8 @@ fn manifests(family_dir: &Path) -> Vec<PathBuf> {
 fn pins_of(manifest: &Table, family: Family, path: &Path) -> Vec<Pin> {
     let mut pins = Vec::new();
     let mut add = |key: String, value: &Value| {
-        let (field, number) = match (family, value) {
-            (Family::Esp, Value::Integer(gpio)) => (format!("GPIO{gpio}"), *gpio as u8),
+        let (key, field, number) = match (family, value) {
+            (Family::Esp, Value::Integer(gpio)) => (key, format!("GPIO{gpio}"), Some(*gpio as u8)),
             (Family::Nrf, Value::String(name)) => {
                 let (port, pin) = name
                     .strip_prefix('P')
@@ -605,8 +615,14 @@ fn pins_of(manifest: &Table, family: Family, path: &Path) -> Vec<Pin> {
                     .unwrap_or_else(|| {
                         panic!("{}: {key} = {name:?} is not P<port>_<pin>", path.display())
                     });
-                (name.clone(), port * 32 + pin)
+                (key, name.clone(), Some(port * 32 + pin))
             }
+            // An I/O expander line ("<expander>-<pin>", as the Wio-LR2021
+            // Dev Kit's radio reset): no GPIO number and no HAL field. Its
+            // cfg value carries the line, so the firmware can tell it from
+            // a GPIO of the same role and build an expander-backed driver
+            // around it.
+            (Family::Esp, Value::String(name)) => (format!("{key}_{name}"), String::new(), None),
             _ => panic!(
                 "{}: {key} = {value} is not a pin for this family",
                 path.display()

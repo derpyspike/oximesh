@@ -1,0 +1,11 @@
+# The partition table for the kit's 16 MB flash: the C++ Nexus table's shape
+# (OTA slots, the LittleFS "spiffs" partition storage finds at boot, a
+# coredump slot), with the A/B app slots sized for the ~2.3 MB release image
+# and the filesystem taking the rest.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x400000,
+app1,     app,  ota_1,   0x410000,0x400000,
+spiffs,   data, spiffs,  0x810000,0x7E0000,
+coredump, data, coredump,0xFF0000,0x10000,

@@ -659,6 +659,7 @@ mod tests {
                 "seeed-xiao-s3-nicerf-lr2021",
                 "station-g2",
                 "station-g3",
+                "wio-lr2021-dev-kit",
             ]
         );
     }
