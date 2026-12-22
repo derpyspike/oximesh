@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! LoRa airtime accounting and the regional duty-cycle gate.
 //!
 //! Mirrors the C++ `AirTime` windows closely enough for the radio scheduler:
@@ -295,7 +297,10 @@ fn lora_time_ms(payload_len: usize, link: &LinkConfig, params: LoRaParams, denom
     let bw_hz = params.bandwidth_hz.max(1);
     let cr = u32::from(denominator) - 4;
     let symbol_ms = (1u32 << sf) as f32 / (bw_hz as f32 / 1000.0);
-    let de = u32::from(symbol_ms > 16.0);
+    // LDRO as the radio sets it: long symbols, and on the LR2021's 2.4 GHz
+    // path SF11/12 as well (lora-phy `low_data_rate_optimize`, from RadioLib).
+    let high_freq = link.frequency_hz > 1_500_000_000;
+    let de = u32::from(symbol_ms > 16.0 || (high_freq && sf > 10));
     let ih = u32::from(!link.packet.explicit_header);
     let crc = u32::from(link.packet.crc);
 
@@ -502,6 +507,24 @@ mod tests {
         assert_eq!(airtime.channel_percent(0), 1.0);
         assert!(airtime.tx_percent(0) > 0.0);
         assert_eq!(airtime.channel_percent(61_000), 0.0);
+    }
+
+    /// Review LOW-3e: SF11 at 812.5 kHz has short symbols, but on 2.4 GHz
+    /// the LR2021 still turns LDRO on, which makes the frame longer.
+    #[test]
+    fn sf11_on_2_4_ghz_is_timed_with_ldro() {
+        let mut sub_ghz = link();
+        let Modulation::Lora(params) = sub_ghz.modulation else {
+            unreachable!()
+        };
+        sub_ghz.modulation = Modulation::Lora(LoRaParams {
+            spreading_factor: 11,
+            bandwidth_hz: 812_500,
+            ..params
+        });
+        let mut wide = sub_ghz;
+        wide.frequency_hz = 2_425_000_000;
+        assert!(packet_time_ms(100, &wide) > packet_time_ms(100, &sub_ghz));
     }
 
     #[test]

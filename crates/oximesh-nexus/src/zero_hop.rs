@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus Zero-Hop: relays whose packets an infrastructure node passes on
 //! without spending a hop (C++ `Router::shouldDecrementHopLimit` and
 //! `NexusModule` `isZeroHopNode`).

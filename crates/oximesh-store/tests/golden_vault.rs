@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Reads a `/nexus.bin` captured from a C++ Nexus board.
 //!
 //! Real vaults hold keys, so they never live in the repository. Point

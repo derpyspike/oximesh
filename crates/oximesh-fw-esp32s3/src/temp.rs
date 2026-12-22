@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! ESP32-S3 internal temperature sensor.
 //!
 //! `esp-hal` gates its `tsens` driver on `soc_has_tsens`, which is not set for

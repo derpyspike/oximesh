@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! RAM-only route health for learned next hops.
 //!
 //! The NodeDB remembers one next-hop byte per destination. That byte can go
@@ -26,16 +28,12 @@ struct Health {
 #[derive(Clone, Debug)]
 pub struct RouteHealth<const N: usize> {
     entries: [Option<Health>; N],
-    next: usize,
 }
 
 impl<const N: usize> RouteHealth<N> {
     /// Creates an empty table.
     pub const fn new() -> Self {
-        Self {
-            entries: [None; N],
-            next: 0,
-        }
+        Self { entries: [None; N] }
     }
 
     /// Records a newly learned next hop and resets its failure count.
@@ -52,14 +50,28 @@ impl<const N: usize> RouteHealth<N> {
             return;
         }
 
-        let index = self.next % N;
+        // C++ `getOrAllocRouteHealth`: the first free slot, else the
+        // record refreshed longest ago (not simply the next in turn, which
+        // could evict a route used a second ago while a slot was free).
+        let free = self.entries.iter().position(Option::is_none);
+        let oldest = || {
+            self.entries
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, entry)| {
+                    entry.map_or(0, |entry| now.elapsed_since(entry.refreshed_at))
+                })
+                .map_or(0, |(index, _)| index)
+        };
+        let Some(index) = free.or_else(|| (N > 0).then(oldest)) else {
+            return;
+        };
         self.entries[index] = Some(Health {
             destination,
             next_hop,
             refreshed_at: now,
             failures: 0,
         });
-        self.next = self.next.wrapping_add(1);
     }
 
     /// Marks a directed delivery as successful.
@@ -149,5 +161,23 @@ mod tests {
 
         health.forget(0xAA);
         assert_eq!(health.failures(0xAA), None);
+    }
+
+    #[test]
+    fn a_new_route_takes_a_free_slot_else_the_oldest() {
+        let mut table = RouteHealth::<2>::new();
+        let at = Millis::from_millis;
+        table.learned(1, 0x11, at(0));
+        table.learned(2, 0x22, at(10));
+        table.forget(1);
+        // A free slot: route 2 stays.
+        table.learned(3, 0x33, at(20));
+        assert!(table.failures(2).is_some() && table.failures(3).is_some());
+        // Full: route 2 was refreshed after 3 went in, so 3 goes.
+        table.succeeded(2, at(30));
+        table.learned(4, 0x44, at(40));
+        assert!(table.failures(2).is_some());
+        assert!(table.failures(3).is_none());
+        assert!(table.failures(4).is_some());
     }
 }

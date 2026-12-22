@@ -250,6 +250,68 @@ mod tests {
         );
     }
 
+    /// OxiMesh: a power cut can leave a pending move and an orphaned
+    /// directory pair together. Clearing the move kept the orphan count
+    /// zeroed, so the orphan stayed threaded for good (review H-18).
+    #[test]
+    fn mount_repairs_a_move_and_keeps_the_orphan_to_drop() {
+        let cfg = Config {
+            block_size: 512,
+            block_count: 64,
+        };
+        let mut device = MemoryBlockDevice::new_erased(cfg).expect("device");
+        Filesystem::format_device(&mut device).expect("format device");
+        let mut mounted = Filesystem::mount_device_mut(device).expect("mount device");
+        // Root ids follow the names (the superblock is id 0), so zdir comes
+        // last and deleting it shifts no other id.
+        mounted.create_file("/keep.txt", b"keep").expect("keep");
+        mounted.create_file("/moved.txt", b"moved").expect("moved");
+        mounted.create_dir("/zdir").expect("zdir");
+        let mut image = mounted.into_device().as_bytes().to_vec();
+
+        let fs = Filesystem::mount(&image, cfg).expect("mount before crash");
+        let root = fs.root.clone();
+        let orphan = fs.resolve_dir("/zdir").expect("zdir pair").pair;
+        let ids: Vec<(String, u16)> = fs
+            .files_in_pair_chain(&root)
+            .expect("root entries")
+            .into_iter()
+            .map(|file| (file.name, file.id))
+            .collect();
+        let id = |name: &str| ids.iter().find(|(n, _)| n == name).expect("entry").1;
+        assert!(id("keep.txt") < id("moved.txt") && id("moved.txt") < id("zdir"));
+
+        // One commit: zdir's DIRSTRUCT deleted (its pair stays threaded),
+        // a pending move of moved.txt and one orphan.
+        let start = root.active_block as usize * cfg.block_size;
+        let block = &mut image[start..start + cfg.block_size];
+        let mut payload = Vec::new();
+        let state = Tag::new(LFS_TYPE_DELETE, id("moved.txt"), 0).0 | 0x8000_0001;
+        payload.extend_from_slice(&state.to_le_bytes());
+        payload.extend_from_slice(&root.pair[0].to_le_bytes());
+        payload.extend_from_slice(&root.pair[1].to_le_bytes());
+        let entries = [
+            CommitEntry::new(Tag::new(LFS_TYPE_DELETE, id("zdir"), 0), &[]),
+            CommitEntry::new(Tag::new(LFS_TYPE_MOVESTATE, 0x3ff, 12), &payload),
+        ];
+        let mut writer = MetadataCommitWriter::append(block, 16, root.state).expect("append");
+        writer.write_entries(&entries).expect("write entries");
+        writer.finish().expect("finish commit");
+        let crashed = Filesystem::mount(&image, cfg).expect("mount crashed image");
+        assert!(crashed.global_state().has_move() && crashed.global_state().has_orphans());
+        assert!(crashed.resolve_dir("/zdir").is_err(), "zdir is unreferenced");
+
+        let device = MemoryBlockDevice::from_bytes(cfg, &image).expect("device from image");
+        let repaired = Filesystem::mount_device_mut(device).expect("mutable mount repairs");
+        assert_eq!(repaired.as_filesystem().global_state(), GlobalState::default());
+        assert_eq!(repaired.read_file("/keep.txt").expect("keep survives"), b"keep");
+        assert!(matches!(repaired.read_file("/moved.txt"), Err(Error::NotFound)));
+        assert!(
+            repaired.predecessor_in_thread(orphan).expect("thread scan").is_none(),
+            "the orphaned pair should be dropped from the thread"
+        );
+    }
+
     #[test]
     fn block_cycles_one_uses_c_odd_modulus_before_relocating() {
         let cfg = Config {
@@ -309,6 +371,145 @@ mod tests {
         }
         let mounted = Filesystem::mount_device_mut(fs.into_device()).expect("remount");
         assert_eq!(mounted.read_file("/prefs/f3.proto").expect("read"), data);
+    }
+
+    /// Every directory's pair (and its split tails) is on the metadata
+    /// thread, as C littlefs' traverse needs.
+    fn assert_dirs_threaded(fs: &FilesystemMut<MemoryBlockDevice>, dirs: &[String]) {
+        let (_, threaded) = fs.threaded_global_state().expect("thread walk");
+        for dir in dirs {
+            let head = fs.as_filesystem().resolve_dir(dir).expect("resolve dir");
+            for pair in fs.metadata_pair_chain(&head).expect("dir chain") {
+                assert!(
+                    threaded.iter().any(|p| FilesystemMut::<MemoryBlockDevice>::pair_is_sync(*p, pair.pair)),
+                    "{dir}: pair {:?} is not on the metadata thread",
+                    pair.pair
+                );
+            }
+        }
+    }
+
+    /// OxiMesh: on 128-byte blocks a mkdir that splits its parent failed
+    /// with Corrupt (its softtail counted as a file), and a split create
+    /// left the new directory off the thread (review C-05).
+    #[test]
+    fn small_blocks_mkdir_splits_keep_every_directory_threaded() {
+        let cfg = Config { block_size: 128, block_count: 224 };
+        let mut device = MemoryBlockDevice::new_erased(cfg).expect("device");
+        Filesystem::format_device(&mut device).expect("format");
+        let mut fs = Filesystem::mount_device_mut(device).expect("mount");
+        fs.create_dir("/prefs").expect("prefs");
+        for i in 0..6 {
+            fs.write_file(&alloc::format!("/prefs/f{i}.proto"), &[i as u8; 40]).expect("file");
+        }
+        let mut dirs = vec![String::from("/prefs")];
+        for i in 0..8 {
+            let root_dir = alloc::format!("/d{i}");
+            fs.create_dir(&root_dir).unwrap_or_else(|e| panic!("mkdir {root_dir}: {e:?}"));
+            dirs.push(root_dir);
+            let child = alloc::format!("/prefs/s{i}");
+            fs.create_dir(&child).unwrap_or_else(|e| panic!("mkdir {child}: {e:?}"));
+            dirs.push(child);
+            assert_dirs_threaded(&fs, &dirs);
+        }
+        let fs = Filesystem::mount_device_mut(fs.into_device()).expect("remount");
+        assert_dirs_threaded(&fs, &dirs);
+        assert!(fs.as_filesystem().global_state().is_zero());
+        for i in 0..6 {
+            assert_eq!(
+                fs.read_file(&alloc::format!("/prefs/f{i}.proto")).expect("read"),
+                [i as u8; 40]
+            );
+        }
+    }
+
+    /// OxiMesh: a rename into a full directory on 128-byte blocks splits it
+    /// with the move marker in the same commit, which failed with Corrupt
+    /// (review C-05).
+    #[test]
+    fn small_blocks_cross_directory_renames_split_the_destination() {
+        let cfg = Config { block_size: 128, block_count: 224 };
+        let mut device = MemoryBlockDevice::new_erased(cfg).expect("device");
+        Filesystem::format_device(&mut device).expect("format");
+        let mut fs = Filesystem::mount_device_mut(device).expect("mount");
+        fs.create_dir("/a").expect("a");
+        fs.create_dir("/b").expect("b");
+        for i in 0..10u8 {
+            fs.write_file(&alloc::format!("/a/f{i}"), &[i; 30]).expect("file");
+        }
+        for i in 0..10u8 {
+            fs.rename_file(&alloc::format!("/a/f{i}"), &alloc::format!("/b/f{i}"))
+                .unwrap_or_else(|e| panic!("rename f{i}: {e:?}"));
+            assert!(fs.as_filesystem().global_state().is_zero(), "move left pending");
+        }
+        let fs = Filesystem::mount_device_mut(fs.into_device()).expect("remount");
+        assert_dirs_threaded(&fs, &[String::from("/a"), String::from("/b")]);
+        for i in 0..10u8 {
+            assert_eq!(fs.read_file(&alloc::format!("/b/f{i}")).expect("read"), [i; 30]);
+            assert!(matches!(fs.read_file(&alloc::format!("/a/f{i}")), Err(Error::NotFound)));
+        }
+    }
+
+    /// A device that refuses to program the blocks a file already owns.
+    struct FrozenBlocks {
+        inner: MemoryBlockDevice,
+        frozen: Vec<u32>,
+    }
+
+    impl BlockDevice for FrozenBlocks {
+        fn config(&self) -> Config {
+            self.inner.config()
+        }
+
+        fn read(&self, block: u32, off: usize, out: &mut [u8]) -> Result<()> {
+            self.inner.read(block, off, out)
+        }
+
+        fn prog(&mut self, block: u32, off: usize, data: &[u8]) -> Result<()> {
+            assert!(!self.frozen.contains(&block), "file block {block} programmed again");
+            self.inner.prog(block, off, data)
+        }
+
+        fn erase(&mut self, block: u32) -> Result<()> {
+            assert!(!self.frozen.contains(&block), "file block {block} erased");
+            self.inner.erase(block)
+        }
+
+        fn sync(&mut self) -> Result<()> {
+            self.inner.sync()
+        }
+    }
+
+    /// OxiMesh: an append programmed the file's partial last block again in
+    /// place (XModem's 128-byte chunks on the nRF52, whose NVMC allows two
+    /// writes per word between erases); it now copies it to a fresh block,
+    /// as C's lfs_ctz_extend, and leaves the file's blocks alone (review
+    /// H-19).
+    #[test]
+    fn appends_leave_the_file_blocks_untouched() {
+        let cfg = Config { block_size: 128, block_count: 224 };
+        let device = FrozenBlocks {
+            inner: MemoryBlockDevice::new_erased(cfg).expect("device"),
+            frozen: Vec::new(),
+        };
+        let mut device = device;
+        Filesystem::format_device(&mut device).expect("format");
+        let mut fs = Filesystem::mount_device_mut(device).expect("mount");
+        let mut expected = vec![0x11u8; 300];
+        fs.write_file("/data.bin", &expected).expect("create");
+        for round in 0..12u8 {
+            let (_, file) = fs.find_record_in_pair_chain(&fs.fs.root.clone(), "data.bin").expect("record");
+            let FileData::Ctz { head, size } = file.data else { panic!("not a CTZ file") };
+            fs.device.frozen = fs.ctz_blocks_from_device(head, size).expect("blocks");
+            let chunk = vec![round; 40 + round as usize * 7];
+            fs.append_file("/data.bin", &chunk)
+                .unwrap_or_else(|e| panic!("append {round}: {e:?}"));
+            fs.device.frozen.clear();
+            expected.extend_from_slice(&chunk);
+            assert_eq!(fs.read_file("/data.bin").expect("read"), expected);
+        }
+        let fs = Filesystem::mount_device_mut(fs.into_device()).expect("remount");
+        assert_eq!(fs.read_file("/data.bin").expect("read"), expected);
     }
 
     /// OxiMesh: the firmware's save pattern on both board geometries. Each
@@ -403,6 +604,71 @@ mod tests {
                 20_000,
                 seed,
             );
+        }
+    }
+
+    /// A device that writes whole 32-bit words, as the nRF52 driver does,
+    /// and refuses a second write to any word before its block is erased.
+    struct WordsOnce {
+        inner: MemoryBlockDevice,
+        written: Vec<bool>,
+    }
+
+    impl BlockDevice for WordsOnce {
+        fn config(&self) -> Config {
+            self.inner.config()
+        }
+
+        fn read(&self, block: u32, off: usize, out: &mut [u8]) -> Result<()> {
+            self.inner.read(block, off, out)
+        }
+
+        fn prog(&mut self, block: u32, off: usize, data: &[u8]) -> Result<()> {
+            let start = block as usize * self.inner.config().block_size + off;
+            for word in start / 4..(start + data.len()).div_ceil(4) {
+                assert!(!self.written[word], "block {block} word {} written twice", word % 32);
+                self.written[word] = true;
+            }
+            self.inner.prog(block, off, data)
+        }
+
+        fn erase(&mut self, block: u32) -> Result<()> {
+            let words = self.inner.config().block_size / 4;
+            self.written[block as usize * words..(block as usize + 1) * words].fill(false);
+            self.inner.erase(block)
+        }
+    }
+
+    /// OxiMesh: format programmed the whole first block, its erased tail
+    /// too, and the first mkdir then wrote those words again. The nRF52's
+    /// NVMC counts every word write between erases (two at most), so every
+    /// word is now written once, as with C littlefs.
+    #[test]
+    fn saves_write_each_flash_word_once_per_erase() {
+        let cfg = Config { block_size: 128, block_count: 224 };
+        let device = WordsOnce {
+            inner: MemoryBlockDevice::new_erased(cfg).expect("device"),
+            written: vec![false; cfg.block_size * cfg.block_count / 4],
+        };
+        let mut device = device;
+        Filesystem::format_device(&mut device).expect("format");
+        let mut fs = Filesystem::mount_device_mut(device).expect("mount");
+        fs.create_dir("/prefs").expect("dir");
+        let sizes = [350usize, 60, 1157, 3200];
+        for round in 0..200u32 {
+            let file = round as usize % sizes.len();
+            let data: Vec<u8> = (0..sizes[file] - round as usize % 17).map(|i| (i as u32 ^ round) as u8).collect();
+            let tmp = alloc::format!("/prefs/f{file}.tmp");
+            let mut writer = fs.create_file_writer(&tmp).expect("open");
+            for part in data.chunks(256) {
+                writer.write_all(part).expect("write");
+            }
+            writer.close().expect("close");
+            fs.rename_file(&tmp, &alloc::format!("/prefs/f{file}")).expect("rename");
+            if round % 50 == 49 {
+                fs = Filesystem::mount_device_mut(fs.into_device()).expect("remount");
+            }
+            assert_eq!(fs.read_file(&alloc::format!("/prefs/f{file}")).expect("read"), data);
         }
     }
 }

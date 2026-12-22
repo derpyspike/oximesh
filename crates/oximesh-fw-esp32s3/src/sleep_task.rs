@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Sleep.
 //!
 //! Deep sleep for `VOLT` hibernation (C++ `doDeepSleep(60000)`): the node
@@ -86,7 +88,11 @@ pub fn restore() {
             let at = u64::from(clock[2]) | (u64::from(clock[3]) << 32);
             let slept = rtc_micros().saturating_sub(at) / 1_000_000;
             let epoch = u64::from(clock[1]) + slept;
-            state::set_epoch_seconds(u32::try_from(epoch).unwrap_or(u32::MAX));
+            state::set_wall_clock(
+                state::ClockQuality::Device,
+                u32::try_from(epoch).unwrap_or(u32::MAX),
+                false,
+            );
             esp_println::println!(
                 "sleep: woke by {} after {} s, clock kept",
                 if by_button { "button" } else { "timer" },

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Run-time CPU clock control for the Nexus `CPU` command.
 //!
 //! esp-hal only exposes the CPU clock as an init-time option, but its unstable

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Sensors and power with the C++ texts: `ENV`, `POWER`, `PMGT`, `INALM`,
 //! `SENSORS`, `TM` and `ACC`; and the screen's `BRIGHTNESS` (OxiMesh only).
 

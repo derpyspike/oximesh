@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! JenCore policy (C++ `jen_core_policy::Policy`, kept in `/jencore.bin`):
 //! the ADVERT name override, trace/ping/discovery blocking and the relay's
 //! burner path aliases.

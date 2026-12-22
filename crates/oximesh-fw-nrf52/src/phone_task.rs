@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! USB CDC phone transport.
 //!
 //! The nRF52840 enumerates as a CDC-ACM serial port. The StreamAPI session is

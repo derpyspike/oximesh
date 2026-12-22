@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Repeaters and room servers in the MeshCore app, as upstream
 //! `BaseChatMesh`/`MyMesh` (Jenny, 2026-12-11): login and keep-alive
 //! sessions, status, telemetry, binary and anonymous requests, path
@@ -111,13 +113,18 @@ fn send_to_server(
         .map(|(path_len, path)| (*path_len, path.as_slice()));
     let path_len = own_path_len();
     let mut out = [0u8; repeater::MAX_FRAME_LEN];
-    let built = crate::jc_companion::with_companion(|companion| {
-        if anon {
-            companion.anon_datagram(key, plain, route_ref, path_len, &mut out)
-        } else {
-            companion.contact_datagram(key, 0x00, plain, route_ref, path_len, &mut out)
-        }
-    });
+    // The key exchange runs before the lock, not in it (review H-14b).
+    let built = if anon {
+        let secret = crate::jc_companion::make_secret(key).ok_or(code::ERR_CODE_TABLE_FULL)?;
+        crate::jc_companion::with_companion(|companion| {
+            companion.anon_datagram(key, &secret, plain, route_ref, path_len, &mut out)
+        })
+    } else {
+        crate::jc_companion::with_secret_for(
+            |contact| &contact.public_key == key,
+            |companion| companion.contact_datagram(key, 0x00, plain, route_ref, path_len, &mut out),
+        )
+    };
     let Some(len) = built else {
         return Err(code::ERR_CODE_TABLE_FULL);
     };
@@ -317,8 +324,47 @@ pub(super) fn after_frame_with(
     }
     if let Some(response) = response {
         contact_response(&response);
+        if response.flooded {
+            return_path(&response);
+        }
     }
 }
+
+/// Upstream `handleReturnPathRetry`: a server we have a path to still
+/// floods its answers, so it has none to us. It gets the path its answer
+/// came along, sent direct, and can answer direct from then on.
+#[inline(never)]
+fn return_path(response: &companion::Response) {
+    let Some((path_len, path)) = route_of(&response.key) else {
+        return;
+    };
+    let (came_len, came) = &response.came_along;
+    // Upstream `createPathReturn` without an extra: the path, a dummy type
+    // and four random bytes that make the packet unique.
+    let mut plain: heapless::Vec<u8, { 1 + oximesh_meshcore::MAX_PATH_BYTES + 5 }> =
+        heapless::Vec::new();
+    let _ = plain.push(*came_len);
+    let _ = plain.extend_from_slice(came);
+    let _ = plain.push(0xFF);
+    let _ = plain.extend_from_slice(&state::random_u32().to_le_bytes());
+    let mut out = [0u8; repeater::MAX_FRAME_LEN];
+    let built = crate::jc_companion::with_companion(|companion| {
+        companion.contact_datagram(
+            &response.key,
+            0x08,
+            &plain,
+            Some((path_len, &path)),
+            0,
+            &mut out,
+        )
+    });
+    if let Some(len) = built {
+        crate::jencore::queue_own_after(&out[..len], RETURN_PATH_DELAY_MS);
+    }
+}
+
+/// Upstream's delay for it: the flooded answer is relayed first.
+const RETURN_PATH_DELAY_MS: u32 = 3000;
 
 pub(super) fn tag_of(data: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(data.get(..4)?.try_into().ok()?))
@@ -414,6 +460,9 @@ pub(super) fn tick(now: u32) {
         }
     });
     for key in due {
+        // A server spilled to the external flash comes back: its keep-alive
+        // needs the contact, or the login expires (review H-14a).
+        crate::ext_contacts::promote_key(&key);
         let Some((path_len, path)) = route_of(&key) else {
             continue;
         };
@@ -458,13 +507,7 @@ pub(super) const TXT_TYPE_CLI_COMMAND: u8 = 3;
 
 /// Upstream `sendCommandData`: the timestamp, the flags (attempt and text
 /// type) and the command line, to a contact, flooded with the app's scope.
-pub(super) fn send_command_data(
-    txt_type: u8,
-    attempt: u8,
-    timestamp: u32,
-    prefix: &[u8; 6],
-    text: &[u8],
-) -> Frame {
+pub(super) fn send_command_data(txt_type: u8, attempt: u8, prefix: &[u8; 6], text: &[u8]) -> Frame {
     let text = &text[..text.iter().position(|&b| b == 0).unwrap_or(text.len())];
     if text.len() > companion::MAX_TEXT_LEN {
         return reply::err(code::ERR_CODE_TABLE_FULL);
@@ -476,10 +519,15 @@ pub(super) fn send_command_data(
     let Some(key) = key else {
         return reply::err(code::ERR_CODE_NOT_FOUND);
     };
+    // The node's clock, not the app's timestamp, as upstream: the server's
+    // replay check refuses a timestamp it has seen (review H-15).
+    let timestamp = next_tag();
     let mut plain = [0u8; 5 + companion::MAX_TEXT_LEN];
     plain[..4].copy_from_slice(&timestamp.to_le_bytes());
     plain[4] = (attempt & 3) | (txt_type << 2);
     plain[5..5 + text.len()].copy_from_slice(text);
+    #[cfg(feature = "oxicore-repeater-admin")]
+    crate::jc_admin::note_sent(&plain[..5 + text.len()]);
     let mut out = [0u8; repeater::MAX_FRAME_LEN];
     let path_len = own_path_len();
     let built = crate::jc_companion::with_companion(|companion| {

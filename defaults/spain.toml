@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # The -spain images: SFNarrow, the Spanish Meshtastic community's settings
 # (Nexus PRESET P1 / SFNARROW: EU868, 869.618 MHz, BW 62.5 kHz, SF7, CR 4/5),
 # on a channel named SFNarrow with the default key.

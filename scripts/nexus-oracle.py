@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 """Capture and compare Nexus console output between C++ Nexus and OxiMesh.
 
 capture: run each command as `/nexus-local CMD` over serial and save the

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 """Capture the raw nRF52 filesystem flash printed by an `fs-dump` build.
 
 Usage:

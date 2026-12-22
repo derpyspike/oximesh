@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Identity, health and memory commands.
 
 use core::fmt::Write as _;
@@ -13,7 +15,7 @@ use crate::response::Response;
 /// `INFO`.
 pub const INFO: CommandSpec = CommandSpec {
     names: &["INFO"],
-    usage: "INFO",
+    usage: help_text!("INFO"),
     summary: help_text!("Node identity, firmware version, hardware and role"),
     category: Category::System,
     scope: Scope::Any,
@@ -23,7 +25,7 @@ pub const INFO: CommandSpec = CommandSpec {
 /// `VERSION`.
 pub const VERSION: CommandSpec = CommandSpec {
     names: &["VERSION", "V"],
-    usage: "VERSION",
+    usage: help_text!("VERSION"),
     summary: help_text!("Firmware version string"),
     category: Category::System,
     scope: Scope::Any,
@@ -33,7 +35,7 @@ pub const VERSION: CommandSpec = CommandSpec {
 /// `SYS`.
 pub const SYS: CommandSpec = CommandSpec {
     names: &["SYS"],
-    usage: "SYS",
+    usage: help_text!("SYS"),
     summary: help_text!("System health: chip temperature, heap and uptime"),
     category: Category::System,
     scope: Scope::Any,
@@ -43,7 +45,7 @@ pub const SYS: CommandSpec = CommandSpec {
 /// `UPTIME`.
 pub const UPTIME: CommandSpec = CommandSpec {
     names: &["UPTIME", "UP"],
-    usage: "UPTIME",
+    usage: help_text!("UPTIME"),
     summary: help_text!("Time since boot"),
     category: Category::System,
     scope: Scope::Any,
@@ -53,7 +55,7 @@ pub const UPTIME: CommandSpec = CommandSpec {
 /// `ROLE`.
 pub const ROLE: CommandSpec = CommandSpec {
     names: &["ROLE"],
-    usage: "ROLE",
+    usage: help_text!("ROLE"),
     summary: help_text!("Active device role"),
     category: Category::System,
     scope: Scope::Any,
@@ -63,7 +65,7 @@ pub const ROLE: CommandSpec = CommandSpec {
 /// `HEAP`.
 pub const HEAP: CommandSpec = CommandSpec {
     names: &["HEAP"],
-    usage: "HEAP",
+    usage: help_text!("HEAP"),
     summary: help_text!("Heap usage and free bytes"),
     category: Category::System,
     scope: Scope::Any,
@@ -73,7 +75,7 @@ pub const HEAP: CommandSpec = CommandSpec {
 /// `RAM` / `MEM`.
 pub const RAM: CommandSpec = CommandSpec {
     names: &["RAM", "MEM"],
-    usage: "RAM",
+    usage: help_text!("RAM"),
     summary: help_text!("Heap, static RAM and free stack at its high-water mark"),
     category: Category::System,
     scope: Scope::Any,
@@ -122,11 +124,14 @@ fn ram(
     Ok(())
 }
 
+/// The usage of `CPU`, for its replies too.
+const CPU_USAGE: &str = "CPU [80|160|240]";
+
 /// `CPU`. OxiMesh-only: the C++ oracle has no CPU command; upstream only
 /// switches the clock internally (`sleep.cpp` `setCPUFast`).
 pub const CPU: CommandSpec = CommandSpec {
     names: &["CPU", "CPUFREQ"],
-    usage: "CPU [80|160|240]",
+    usage: help_text!(CPU_USAGE),
     summary: help_text!("Show or set the CPU clock (SAVE keeps it)"),
     category: Category::System,
     scope: Scope::Any,
@@ -138,7 +143,7 @@ pub const CPU: CommandSpec = CommandSpec {
 /// says which.
 pub const FAULTS: CommandSpec = CommandSpec {
     names: &["FAULTS", "HEALTH"],
-    usage: "FAULTS",
+    usage: help_text!("FAULTS"),
     summary: help_text!("Show subsystems that are degraded or failed"),
     category: Category::System,
     scope: Scope::Any,
@@ -171,7 +176,7 @@ fn faults(
 /// its own). Refused while storage reads fine; needs `CONFIRM`.
 pub const FSFORMAT: CommandSpec = CommandSpec {
     names: &["FSFORMAT"],
-    usage: "FSFORMAT CONFIRM",
+    usage: help_text!("FSFORMAT CONFIRM"),
     summary: help_text!("Erase and format unreadable storage on the next boot"),
     category: Category::System,
     scope: Scope::Targeted,
@@ -221,7 +226,7 @@ fn fsformat(
 /// filesystem broke still finds it.
 pub const AUTOFORMAT: CommandSpec = CommandSpec {
     names: &["AUTOFORMAT"],
-    usage: "AUTOFORMAT [ON|OFF]",
+    usage: help_text!("AUTOFORMAT [ON|OFF]"),
     summary: help_text!("Format unreadable storage at boot (default ON)"),
     category: Category::System,
     scope: Scope::Any,
@@ -256,12 +261,15 @@ fn autoformat(
     Ok(())
 }
 
+/// The usage of `OXIBACKUP`, for its replies too.
+const OXIBACKUP_USAGE: &str = "OXIBACKUP [NOW|RESTORE [CONFIRM]]";
+
 /// `OXIBACKUP` (alias `NBACKUP`). OxiMesh-only: the identity and settings
 /// backup in its own flash page (keys, node number, owner, role, LoRa,
 /// channels, BLE bonds, Oxi and Nexus vaults), kept outside the filesystem.
 pub const OXIBACKUP: CommandSpec = CommandSpec {
     names: &["OXIBACKUP", "NBACKUP"],
-    usage: "OXIBACKUP [NOW|RESTORE [CONFIRM]]",
+    usage: help_text!(OXIBACKUP_USAGE),
     summary: help_text!("Show, write or restore the identity/settings backup"),
     category: Category::System,
     scope: Scope::Any,
@@ -278,7 +286,7 @@ fn oxibackup(
     let first = args.next_token();
     let second = args.next_token();
     if !args.is_empty() {
-        write!(out, "Usage: {}", OXIBACKUP.usage)?;
+        write!(out, "Usage: {}", OXIBACKUP_USAGE)?;
         return Err(CommandError::InvalidArgument);
     }
     let problem = |out: &mut Response, problem: BackupProblem| -> Result<(), CommandError> {
@@ -371,7 +379,7 @@ fn oxibackup(
             }
         }
         _ => {
-            write!(out, "Usage: {}", OXIBACKUP.usage)?;
+            write!(out, "Usage: {}", OXIBACKUP_USAGE)?;
             Err(CommandError::InvalidArgument)
         }
     }
@@ -481,11 +489,11 @@ fn cpu(
         return write_cpu_status(context.cpu(), out);
     };
     let Ok(mhz) = token.parse::<u16>() else {
-        writeln!(out, "Usage: {}", CPU.usage)?;
+        writeln!(out, "Usage: {}", CPU_USAGE)?;
         return Err(CommandError::InvalidArgument);
     };
     if !args.is_empty() {
-        writeln!(out, "Usage: {}", CPU.usage)?;
+        writeln!(out, "Usage: {}", CPU_USAGE)?;
         return Err(CommandError::InvalidArgument);
     }
     let before = context.cpu().map(|info| info.mhz);
@@ -697,7 +705,7 @@ mod tests {
         let mut context = TestContext::default();
         let text = run(INFO, "/nexus-local INFO", &mut context);
         assert!(text.contains("!1b2c3de4 [oxi]"));
-        assert!(text.contains("Ver: 2.8.2-Oxi_7bddacf"));
+        assert!(text.contains("Ver: 2.8.3-Oxi_7bddacf"));
         assert!(text.contains("Role: CLIENT"));
         assert!(text.contains("MAC: 3c:0f:02:ed:51:dc"));
     }

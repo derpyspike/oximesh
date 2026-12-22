@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Asks the Nexus firewall about received packets.
 //!
 //! `oximesh_firewall` holds the rules; this module fills in what they need
@@ -177,11 +179,17 @@ pub fn private_drop(header: &PacketHeader) -> Option<Reason> {
 
 /// The out-drop bit that stops one of our own packets, or `None` to send it
 /// (C++ `shouldDropOutput`, run for everything this node originates).
-pub fn egress_drop(header: &PacketHeader, data: &Data) -> Option<u8> {
+/// `key` is the channel key it is sent with: with the hash it names the
+/// slot, as C++ uses the channel index.
+pub fn egress_drop(
+    header: &PacketHeader,
+    data: &Data,
+    key: &oximesh_crypto::ChannelKey,
+) -> Option<u8> {
     let to = header.to.as_u32();
     let facts = Facts {
         our_num: state::our_num(),
-        nexus_channel: state::channel_index_for_hash(header.channel)
+        nexus_channel: state::channel_index_for(header.channel, key)
             .is_some_and(state::is_nexus_channel),
         to_favorite: state::is_favorite(to),
         ..Facts::default()

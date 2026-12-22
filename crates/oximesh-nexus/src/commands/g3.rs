@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `G3` / `FRONTEND`: the Station G3 PA and LNA (C++
 //! `nexusG3HandleCommand`).
 //!
@@ -28,7 +30,7 @@ const ON: u64 = 0x1;
 /// `G3` / `FRONTEND`.
 pub const G3: CommandSpec = CommandSpec {
     names: &["G3", "FRONTEND"],
-    usage: "G3 [STATUS|REINIT|PA ON|OFF|LNA ON|OFF|BYPASS]",
+    usage: help_text!("G3 [STATUS|REINIT|PA ON|OFF|LNA ON|OFF|BYPASS]"),
     summary: help_text!("Station G3 PA and LNA control"),
     category: Category::Radio,
     scope: Scope::Any,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Buffers that live in PSRAM on boards that have it (Jenny, 2026-12-07).
 //!
 //! On an ESP32-S3 every static in internal RAM is taken off the main stack

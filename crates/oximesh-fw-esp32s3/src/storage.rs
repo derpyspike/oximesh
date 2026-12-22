@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! LittleFS-backed `/prefs` persistence.
 //!
 //! The V3 stores the C++ firmware's `/prefs/*.proto` files in the `spiffs`
@@ -465,11 +467,13 @@ impl Storage {
         self.fs.sync().map_err(StorageError::Filesystem)
     }
 
-    /// Backs up the preference files to `/prefs_backup`.
+    /// Backs up the preference files to `/prefs_backup`, over an earlier
+    /// backup (C++ ignores the mkdir result; review H-21).
     pub fn backup_preferences(&mut self) -> Result<(), StorageError> {
-        self.fs
-            .create_dir("/prefs_backup")
-            .map_err(StorageError::Filesystem)?;
+        match self.fs.create_dir("/prefs_backup") {
+            Ok(()) | Err(LfsError::AlreadyExists) => {}
+            Err(error) => return Err(StorageError::Filesystem(error)),
+        }
         for path in backup_files() {
             if let Ok(data) = self.fs.read_file(path) {
                 let name = path.trim_start_matches("/prefs/");
@@ -480,14 +484,21 @@ impl Storage {
         self.fs.sync().map_err(StorageError::Filesystem)
     }
 
-    /// Restores the preference files from `/prefs_backup`.
+    /// Restores the preference files from `/prefs_backup`. Without any
+    /// backed-up file it fails, so BLOAD answers "Backup not found" and
+    /// does not reboot (C++; review H-21).
     pub fn restore_preferences(&mut self) -> Result<(), StorageError> {
+        let mut restored = false;
         for path in backup_files() {
             let name = path.trim_start_matches("/prefs/");
             let source = alloc::format!("/prefs_backup/{name}");
             if let Ok(data) = self.fs.read_file(&source) {
                 write_verified(&mut self.fs, path, &data)?;
+                restored = true;
             }
+        }
+        if !restored {
+            return Err(StorageError::Filesystem(LfsError::NotFound));
         }
         self.fs.sync().map_err(StorageError::Filesystem)
     }

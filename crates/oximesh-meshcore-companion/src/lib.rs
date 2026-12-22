@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The MeshCore companion protocol: what the MeshCore phone apps speak to a
 //! companion radio, as upstream MeshCore v1.18.0 implements it in
 //! `examples/companion_radio` (`MyMesh.cpp`).

@@ -211,7 +211,7 @@ where
         &self,
         preamble_length: u16,
         implicit_header: bool,
-        payload_length: u8,
+        payload_length: u16,
         crc_on: bool,
         iq_inverted: bool,
         modulation_params: &ModulationParams,
@@ -332,7 +332,7 @@ where
 
         if pkt_params.implicit_header {
             // Set the expected packet receive size, which is only applicable for implicit header mode
-            self.write_register(Register::RegPayloadLength, pkt_params.payload_length)
+            self.write_register(Register::RegPayloadLength, pkt_params.short_payload_length()?)
                 .await?;
         }
 
@@ -412,9 +412,9 @@ where
         &mut self,
         rx_pkt_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<u8, RadioError> {
+    ) -> Result<u16, RadioError> {
         let payload_length = if rx_pkt_params.implicit_header {
-            rx_pkt_params.payload_length
+            rx_pkt_params.short_payload_length()?
         } else {
             self.read_register(Register::RegRxNbBytes).await?
         };
@@ -430,7 +430,7 @@ where
             .await?;
         self.write_register(Register::RegFifoAddrPtr, 0x00u8).await?;
 
-        Ok(payload_length)
+        Ok(payload_length.into())
     }
 
     async fn get_rx_packet_status(&mut self) -> Result<PacketStatus, RadioError> {

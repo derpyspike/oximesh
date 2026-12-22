@@ -32,7 +32,7 @@ types and protocol primitives sit at the bottom.
    -crypto, -proto and -time.
 
    Leaf crates (no workspace deps): oximesh-proto, -crypto, -time, -radio,
-   -policy, -meshcore, -rnode, -firewall, -mqtt, -ui, -boards, -i2c.
+   -policy, -meshcore, -rnode, -firewall, -mqtt, -ui, -i2c.
 ```
 
 Each firmware crate also depends directly on crates that `oximesh-node` does
@@ -41,14 +41,13 @@ not pull in:
 - `oximesh-radio-sx126x` (wraps the vendored `lora-phy`, implements
   `oximesh-radio`);
 - `oximesh-ui` and `oximesh-ui-ssd1306` (the SSD1306/SH1106 renderer);
-- `oximesh-boards`;
 - `oximesh-mqtt` (ESP32-S3, `wifi` feature: the MQTT 3.1.1 client packets);
 - plus `oximesh-mesh`, `oximesh-phone`, `oximesh-proto`, `oximesh-radio` and
   `oximesh-store` directly (the ESP32 crate also uses `oximesh-crypto` and
   `oximesh-time`; the nRF crate also uses `oximesh-module`).
 
-Host-only crates sit outside the firmware graph: `oximesh-sim` (boards,
-crypto, phone, time) and `xtask` (proto, store). `oximesh-i2c` is a workspace
+Host-only crates sit outside the firmware graph: `oximesh-sim` (crypto,
+phone, time) and `xtask` (proto, store). `oximesh-i2c` is a workspace
 member that nothing depends on yet.
 
 Each line or listing means "depends on". A lower layer never imports a higher
@@ -138,16 +137,15 @@ which lets host tests reproduce a wrap or a deadline exactly.
 
 ## 5. Board abstraction
 
-`oximesh-boards` describes what a board has, not how to drive it:
+`boards/<family>/<board>/board.toml` is the single source for what a board
+has: MCU, radio, display, RF front end, pins and its release features. The
+firmware build scripts turn it into code (`boards/codegen.rs`); `cargo xtask
+boards` lists and checks every manifest.
 
-- MCU family, radio type, display type, RF frontend;
-- the SX126x/LR11x0 path uses `lora-phy`, vendored in `vendor/lora-phy` with
-  local patches (ADR 0005); LR2021 and later SX128x are planned to use
-  dedicated drivers;
-- GPS, PSRAM, external flash, SoftDevice presence;
-- compile-time board identity used by the firmware crate.
+The SX126x/LR11x0 path uses `lora-phy`, vendored in `vendor/lora-phy` with
+local patches (ADR 0005).
 
-Pin numbers and HAL types live in `oximesh-fw-*`. This keeps the mesh layer free of
+HAL types live in `oximesh-fw-*`. This keeps the mesh layer free of
 ESP-IDF and embassy-nrf types.
 
 ## 6. Feature gates
@@ -160,9 +158,9 @@ The real feature flags live in each firmware crate's `Cargo.toml`
 - Transport, ESP32-S3: `wifi` (on through `firmware`: TCP phone API, A/B OTA
   receiver, MQTT client), `ble` (esp-radio + `trouble-host`), `storage`.
 - Transport, nRF52: `ble-s140` (S140 SoftDevice through the vendored
-  `nrf-softdevice`, the working path), `ble` (nrf-sdc/MPSL + `trouble-host`,
-  a dead end under the stock S140 bootloader), plus diagnostics
-  `ble-failsafe`, `ble-disable-s140`, `ble-lfxo`.
+  `nrf-softdevice`), plus the diagnostic `ble-failsafe`. The nrf-sdc/MPSL
+  `ble` path, a dead end under the stock S140 bootloader, was removed
+  (review 2026-12-20).
 - NodeDB size (both): `nodes-50` and `nodes-60`, set by the board manifest
   (C++ `-DMAX_NUM_NODES`); the default is 100.
 - Personas: `persona-rnode` (ESP32-S3 only, RNode KISS host link over TCP

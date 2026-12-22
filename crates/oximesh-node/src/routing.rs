@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Glue between the radio task and `oximesh_mesh::relay`: our role and
 //! rebroadcast mode, the Nexus vault overrides (CLIENTALWAYS, IDR, LATEBASE,
 //! TM, SNR override, Zero-Hop) and NodeDB lookups.
@@ -12,6 +14,14 @@ use crate::{airtime, state};
 
 /// Nexus feature bit LATEBASE (`NexusModule.h:56`).
 const FEATURE_LATEBASE: u64 = 1 << 3;
+/// Nexus feature bit BASEFILL.
+const FEATURE_BASEFILL: u64 = 1 << 5;
+/// Nexus feature bit BASEEARLY.
+const FEATURE_BASEEARLY: u64 = 1 << 6;
+
+fn feature_on(feature: u64) -> bool {
+    state::with_nexus_vault(|vault| vault.u64(fields::FEATURES_MASK)) & feature != 0
+}
 
 /// Our device role.
 pub fn role() -> Role {
@@ -116,12 +126,45 @@ pub fn moves_to_late_window(header: &PacketHeader) -> bool {
     match relay_role(header) {
         Role::RouterLate => true,
         Role::ClientBase => {
-            state::with_nexus_vault(|vault| vault.u64(fields::FEATURES_MASK)) & FEATURE_LATEBASE
-                != 0
-                && favourite_party(header)
+            feature_on(FEATURE_LATEBASE) && favourite_party(header) && !keeps_early_slot(header)
         }
         _ => false,
     }
+}
+
+/// CLIENT_BASE with BASEFILL: a favourite neighbour may have missed this
+/// broadcast, so our relay goes late instead of being cancelled.
+pub fn fills_in_late(header: &PacketHeader) -> bool {
+    header.to.is_broadcast()
+        && relay_role(header) == Role::ClientBase
+        && feature_on(FEATURE_BASEFILL)
+        && state::favourite_may_have_missed(header.relay_node)
+}
+
+/// CLIENT_BASE with BASEEARLY: a favourite's packet that we heard straight
+/// from it goes out in the router window, as its implicit ACK. The history
+/// tells, not our copy: a favourite router's relay keeps its hop limit.
+fn base_relays_early(role: Role, from: u32, id: u32) -> bool {
+    role == Role::ClientBase
+        && feature_on(FEATURE_BASEEARLY)
+        && state::node_brief(from).is_some_and(|node| node.favorite)
+        && state::history_heard_from_sender(from, id)
+}
+
+/// The queued relay is in its BASEEARLY slot, where a duplicate leaves it.
+fn keeps_early_slot(header: &PacketHeader) -> bool {
+    let t_m = state::with_nexus_vault(|vault| vault.u8(fields::T_M));
+    t_m != 2 && base_relays_early(relay_role(header), header.from.as_u32(), header.id.as_u32())
+}
+
+/// Duplicates that cancel our queued relay of a packet on `port`.
+pub fn dupes_to_cancel(port: PortNum) -> u8 {
+    let busy = relay::mesh_too_busy(
+        airtime::channel_utilization_percent(),
+        airtime::tx_utilization_percent(),
+        crate::hop_scaling::inspect(|hs| hs.last_per_hop_counts().direct_nodes()),
+    );
+    relay::dupes_to_cancel(port, busy)
 }
 
 /// Why a relay keeps the hop limit (`shouldDecrementHopLimit`).
@@ -140,7 +183,7 @@ pub fn hop_keep(header: &PacketHeader, port: Option<PortNum>) -> HopKeep {
         header.relay_node,
         port.map(|port| port.0 as u32),
     );
-    let favourite_infrastructure = state::resolve_relay_byte(header.relay_node)
+    let favourite_infrastructure = state::resolve_heard_relayer(header.relay_node)
         .and_then(state::node_brief)
         .is_some_and(|node| node.favorite && node.has_user && relay::is_infrastructure(node.role));
     HopKeep {
@@ -155,8 +198,8 @@ fn slot_ms() -> u32 {
 
 /// Relay delay from the received SNR (`getTxDelayMsecWeighted`), with the
 /// Nexus TM and SNR overrides; the router window by our role on `sf`, the
-/// SF the packet was heard on.
-pub fn relay_delay_ms(snr_q4: i16, sf: u8) -> u32 {
+/// SF the packet was heard on. `key` is the packet's `(from, id)`.
+pub fn relay_delay_ms(snr_q4: i16, sf: u8, key: Option<(u32, u32)>) -> u32 {
     let (t_m, override_on, override_snr) = state::with_nexus_vault(|vault| {
         (
             vault.u8(fields::T_M),
@@ -169,7 +212,9 @@ pub fn relay_delay_ms(snr_q4: i16, sf: u8) -> u32 {
     } else {
         f32::from(snr_q4) / 4.0
     };
-    let window: Window = relay::window(relay_role_on(sf), t_m);
+    let role = relay_role_on(sf);
+    let early = key.is_some_and(|(from, id)| base_relays_early(role, from, id));
+    let window: Window = relay::window(role, t_m, early);
     relay::relay_delay_ms(
         window,
         relay::cw_for_snr(snr),

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus `CONVOLUTIONAL` (C++ `93ee8a325`): an LR2021 sends every LoRa
 //! packet with the long interleaver and convolutional coding, raw coding
 //! rate 8 (4/6) or 9 (4/8). Only LR20xx chips decode those; receiving is

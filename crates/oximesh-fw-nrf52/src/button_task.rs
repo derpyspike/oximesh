@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The user button on boards without a screen: samples the pin and hands
 //! gestures to `oximesh_node::button` (C++ `ButtonThread` with
 //! `userConfigNoScreen`).

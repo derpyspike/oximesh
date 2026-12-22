@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The Oxi Backup: a node's identity and settings in one fixed-layout record,
 //! kept in its own reserved 4 KiB flash page (on nRF, 0xEC000) outside the
 //! preference filesystem, so they survive a filesystem that breaks.

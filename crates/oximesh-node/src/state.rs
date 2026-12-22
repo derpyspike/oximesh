@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Shared firmware state.
 //!
 //! The radio, phone, storage and UI tasks need a small amount of common state.
@@ -910,7 +912,8 @@ pub fn attach_satellites(
 }
 
 /// Places the node buffers kept in PSRAM (`psram-buffers`: traffic stats,
-/// MQTT queue, text backlog, packet history, deferred Nexus replies) right
+/// MQTT queue, text backlog, packet history, deferred Nexus replies, IP
+/// modem receive buffer) right
 /// after the board brought PSRAM up. A no-op without the feature.
 pub fn place_psram_buffers() {
     TRAFFIC.place();
@@ -918,6 +921,8 @@ pub fn place_psram_buffers() {
     HISTORY.place();
     crate::mqtt::place_queue();
     crate::nexus::deferred::place_ready();
+    #[cfg(feature = "ip-modem")]
+    crate::ip_modem::place_buffers();
 }
 
 /// Puts the satellite lists in PSRAM with the board's caps (0 keeps a list
@@ -1084,33 +1089,108 @@ pub fn node_brief(num: u32) -> Option<NodeBrief> {
 /// infrastructure nodes (ROUTER, ROUTER_LATE, CLIENT_BASE). `None` when no
 /// node or more than one matches.
 pub fn resolve_relay_byte(byte: u8) -> Option<u32> {
+    match resolve_byte(byte, &|record| {
+        record.hops_away == Some(0)
+            || record.is_favorite
+            || oximesh_mesh::relay::is_infrastructure(record.user.role)
+    }) {
+        ByteMatch::One(num) => Some(num),
+        ByteMatch::None | ByteMatch::Several => None,
+    }
+}
+
+/// The node that relayed a packet we heard: a direct neighbour heard lately
+/// is the likeliest, so a distant node with the same byte only counts when
+/// there is none (C++ `shouldDecrementHopLimit`, Meshtastic 2.8.3).
+pub fn resolve_heard_relayer(byte: u8) -> Option<u32> {
+    let (now, epoch) = (oximesh_time::Millis::from_millis(now_ms()), epoch_now());
+    match resolve_byte(byte, &|record| record.is_fresh_neighbour(now, epoch)) {
+        ByteMatch::One(num) => Some(num),
+        ByteMatch::None => resolve_relay_byte(byte),
+        ByteMatch::Several => None,
+    }
+}
+
+/// What [`resolve_byte`] found.
+enum ByteMatch {
+    None,
+    One(u32),
+    Several,
+}
+
+/// The nodes whose low byte is `byte`, among the `candidate`s; never us or
+/// an ignored node.
+fn resolve_byte(byte: u8, candidate: &dyn Fn(&oximesh_mesh::NodeRecord) -> bool) -> ByteMatch {
     if byte == 0 {
-        return None;
+        return ByteMatch::None;
     }
     let our_num = our_num();
     critical_section::with(|cs| {
         let nodes = NODES.borrow(cs).borrow();
-        let mut found = None;
+        let mut found = ByteMatch::None;
         for record in nodes.iter() {
             let num = record.num.as_u32();
-            let candidate = record.hops_away == Some(0)
-                || record.is_favorite
-                || oximesh_mesh::relay::is_infrastructure(record.user.role);
             if oximesh_mesh::relay::node_byte(num) != byte
                 || num == our_num
                 || num == u32::MAX
                 || record.is_ignored
-                || !candidate
+                || !candidate(record)
             {
                 continue;
             }
-            if found.is_some() {
-                return None;
+            if matches!(found, ByteMatch::One(_)) {
+                return ByteMatch::Several;
             }
-            found = Some(num);
+            found = ByteMatch::One(num);
         }
         found
     })
+}
+
+/// A favourite direct neighbour, heard lately, that has not been heard
+/// relaying a broadcast itself (C++ `favoriteMayHaveMissedBroadcast`);
+/// `relayer` is the relay byte of the copy just heard. A byte that several
+/// nodes share proves nothing.
+pub fn favourite_may_have_missed(relayer: u8) -> bool {
+    let (now, epoch) = (oximesh_time::Millis::from_millis(now_ms()), epoch_now());
+    let relayed_by = resolve_relay_byte(relayer);
+    let our_num = our_num();
+    critical_section::with(|cs| {
+        NODES.borrow(cs).borrow().iter().any(|record| {
+            let num = record.num.as_u32();
+            record.is_favorite
+                && num != our_num
+                && record.is_fresh_neighbour(now, epoch)
+                && relayed_by != Some(num)
+        })
+    })
+}
+
+/// A copy of `(from, id)` came straight from its sender.
+pub fn history_heard_from_sender(from: u32, id: u32) -> bool {
+    critical_section::with(|cs| HISTORY.borrow(cs).borrow().heard_from_sender(from, id))
+}
+
+/// The fingerprint of our LoRa settings (C++ `currentLoraSlot`).
+pub fn lora_slot() -> u16 {
+    let name = channel_name();
+    with_state(|state| oximesh_mesh::region::slot_fingerprint(&state.config.lora, &name))
+}
+
+/// A known node was heard over our radio, in a packet that otherwise
+/// changes nothing about it (C++ `noteRfHear`).
+pub fn note_rf_hear(num: u32) {
+    let slot = lora_slot();
+    let changed = critical_section::with(|cs| {
+        let mut nodes = NODES.borrow(cs).borrow_mut();
+        let Some(record) = nodes.get_mut(oximesh_mesh::NodeNum::from_u32(num)) else {
+            return false;
+        };
+        record.heard_slot.replace(slot) != Some(slot)
+    });
+    if changed {
+        mark_nodes_dirty();
+    }
 }
 
 /// The packet was received intact before (C++ `wasSeenRecently(p,
@@ -1312,8 +1392,48 @@ pub fn toggle_node_muted(num: u32) -> bool {
 /// Commands for the radio owner.
 pub static RADIO_COMMANDS: Channel<CriticalSectionRawMutex, RadioCommand, 4> = Channel::new();
 
-/// Save requests for the storage owner.
-pub static SAVE_REQUESTS: Channel<CriticalSectionRawMutex, SaveRequest, 4> = Channel::new();
+/// Save requests for the storage owner: room for one of each kind, and a
+/// kind already waiting is not queued again (see [`request_save`]), so a
+/// request is never dropped. Take them with [`next_save`].
+static SAVE_REQUESTS: Channel<CriticalSectionRawMutex, SaveRequest, 32> = Channel::new();
+
+/// One bit per [`SaveRequest`] kind waiting in [`SAVE_REQUESTS`].
+static SAVES_QUEUED: AtomicU32 = AtomicU32::new(0);
+
+// Every kind needs its own bit.
+const _: () = assert!((SaveRequest::OxiBackup as u32) < 32);
+
+fn save_bit(request: SaveRequest) -> u32 {
+    1 << (request as u32)
+}
+
+/// The next save request, for the storage task. Its kind can be queued again
+/// from here on: a change made from now on is saved by another request.
+pub async fn next_save() -> SaveRequest {
+    let request = SAVE_REQUESTS.receive().await;
+    SAVES_QUEUED.fetch_and(!save_bit(request), Ordering::Relaxed);
+    request
+}
+
+/// Queues `request` unless the same kind is already waiting (the waiting one
+/// saves the newest state when it runs). False only if the queue was full,
+/// which its size rules out.
+fn queue_save(request: SaveRequest) -> bool {
+    let bit = save_bit(request);
+    if SAVES_QUEUED.fetch_or(bit, Ordering::Relaxed) & bit != 0 {
+        return true;
+    }
+    SAVES_PENDING.fetch_add(1, Ordering::Relaxed);
+    if SAVE_REQUESTS.try_send(request).is_err() {
+        SAVES_QUEUED.fetch_and(!bit, Ordering::Relaxed);
+        save_done();
+        log(core::format_args!(
+            "storage: save queue full, {request:?} lost"
+        ));
+        return false;
+    }
+    true
+}
 
 /// Packets and logs to deliver to the serial phone task.
 pub static PHONE_EVENTS: Channel<CriticalSectionRawMutex, PhoneEvent, 8> = Channel::new();
@@ -1389,17 +1509,18 @@ impl RuntimeState {
             );
         }
         let unnamed = unnamed_channel_name(&loaded.config.lora);
-        let channel_table =
-            ChannelTable::from_file(&loaded.channels, unnamed).unwrap_or_else(|_| {
-                ChannelTable::from_file(&default_channels(), unnamed)
-                    .expect("default channel table is valid")
-            });
+        let mut channels = loaded.channels.clone();
+        oximesh_mesh::normalize_channels(&mut channels);
+        let channel_table = ChannelTable::from_file(&channels, unnamed).unwrap_or_else(|_| {
+            ChannelTable::from_file(&default_channels(), unnamed)
+                .expect("default channel table is valid")
+        });
 
         Self {
             node_num,
             owner,
             config: loaded.config.clone(),
-            channels: loaded.channels.clone(),
+            channels,
             channel_table,
             device: loaded.device.clone(),
             module_config: loaded.module_config.clone(),
@@ -1519,6 +1640,7 @@ pub fn init_with_identity(loaded: &Loaded, identity: Option<PkiIdentity>) {
     });
     // The GPS starts in the saved gps_mode (C++ GPS::runOnce at boot).
     let on = with_state_mut(|state| gps_mode_on(&mut state.config));
+    with_state(|state| sync_lna(&state.config.lora));
     GPS_ON.store(on, Ordering::Relaxed);
     GPS_POWER_CHANGED.signal(());
 }
@@ -1826,7 +1948,7 @@ pub fn clear_fixed_position() {
     mark_nodes_dirty();
 }
 
-fn state_is_fixed_position() -> bool {
+pub(crate) fn state_is_fixed_position() -> bool {
     config()
         .position()
         .is_some_and(|position| position.fixed_position)
@@ -1836,7 +1958,7 @@ fn position_to_lite(position: &Position) -> oximesh_proto::meshtastic::PositionL
     let mut lite = oximesh_proto::meshtastic::PositionLite::default();
     lite.set_latitude_i(position.latitude_i)
         .set_longitude_i(position.longitude_i)
-        .set_altitude(position.altitude)
+        .set_altitude(crate::position::lite_altitude(position))
         .set_time(position.time)
         .set_location_source(*position.location_source())
         .set_precision_bits(*position.precision_bits());
@@ -1848,10 +1970,12 @@ fn position_from_lite(lite: &oximesh_proto::meshtastic::PositionLite) -> Positio
     position
         .set_latitude_i(lite.latitude_i)
         .set_longitude_i(lite.longitude_i)
-        .set_altitude(lite.altitude)
         .set_time(lite.time)
         .set_location_source(lite.location_source)
         .set_precision_bits(lite.precision_bits);
+    if lite.altitude != 0 {
+        position.set_altitude(lite.altitude);
+    }
     position
 }
 
@@ -2272,6 +2396,17 @@ pub fn channel_entries_for_hash(
 /// Returns the slot index for an on-air header hash.
 pub fn channel_index_for_hash(hash: ChannelHash) -> Option<usize> {
     with_state(|state| state.channel_table.by_hash(hash).map(|entry| entry.index))
+}
+
+/// The slot with this header hash and this key: two channels may share a
+/// one-byte hash, but not also the key (review M-08).
+pub fn channel_index_for(hash: ChannelHash, key: &oximesh_crypto::ChannelKey) -> Option<usize> {
+    with_state(|state| {
+        (0..oximesh_mesh::MAX_CHANNELS)
+            .filter_map(|index| state.channel_table.get(index))
+            .find(|entry| entry.hash == hash && entry.key.as_bytes() == key.as_bytes())
+            .map(|entry| entry.index)
+    })
 }
 
 /// Default compile-time Nexus management channel names.
@@ -3395,6 +3530,47 @@ pub fn set_config(mut config: LocalConfig) {
     });
     switch_gps(on, fixed);
     sync_buzzer();
+    with_state(|state| sync_lna(&state.config.lora));
+}
+
+/// What the board found at boot: 0 no front end, 1 fixed LNA, 2 switchable.
+static LNA_CONTROL: AtomicU8 = AtomicU8::new(0);
+
+/// Records a front-end module the board detected, and whether its LNA can
+/// be bypassed (C++ `LoRaFEMInterface::init`, `isLnaCanControl`).
+pub fn set_front_end(lna_switchable: bool) {
+    LNA_CONTROL.store(if lna_switchable { 2 } else { 1 }, Ordering::Relaxed);
+}
+
+/// The front end's LNA control, with the saved mode on a switchable one.
+pub fn lna_control() -> oximesh_nexus::context::LnaControl {
+    use oximesh_nexus::context::LnaControl;
+    use oximesh_proto::meshtastic::Config_::LoRaConfig_::FEM_LNA_Mode;
+    match LNA_CONTROL.load(Ordering::Relaxed) {
+        1 => LnaControl::Fixed,
+        2 => LnaControl::Switchable {
+            enabled: with_state(|state| state.config.lora.fem_lna_mode == FEM_LNA_Mode::Enabled),
+        },
+        _ => LnaControl::NoFem,
+    }
+}
+
+/// C++ AdminModule: a front end without LNA control stores NOT_PRESENT
+/// whatever the app sends.
+pub fn normalize_fem_lna(lora: &mut oximesh_proto::meshtastic::Config_::LoRaConfig) {
+    use oximesh_proto::meshtastic::Config_::LoRaConfig_::FEM_LNA_Mode;
+    if LNA_CONTROL.load(Ordering::Relaxed) == 1 {
+        lora.fem_lna_mode = FEM_LNA_Mode::NotPresent;
+    }
+}
+
+/// The LNA follows `fem_lna_mode` (C++: on unless DISABLED).
+fn sync_lna(lora: &oximesh_proto::meshtastic::Config_::LoRaConfig) {
+    use oximesh_proto::meshtastic::Config_::LoRaConfig_::FEM_LNA_Mode;
+    oximesh_radio::FEM_LNA_BYPASS.store(
+        lora.fem_lna_mode == FEM_LNA_Mode::Disabled,
+        Ordering::Relaxed,
+    );
 }
 
 /// The name a channel without one goes by (C++ `Channels::getName`): the
@@ -3413,7 +3589,8 @@ pub fn region_unset() -> bool {
 }
 
 /// Replaces the channel file and rebuilds the resolved table.
-pub fn set_channels(channels: ChannelFile) -> bool {
+pub fn set_channels(mut channels: ChannelFile) -> bool {
+    oximesh_mesh::normalize_channels(&mut channels);
     let unnamed = with_state(|state| unnamed_channel_name(&state.config.lora));
     match ChannelTable::from_file(&channels, unnamed) {
         Ok(table) => {
@@ -3462,28 +3639,83 @@ pub fn request_save(request: SaveRequest) {
             return;
         }
     }
-    if SAVE_REQUESTS.try_send(request).is_ok() {
-        SAVES_PENDING.fetch_add(1, Ordering::Relaxed);
-    }
+    queue_save(request);
 }
 
 /// Saves the node database even while it is frozen (C++ `DBFLUSH`).
 /// Returns false when the save queue is full.
 pub fn force_save_nodes() -> bool {
-    let sent = SAVE_REQUESTS.try_send(SaveRequest::Nodes).is_ok();
+    let sent = queue_save(SaveRequest::Nodes);
     if sent {
-        SAVES_PENDING.fetch_add(1, Ordering::Relaxed);
         NODES_DIRTY.store(false, Ordering::Relaxed);
     }
     sent
 }
 
-/// Sets the wall clock from epoch seconds.
-///
-/// Meshtastic phones send `AdminMessage.set_time_only` after connecting. We
-/// store an offset instead of a snapshot so the clock keeps advancing between
-/// updates. Guards against a clock that appears to move backwards.
-pub fn set_epoch_seconds(epoch: u32) {
+/// Where a wall-clock time came from, worst to best (C++ `RTCQuality`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClockQuality {
+    /// Not set this boot.
+    None = 0,
+    /// Our own hardware clock (kept across deep sleep).
+    Device = 1,
+    /// Another node.
+    FromNet = 2,
+    /// NTP, or the phone (C++ counts the phone as NTP).
+    Ntp = 3,
+    /// Our own GPS.
+    Gps = 4,
+}
+
+/// The quality of the time the clock was last set from.
+static CLOCK_QUALITY: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// `now_ms()` when the clock was last set.
+static CLOCK_SET_AT_MS: AtomicU32 = AtomicU32::new(0);
+
+/// No real time is older than this (2026-01-01): C++ refuses times before
+/// its build epoch.
+const MIN_EPOCH: u32 = 1_767_225_600;
+/// Nor more than 40 years later (C++ `FORTY_YEARS` past the build epoch).
+const MAX_EPOCH: u32 = MIN_EPOCH + 40 * 365 * 24 * 3600;
+/// NTP and phone times are taken again after this long, to correct drift.
+const CLOCK_REAPPLY_MS: u32 = 30 * 60 * 1000;
+
+/// C++ `perhapsSetRTC`: sets the wall clock from `epoch` when the time is
+/// plausible and `quality` is better than the clock's, or it is GPS time,
+/// or NTP/phone time 30 minutes after the last set, or `force`. A worse or
+/// equal time is ignored, so the clock only goes back for a better source.
+/// True when the clock was set.
+pub fn set_wall_clock(quality: ClockQuality, epoch: u32, force: bool) -> bool {
+    if !(MIN_EPOCH..=MAX_EPOCH).contains(&epoch) {
+        log(core::format_args!(
+            "clock: ignoring implausible time {epoch}"
+        ));
+        return false;
+    }
+    let current = CLOCK_QUALITY.load(Ordering::Relaxed);
+    let now = oximesh_time::Millis::from_millis(now_ms());
+    let set_at = oximesh_time::Millis::from_millis(CLOCK_SET_AT_MS.load(Ordering::Relaxed));
+    if !force && !clock_takes(quality, current, now.elapsed_since(set_at)) {
+        return false;
+    }
+    CLOCK_QUALITY.store(quality as u8, Ordering::Relaxed);
+    CLOCK_SET_AT_MS.store(now.as_millis(), Ordering::Relaxed);
+    install_epoch(epoch);
+    true
+}
+
+/// C++ `perhapsSetRTC`'s choice without `forceUpdate`: a time of `quality`
+/// replaces one of `current` (a [`ClockQuality`] as `u8`) set `since_ms` ago.
+fn clock_takes(quality: ClockQuality, current: u8, since_ms: u32) -> bool {
+    quality as u8 > current
+        || quality == ClockQuality::Gps
+        || (quality == ClockQuality::Ntp && since_ms >= CLOCK_REAPPLY_MS)
+}
+
+/// Puts `epoch` on the clock. We store an offset instead of a snapshot so
+/// the clock keeps advancing between updates. The NodeDB backfill below
+/// runs on the first set and when the clock moves forward.
+fn install_epoch(epoch: u32) {
     let base = epoch.saturating_sub((now_ms64() / 1000) as u32);
     let previous = EPOCH_BASE.swap(base, Ordering::Relaxed);
     let first_set = !CLOCK_SET.swap(true, Ordering::Relaxed);
@@ -3709,12 +3941,25 @@ pub fn can_dfu() -> bool {
     hook(&DFU).is_some()
 }
 
+/// The longest reboot/shutdown delay, 24 days: the millisecond deadline
+/// must stay under 2^31 ms (24.8 days) or it reads as already passed.
+const MAX_POWER_DELAY_S: u32 = 24 * 24 * 3600;
+
 fn schedule_power_action(action: PowerAction, seconds: i32) {
-    let delay = u32::try_from(seconds.max(0)).unwrap_or(0) * 1000;
+    // C++ multiplies the int32 seconds by 1000 and overflows; a long delay
+    // here wrapped or fired at once.
+    let delay = power_delay_ms(seconds);
     let at = now_ms().wrapping_add(delay.max(1));
     RESET_AT_MS.store(at, Ordering::Relaxed);
     POWER_ACTION.store(action as u8, Ordering::Relaxed);
     RESET_PENDING.store(true, Ordering::Relaxed);
+}
+
+fn power_delay_ms(seconds: i32) -> u32 {
+    u32::try_from(seconds.max(0))
+        .unwrap_or(0)
+        .min(MAX_POWER_DELAY_S)
+        * 1000
 }
 
 /// True when the preference storage could not be read and the node runs on
@@ -4244,11 +4489,10 @@ fn snapshot_chat(
     out
 }
 
-/// Stores a phone-supplied position and, when present, its wall-clock time.
+/// Stores our position. The clock is set by the caller, from the sources
+/// C++ takes time from (our GPS, the phone without a fixed position), never
+/// from a stored or fixed position.
 pub fn set_last_position(position: Position) {
-    if position.time > 0 {
-        set_epoch_seconds(position.time);
-    }
     critical_section::with(|cs| {
         *LAST_POSITION.borrow(cs).borrow_mut() = Some(position);
     });
@@ -4764,6 +5008,17 @@ pub fn region_name() -> &'static str {
     })
 }
 
+/// True when channel slot `index` is an AEAD channel (C++
+/// `Channels::isAEADEnabled`).
+pub fn channel_is_aead(index: usize) -> bool {
+    with_state(|state| {
+        state
+            .channel_table
+            .key_for(index)
+            .is_some_and(|key| key.is_aead())
+    })
+}
+
 /// Received packet signature policy (0 compatible, 1 balanced, 2 strict).
 pub fn signature_policy() -> i32 {
     with_state(|state| {
@@ -5134,6 +5389,25 @@ fn stamp_rx_time(packet: &mut MeshPacket, now: Option<u32>) {
     }
 }
 
+/// Tells the phone that its packet `request_id` never went out: a Routing
+/// NAK with `reason` (C++ `abortSendAndNak`).
+pub fn queue_phone_nak(
+    request_id: u32,
+    channel: u8,
+    reason: oximesh_proto::meshtastic::Routing_::Error,
+) {
+    queue_phone_packet(MeshPacket {
+        from: our_num(),
+        to: our_num(),
+        channel,
+        id: next_packet_id(),
+        payload_variant: Some(MeshPacket_::PayloadVariant::Decoded(
+            oximesh_mesh::payload::nak_data(request_id, reason),
+        )),
+        ..MeshPacket::default()
+    });
+}
+
 /// Sends a received packet to every active phone transport.
 ///
 /// Text packets are also retained when no phone is streaming, mirroring the
@@ -5161,6 +5435,68 @@ pub fn queue_phone_packet(mut packet: MeshPacket) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn long_power_delays_are_capped_not_wrapped() {
+        use super::{power_delay_ms, MAX_POWER_DELAY_S};
+        assert_eq!(power_delay_ms(-5), 0);
+        assert_eq!(power_delay_ms(10), 10_000);
+        // 30 days and i32::MAX: 24 days, still a future deadline.
+        assert_eq!(power_delay_ms(30 * 86_400), MAX_POWER_DELAY_S * 1000);
+        assert_eq!(power_delay_ms(i32::MAX), MAX_POWER_DELAY_S * 1000);
+        assert!(power_delay_ms(i32::MAX) < 0x8000_0000);
+    }
+
+    #[test]
+    fn the_clock_takes_better_sources_like_cpp() {
+        use super::{clock_takes, ClockQuality as Q};
+        let minute = 60_000;
+        // Anything beats an unset clock; an equal or worse source does not
+        // move a set one (the old code moved it back and called it refused).
+        assert!(clock_takes(Q::Device, Q::None as u8, 0));
+        assert!(!clock_takes(Q::FromNet, Q::Ntp as u8, 60 * minute));
+        assert!(!clock_takes(Q::Device, Q::Device as u8, 60 * minute));
+        // Our GPS always; phone/NTP again after 30 minutes for drift.
+        assert!(clock_takes(Q::Gps, Q::Gps as u8, 0));
+        assert!(!clock_takes(Q::Ntp, Q::Ntp as u8, 29 * minute));
+        assert!(clock_takes(Q::Ntp, Q::Ntp as u8, 30 * minute));
+        assert!(clock_takes(Q::Ntp, Q::Gps as u8, 30 * minute));
+        // Times C++ rejects before looking at the quality.
+        assert!(!super::set_wall_clock(Q::Gps, 0, true));
+        assert!(!super::set_wall_clock(Q::Gps, super::MAX_EPOCH + 1, true));
+    }
+
+    #[test]
+    fn save_requests_are_never_dropped() {
+        use super::{request_save, SaveRequest, SAVES_QUEUED, SAVE_REQUESTS};
+        use core::sync::atomic::Ordering;
+        // A config session: many saves of a few kinds, more than the old
+        // four-slot queue held, then a NodeDB flush before a reboot.
+        let kinds = [
+            SaveRequest::Config,
+            SaveRequest::Channels,
+            SaveRequest::Device,
+            SaveRequest::ModuleConfig,
+            SaveRequest::UiConfig,
+            SaveRequest::AdminStrings,
+        ];
+        for _ in 0..10 {
+            for kind in kinds {
+                request_save(kind);
+            }
+        }
+        request_save(SaveRequest::Nodes);
+        let mut taken = std::vec::Vec::new();
+        while let Ok(request) = SAVE_REQUESTS.try_receive() {
+            SAVES_QUEUED.fetch_and(!super::save_bit(request), Ordering::Relaxed);
+            taken.push(request);
+        }
+        for kind in kinds.into_iter().chain([SaveRequest::Nodes]) {
+            assert!(taken.contains(&kind), "{kind:?} lost");
+        }
+        // Each kind waited once, not ten times.
+        assert!(taken.len() <= 32);
+    }
 
     #[test]
     fn phone_packets_get_rx_time_only_from_a_set_clock() {
@@ -5386,6 +5722,38 @@ mod tests {
         // Back to the default storage for the other tests.
         super::attach_node_storage(leak(oximesh_mesh::EMPTY_SLOT, super::MAX_PEERS));
         super::attach_satellites(&mut [], &mut [], &mut []);
+
+        // Relay bytes (Meshtastic 2.8.3), in the now empty table.
+        let add = |num: u32, hops: u8, favourite: bool| {
+            critical_section::with(|cs| {
+                let mut nodes = super::NODES.borrow(cs).borrow_mut();
+                let now = Millis::from_millis(super::now_ms());
+                let record = nodes.touch(NodeNum::from_u32(num), now, 0, Some(hops), 0, false);
+                record.is_favorite = favourite;
+            });
+        };
+        add(0x3000_0077, 0, true);
+        assert_eq!(super::resolve_heard_relayer(0x77), Some(0x3000_0077));
+        // A distant favourite shares the byte: ambiguous over all nodes, but
+        // the neighbour is the one we heard.
+        add(0x3100_0077, 3, true);
+        assert_eq!(super::resolve_relay_byte(0x77), None);
+        assert_eq!(super::resolve_heard_relayer(0x77), Some(0x3000_0077));
+        // BASEFILL: the shared byte cannot prove the favourite relayed it.
+        assert!(super::favourite_may_have_missed(0x77));
+        critical_section::with(|cs| {
+            let mut nodes = super::NODES.borrow(cs).borrow_mut();
+            nodes.remove(NodeNum::from_u32(0x3100_0077));
+        });
+        assert!(!super::favourite_may_have_missed(0x77));
+        assert!(super::favourite_may_have_missed(0x78));
+        // One favourite's relay says nothing about another's.
+        add(0x3200_0078, 0, true);
+        assert!(super::favourite_may_have_missed(0x77));
+        // Two neighbours with the byte: nobody in particular.
+        add(0x3300_0077, 0, false);
+        assert_eq!(super::resolve_heard_relayer(0x77), None);
+        critical_section::with(|cs| super::NODES.borrow(cs).borrow_mut().clear());
     }
 
     #[test]

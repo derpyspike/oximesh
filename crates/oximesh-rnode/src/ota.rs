@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! RNode's over-the-air format (RNode_Firmware 1.85, `transmit` and
 //! `receive_callback`).
 //!
@@ -142,7 +144,8 @@ impl Reassembler {
         if self.pending == Some(sequence) {
             self.pending = None;
             let end = self.len + data.len();
-            if end > MTU {
+            // Two bare split headers carry no packet: nothing to hand on.
+            if end == 0 || end > MTU {
                 return None;
             }
             self.buffer[self.len..end].copy_from_slice(data);
@@ -249,6 +252,18 @@ mod tests {
         // A lone header (the reference's third frame) yields nothing.
         assert_eq!(joiner.push(&[0x40]), None);
         assert_eq!(joiner.push(&[]), None);
+    }
+
+    /// Review LOW-3: two split frames with the same sequence and no data
+    /// are not an empty packet.
+    #[test]
+    fn two_bare_split_headers_are_no_packet() {
+        let mut joiner = Reassembler::new();
+        assert_eq!(joiner.push(&[0x31]), None);
+        assert_eq!(joiner.push(&[0x31]), None);
+        // The joiner still works afterwards.
+        assert_eq!(joiner.push(&[0x51, 1]), None);
+        assert_eq!(joiner.push(&[0x51, 2]), Some(&[1, 2][..]));
     }
 
     #[test]

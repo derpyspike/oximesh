@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! ESP32 firmware updates, in two modes.
 //!
 //! - **Meshtastic (loader)**: as C++. The admin OTA request writes the Wi-Fi

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Meshtastic protocol constants and generated codecs.
 //!
 //! The protobuf types are generated from the oracle's `protobufs/` submodule

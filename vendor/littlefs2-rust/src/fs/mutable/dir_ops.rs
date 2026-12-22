@@ -25,7 +25,9 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
             Tag::new(LFS_TYPE_DIRSTRUCT, id, 8),
             &pair_payload,
         ));
-        if !split_now && target.hardtail()?.is_none() {
+        // OxiMesh: also when the create splits the pair, or the new pair is
+        // left off the metadata thread (review C-05).
+        if target.hardtail()?.is_none() {
             entries.push(Self::softtail_entry_for_pair(pair));
         }
         let root = self.fs.root.clone();
@@ -108,7 +110,9 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
             Tag::new(LFS_TYPE_DIRSTRUCT, id, 8),
             &pair_payload,
         ));
-        if !split_now && target.hardtail()?.is_none() {
+        // OxiMesh: also when the create splits the pair, or the new pair is
+        // left off the metadata thread (review C-05).
+        if target.hardtail()?.is_none() {
             entries.push(Self::softtail_entry_for_pair(pair));
         }
         let mut allocator = allocator;

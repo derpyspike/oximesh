@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus command ingress and reply plumbing.
 //!
 //! The command engine lives in `oximesh-nexus`; this module only connects it to
@@ -38,6 +40,9 @@ pub struct Request {
     pub channel: u8,
     /// A DM to us, not a broadcast.
     pub to_us: bool,
+    /// `R`/`REDIRECT`'s stand-in for `to_us`: what nested commands see as
+    /// the DM flag (C++ mock packet). Targeting keeps the real `to_us`.
+    pub redirected_to_us: Option<bool>,
     /// Phone or mesh.
     pub origin: Origin,
     /// Where replies go.
@@ -61,9 +66,12 @@ pub fn current_request() -> Option<Request> {
 /// C++ `findFirstNexusChannel`: the lowest slot that is a Nexus channel,
 /// else the primary channel.
 pub fn first_nexus_channel() -> Option<u8> {
-    (0..8u8)
-        .find(|&index| crate::state::is_nexus_channel(usize::from(index)))
-        .or(Some(crate::state::primary_channel_index() as u8))
+    nexus_channel().or(Some(crate::state::primary_channel_index() as u8))
+}
+
+/// The lowest slot that is a Nexus channel, with no fallback.
+fn nexus_channel() -> Option<u8> {
+    (0..8u8).find(|&index| crate::state::is_nexus_channel(usize::from(index)))
 }
 
 /// `R`/`REDIRECT`: the nested command's sender, channel and DM flag.
@@ -72,7 +80,7 @@ pub fn redirect_request(from: u32, channel: u8, to_us: bool) {
         if let Some(request) = REQUEST.borrow(cs).borrow_mut().as_mut() {
             request.from = from;
             request.channel = channel;
-            request.to_us = to_us;
+            request.redirected_to_us = Some(to_us);
         }
     });
 }
@@ -80,8 +88,17 @@ pub fn redirect_request(from: u32, channel: u8, to_us: bool) {
 /// Sender, channel and DM flag of the recorded command packet.
 pub fn request() -> (u32, u8, bool) {
     current_request().map_or((0, 0, false), |request| {
-        (request.from, request.channel, request.to_us)
+        (
+            request.from,
+            request.channel,
+            request.redirected_to_us.unwrap_or(request.to_us),
+        )
     })
+}
+
+/// The command packet really was a DM to us, whatever `R DM` made of it.
+pub fn request_dm() -> bool {
+    current_request().is_some_and(|request| request.to_us)
 }
 
 /// Handles a Nexus command from the phone or another local interface.
@@ -107,12 +124,61 @@ pub fn handle_phone_packet(packet: &MeshPacket) -> Option<Response> {
         from: packet.from,
         channel: packet.channel,
         to_us: packet.to == crate::state::our_num(),
+        redirected_to_us: None,
         origin: Origin::Local,
         route: deferred::Route::Phone(deferred::PhoneRoute::of(packet)),
         signature: Default::default(),
     });
     let _ = table.dispatch(&invocation, Origin::Local, &mut context, &mut response);
     Some(response)
+}
+
+/// A command line as it may go to the log: cut after the first word that
+/// sets a secret (a password, PSK or key), so `JC ADMIN PW hunter2` logs as
+/// `JC ADMIN PW` and the second value as true.
+pub fn loggable(line: &str) -> (&str, bool) {
+    let mut end = 0;
+    for word in line.split(' ') {
+        end += word.len();
+        let upper = |needle: &str| {
+            word.len() >= needle.len()
+                && word
+                    .as_bytes()
+                    .windows(needle.len())
+                    .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+        };
+        let secret = word.eq_ignore_ascii_case("PW")
+            || word.eq_ignore_ascii_case("ADD")
+            || upper("PASSWORD")
+            || upper("PSK")
+            || upper("KEY");
+        if secret {
+            return (&line[..end], end < line.trim_end().len());
+        }
+        end += 1;
+    }
+    (line, false)
+}
+
+#[cfg(test)]
+mod loggable_tests {
+    #[test]
+    fn secrets_stay_out_of_the_log() {
+        use super::loggable;
+        assert_eq!(loggable("JC ADMIN PW hunter2"), ("JC ADMIN PW", true));
+        assert_eq!(
+            loggable("set guest.password abc"),
+            ("set guest.password", true)
+        );
+        assert_eq!(loggable("password abc"), ("password", true));
+        assert_eq!(
+            loggable("JC CHANNELS ADD Gondor AAAA"),
+            ("JC CHANNELS ADD", true)
+        );
+        assert_eq!(loggable("SETCHPSK 1 AAAA"), ("SETCHPSK", true));
+        assert_eq!(loggable("SETPWR 22"), ("SETPWR 22", false));
+        assert_eq!(loggable("NODES"), ("NODES", false));
+    }
 }
 
 /// A command line from the MeshCore app's CLI (`RUN_CLI_COMMAND`), run as
@@ -136,6 +202,7 @@ pub fn run_cli(line: &str) -> Option<Response> {
         from: crate::state::our_num(),
         channel: 0,
         to_us: true,
+        redirected_to_us: None,
         origin: Origin::Local,
         route: deferred::Route::Log,
         signature: Default::default(),
@@ -164,7 +231,9 @@ pub fn forward_dm(header: &oximesh_mesh::PacketHeader, text: &[u8], snr_q4: i16,
     if !enabled || oximesh_nexus::invocation::parse(text).is_some() {
         return;
     }
-    let Some(channel) = first_nexus_channel() else {
+    // Only to a Nexus channel: without one C++ drops the forward, and the
+    // primary channel is often public (review H-07).
+    let Some(channel) = nexus_channel() else {
         return;
     };
     let (start, limit) = (header.hop_start.as_u8(), header.hop_limit.as_u8());

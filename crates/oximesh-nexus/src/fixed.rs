@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Fixed-point printing of floats without core's float formatting (Grisu,
 //! Dragon and their tables: about 6.7 KB of nRF52 flash).
 //!

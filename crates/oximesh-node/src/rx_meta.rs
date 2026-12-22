@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! What the radio measured on a received packet, as the `MeshPacket`
 //! fields C++ fills in `addReceiveMetadata` and copies to the phone, MQTT
 //! and the implicit ACK.

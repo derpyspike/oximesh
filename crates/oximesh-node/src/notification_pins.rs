@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! External notification outputs on the GPIO pins the module config names
 //! (C++ `output`, `output_vibra`, `output_buzzer`), for boards without
 //! their own: driven through the board's GPIO driver (Nexus `GPIO`), which

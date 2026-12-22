@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `TIER`: the LR2021 multi-SF tier table, as C++ `NexusCommands.cpp`.
 //!
 //! The table lives in the Nexus vault in RAM (`multi_sf` and
@@ -14,7 +16,7 @@ use core::fmt::Write as _;
 
 use oximesh_hybrid::multi_sf::{
     self, parse_protocol, protocol, protocol_name, validate, MultiSfConfig, Preset, TierChannels,
-    TierConfig, DEFAULT_POWER, NO_TX_SLOT,
+    TierConfig, DEFAULT_POWER, MAIN_TX_SLOT, NO_TX_SLOT,
 };
 use oximesh_store::nexus_vault::{fields, NexusVault};
 
@@ -29,10 +31,13 @@ use crate::response::Response;
 /// C++ `MAX_NUM_CHANNELS`.
 const MAX_CHANNELS: u8 = crate::commands::channels::MAX_CHANNELS;
 
+/// The usage of `TIER`, for its replies too.
+const TIER_USAGE: &str = "TIER [STATUS|MADRID|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <MAIN|1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>]";
+
 /// `TIER`.
 pub const TIER: CommandSpec = CommandSpec {
     names: &["TIER"],
-    usage: "TIER [STATUS|MADRID|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>]",
+    usage: help_text!(TIER_USAGE),
     summary: help_text!("LR2021 multi-SF protocol tiers"),
     category: Category::Radio,
     scope: Scope::Any,
@@ -207,6 +212,12 @@ fn tier_lr2021(
                     if config.meshtastic_tx_slot == 0 && config.side_count == 0 {
                         config.meshtastic_tx_slot = NO_TX_SLOT;
                     }
+                    // TX on main needs a main tier that carries Meshtastic.
+                    if config.meshtastic_tx_slot == MAIN_TX_SLOT
+                        && !multi_sf::carries(protocol, multi_sf::protocol::MESHTASTIC)
+                    {
+                        config.meshtastic_tx_slot = NO_TX_SLOT;
+                    }
                     store_config(context, &config);
                     write!(
                         out,
@@ -270,6 +281,25 @@ fn tier_lr2021(
         .filter(|head| head.eq_ignore_ascii_case("TX "))
         .map(|_| sub[3..].trim_start_matches(' '))
     {
+        let main = arg.eq_ignore_ascii_case("MAIN")
+            || arg.trim_end() == "0"
+            || atoi(arg) == i32::from(main_sf);
+        if main {
+            // OxiMesh only (Jenny, 2026-12-21): C++ accepts sides only.
+            if config.enabled != 0
+                && multi_sf::carries(config.main_protocol, multi_sf::protocol::MESHTASTIC)
+            {
+                config.meshtastic_tx_slot = MAIN_TX_SLOT;
+                store_config(context, &config);
+                write!(out, "OM TIER: Meshtastic TX tier = main / SF{main_sf}")?;
+            } else {
+                write!(
+                    out,
+                    "OM TIER: TX on main needs a MESHTASTIC or TRIPLESHARED main tier"
+                )?;
+            }
+            return Ok(());
+        }
         match config.meshtastic_side(atoi(arg)) {
             Some((slot, sf)) => {
                 config.meshtastic_tx_slot = slot as u8;
@@ -278,12 +308,12 @@ fn tier_lr2021(
             }
             None => write!(
                 out,
-                "OM TIER: TX target must be side 1-{} or an SF5-12 Meshtastic side",
+                "OM TIER: TX target must be MAIN, side 1-{} or an SF5-12 Meshtastic side",
                 config.side_count
             )?,
         }
     } else {
-        write!(out, "OM TIER: usage: {}", TIER.usage)?;
+        write!(out, "OM TIER: usage: {}", TIER_USAGE)?;
     }
     Ok(())
 }
@@ -295,20 +325,20 @@ fn write_status(
     main_sf: u8,
     bw_khz: f32,
 ) -> core::fmt::Result {
-    let tx = if config.meshtastic_tx_slot == NO_TX_SLOT {
-        0
-    } else {
-        i32::from(config.meshtastic_tx_slot) + 1
-    };
     write!(
         out,
-        "OM TIER: {} main=SF{main_sf}/{}:0x{:02X} sides={} tx={tx} txch={}",
+        "OM TIER: {} main=SF{main_sf}/{}:0x{:02X} sides={} tx=",
         if config.enabled != 0 { "ON" } else { "OFF" },
         protocol_name(config.main_protocol),
         config.main_syncword,
         config.side_count,
-        channels.len()
     )?;
+    match config.meshtastic_tx_slot {
+        NO_TX_SLOT => write!(out, "0")?,
+        MAIN_TX_SLOT => write!(out, "main")?,
+        slot => write!(out, "{}", i32::from(slot) + 1)?,
+    }
+    write!(out, " txch={}", channels.len())?;
     // C++ loops over side_count, which a stored table may set above 3.
     for (index, tier) in config.sides().iter().enumerate() {
         write!(
@@ -383,7 +413,9 @@ fn side(
         config.side_count -= 1;
         if config.meshtastic_tx_slot == index {
             config.meshtastic_tx_slot = NO_TX_SLOT;
-        } else if config.meshtastic_tx_slot != NO_TX_SLOT && config.meshtastic_tx_slot > index {
+        } else if usize::from(config.meshtastic_tx_slot) < multi_sf::MAX_SIDE
+            && config.meshtastic_tx_slot > index
+        {
             config.meshtastic_tx_slot -= 1;
         }
         if config.side_count == 0 {
@@ -625,7 +657,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER TX 2"),
-            "OM TIER: TX target must be side 1-2 or an SF5-12 Meshtastic side"
+            "OM TIER: TX target must be MAIN, side 1-2 or an SF5-12 Meshtastic side"
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER TX 6"),
@@ -661,6 +693,43 @@ mod tests {
         assert_eq!(context.vault.bytes(fields::MULTI_SF), &cleared);
         assert!(run(&mut context, "/nexus-local TIER BOGUS")
             .starts_with("OM TIER: usage: TIER [STATUS|"));
+    }
+
+    #[test]
+    fn tx_main_needs_a_meshtastic_main_tier() {
+        let mut context = lr2021();
+        run(&mut context, "/nexus-local TIER MADRID");
+        // MADRID's main is RNode only.
+        for arg in ["MAIN", "0", "5"] {
+            assert_eq!(
+                run(&mut context, &std::format!("/nexus-local TIER TX {arg}")),
+                "OM TIER: TX on main needs a MESHTASTIC or TRIPLESHARED main tier"
+            );
+        }
+        assert_eq!(
+            run(&mut context, "/nexus-local TIER TX foo"),
+            "OM TIER: TX target must be MAIN, side 1-3 or an SF5-12 Meshtastic side"
+        );
+        run(&mut context, "/nexus-local TIER MAIN TRIPLESHARED 0x1B");
+        for arg in ["main", "0", "5"] {
+            assert_eq!(
+                run(&mut context, &std::format!("/nexus-local TIER TX {arg}")),
+                "OM TIER: Meshtastic TX tier = main / SF5"
+            );
+        }
+        assert_eq!(
+            run(&mut context, "/nexus-local TIER"),
+            "OM TIER: ON main=SF5/TRIPLESHARED:0x1B sides=3 tx=main txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF7/MESHTASTIC:0x2B | 3:SF8/MESHCORE:0x12 [OK]"
+        );
+        let config = read_config(&context.vault);
+        assert!(config.main_tx());
+        assert_eq!(config.tx_tier(), None);
+        // Removing a side leaves TX on main.
+        run(&mut context, "/nexus-local TIER SIDE 1 OFF");
+        assert!(run(&mut context, "/nexus-local TIER").contains(" tx=main "));
+        // A main tier without Meshtastic drops it back to the first side.
+        run(&mut context, "/nexus-local TIER MAIN RNODE 0x12");
+        assert!(run(&mut context, "/nexus-local TIER").contains(" tx=0 "));
     }
 
     #[test]

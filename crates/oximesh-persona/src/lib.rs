@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Protocol-neutral persona seam.
 //!
 //! A persona consumes classified radio frames and produces actions: transmit a
@@ -349,6 +351,7 @@ mod tests {
             frequency_hz: 869_525_000,
             spreading_factor: Some(7),
             detector: 0,
+            no_crc: false,
         }
     }
 

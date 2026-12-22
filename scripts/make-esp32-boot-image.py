@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 """Wrap an ESP32 application image in a known-good bootloader/partition layout.
 
 The Heltec V3 factory image from Nexus is known to boot on this board. The

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! SSD1306 status-screen rendering.
 //!
 //! The panel is 128x64 with a 6x10 monospace font. Each tab uses an inverted

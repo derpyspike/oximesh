@@ -128,13 +128,12 @@ oximesh-persona        persona seam: Persona, PersonaSet, actions, OxiCore/OxiRN
 oximesh-phone          StreamAPI framing and phone-visible message flow
 oximesh-mqtt           minimal MQTT 3.1.1 client packets
 oximesh-firewall       the Nexus firewall: drop tags, lists, rate limits, stats
-oximesh-policy         protocol classification (its old rule firewall is unused)
+oximesh-policy         the Protocol a frame belongs to
 oximesh-hybrid         TIER slots, frame classifier and scheduler interface
 oximesh-i2c            shared multi-bus I2C access (not used by firmware yet)
 oximesh-rnode          RNode/Reticulum KISS framing
 oximesh-ui             status model and display abstraction
 oximesh-ui-ssd1306     SSD1306/SH1106 status renderer
-oximesh-boards         board capabilities (pins live in the firmware crates)
 boards/           per-board TOML manifests (PlatformIO env + variant.h)
 oximesh-fw-esp32s3     ESP32-S3 entry points and HAL glue
 oximesh-fw-nrf52       nRF52840 entry points and HAL glue

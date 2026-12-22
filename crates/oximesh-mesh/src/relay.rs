@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Relay decisions of the C++ router (`FloodingRouter`, `NextHopRouter`,
 //! `PacketHistory`, `RadioInterface` delays), as plain functions.
 //!
@@ -130,12 +132,12 @@ pub enum Window {
 }
 
 /// `shouldRebroadcastEarlyLikeRouter`, with the Nexus `t_m` override
-/// (1 always router, 2 never).
-pub fn window(role: Role, t_m: u8) -> Window {
+/// (1 always router, 2 never). `base_early`: BASEEARLY applies to the packet.
+pub fn window(role: Role, t_m: u8, base_early: bool) -> Window {
     match t_m {
         1 => Window::Router,
         2 => Window::Client,
-        _ if role == Role::Router => Window::Router,
+        _ if role == Role::Router || base_early => Window::Router,
         _ => Window::Client,
     }
 }
@@ -149,6 +151,28 @@ fn map(x: i32, in_min: i32, in_max: i32, out_min: i32, out_max: i32) -> i32 {
 /// `getCWsize(snr)`: a better SNR waits longer, so far nodes relay first.
 pub fn cw_for_snr(snr_db: f32) -> u8 {
     map(snr_db as i32, -20, 10, CW_MIN.into(), CW_MAX.into()).clamp(0, 15) as u8
+}
+
+/// Duplicates of a packet we must hear before they cancel our queued relay
+/// (C++ `RepeatScalingModule`): two for a text, which has no other retry, on
+/// a mesh with air to spare, else one.
+pub fn dupes_to_cancel(port: PortNum, mesh_busy: bool) -> u8 {
+    let text = matches!(
+        port,
+        PortNum::TextMessageApp | PortNum::TextMessageCompressedApp
+    );
+    if text && !mesh_busy {
+        2
+    } else {
+        1
+    }
+}
+
+/// C++ `meshTooBusy`: no air for extra repeats, by channel and TX
+/// utilisation (percent) and the estimated number of active direct
+/// neighbours.
+pub fn mesh_too_busy(channel_percent: f32, tx_percent: f32, direct_nodes: u32) -> bool {
+    channel_percent > 10.0 || tx_percent > 4.0 || direct_nodes > 10
 }
 
 /// CW from channel utilisation, for our own packets.
@@ -218,6 +242,8 @@ struct Record {
     our_tx_hop_limit: Option<u8>,
     /// Relayer bytes heard (0 = empty).
     relayed_by: [u8; RELAYERS],
+    /// A copy came straight from its sender (no hop used yet).
+    heard_from_sender: bool,
 }
 
 impl Record {
@@ -265,6 +291,7 @@ impl<const N: usize> PacketHistory<N> {
                 highest_hop_limit: 0,
                 our_tx_hop_limit: None,
                 relayed_by: [0; RELAYERS],
+                heard_from_sender: false,
             }; N],
         }
     }
@@ -337,6 +364,7 @@ impl<const N: usize> PacketHistory<N> {
         });
         record.at = now;
         record.highest_hop_limit = record.highest_hop_limit.max(hop_limit);
+        record.heard_from_sender |= !we_will_relay && hops_away(header) == Some(0);
         if we_will_relay {
             record.our_tx_hop_limit = Some(hop_limit);
             add_relayer(&mut record.relayed_by, our_byte, true);
@@ -353,6 +381,13 @@ impl<const N: usize> PacketHistory<N> {
         let slot = self.slot_for(sender, id, now);
         self.records[slot] = record;
         sighting
+    }
+
+    /// A copy of `(from, id)` came straight from its sender (C++
+    /// `wasHeardFromSender`).
+    pub fn heard_from_sender(&self, from: u32, id: u32) -> bool {
+        self.find(from, id)
+            .is_some_and(|index| self.records[index].heard_from_sender)
     }
 
     /// Our queued relay was cancelled: we no longer count as a relayer.
@@ -498,11 +533,11 @@ mod tests {
 
     #[test]
     fn windows_and_delays_match_cpp() {
-        assert_eq!(window(Role::Router, 0), Window::Router);
-        assert_eq!(window(Role::RouterLate, 0), Window::Client);
-        assert_eq!(window(Role::ClientBase, 0), Window::Client);
-        assert_eq!(window(Role::Client, 1), Window::Router);
-        assert_eq!(window(Role::Router, 2), Window::Client);
+        assert_eq!(window(Role::Router, 0, false), Window::Router);
+        assert_eq!(window(Role::RouterLate, 0, false), Window::Client);
+        assert_eq!(window(Role::ClientBase, 0, false), Window::Client);
+        assert_eq!(window(Role::Client, 1, false), Window::Router);
+        assert_eq!(window(Role::Router, 2, false), Window::Client);
         // LongFast slot 44 ms.
         assert_eq!(cw_for_snr(-20.0), 3);
         assert_eq!(cw_for_snr(-5.0), 5);
@@ -545,6 +580,40 @@ mod tests {
         assert!(check.we_relayed && check.relayer_relayed && !check.we_were_sole_relayer);
         history.forget_relayer(0x1234, 7, our);
         assert!(!history.relayers(0x1234, 7, 0x22, our).we_relayed);
+    }
+
+    #[test]
+    fn a_relayed_copy_is_not_heard_from_its_sender() {
+        let mut history = PacketHistory::<4>::new();
+        let our = node_byte(US);
+        // Relayed by a favourite router that kept the hop limit elsewhere:
+        // one hop used.
+        history.sighting(&header(0x1234, 7, 2, 0x11), our, Millis::from_millis(1));
+        assert!(!history.heard_from_sender(0x1234, 7));
+        // The direct copy after it counts, and stays noted.
+        history.sighting(&header(0x1234, 7, 3, 0x34), our, Millis::from_millis(2));
+        history.sighting(&header(0x1234, 7, 1, 0x22), our, Millis::from_millis(3));
+        assert!(history.heard_from_sender(0x1234, 7));
+        // Our own transmission never does.
+        history.sighting(&header(0x1234, 8, 3, our), our, Millis::from_millis(4));
+        assert!(!history.heard_from_sender(0x1234, 8));
+    }
+
+    #[test]
+    fn base_early_uses_the_router_window_unless_timing_says_client() {
+        assert_eq!(window(Role::ClientBase, 0, true), Window::Router);
+        assert_eq!(window(Role::ClientBase, 2, true), Window::Client);
+    }
+
+    #[test]
+    fn texts_get_an_extra_repeat_on_a_quiet_mesh_only() {
+        assert_eq!(dupes_to_cancel(PortNum::TextMessageApp, false), 2);
+        assert_eq!(dupes_to_cancel(PortNum::TextMessageApp, true), 1);
+        assert_eq!(dupes_to_cancel(PortNum::PositionApp, false), 1);
+        assert!(!mesh_too_busy(10.0, 4.0, 10));
+        assert!(mesh_too_busy(10.1, 0.0, 0));
+        assert!(mesh_too_busy(0.0, 4.1, 0));
+        assert!(mesh_too_busy(0.0, 0.0, 11));
     }
 
     #[test]

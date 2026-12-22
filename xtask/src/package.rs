@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! nRF52 UF2 and legacy DFU packaging.
 //!
 //! C++ Nexus produces an app-only UF2 with the nRF52840 family id and an

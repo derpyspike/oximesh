@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # nRF52 ProMicro DIY SX1262, without a screen: the same board and pins as
 # nrf52-promicro-diy-sx1262; C++ only builds it with
 # MESHTASTIC_EXCLUDE_DISPLAY/SCREEN (env nrf52_promicro_diy_sx1262-noscreen).

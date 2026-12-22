@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! nRF52840 firmware: USB phone API, radio owner and `/prefs` persistence.
 //!
 //! Both supported boards are headless in this slice. The display, GPS and
@@ -24,13 +26,6 @@ use oximesh_proto::meshtastic::HardwareModel;
 use oximesh_radio::Radio;
 use oximesh_radio_sx126x::lora_support::GenericSx126xInterfaceVariant;
 use oximesh_radio_sx126x::MeshtasticRadio;
-
-#[cfg(feature = "ble")]
-use embassy_nrf::rng::Rng;
-#[cfg(feature = "ble")]
-use nrf_sdc::mpsl::{raw as mpsl_raw, MultiprotocolServiceLayer, Peripherals as MpslPeripherals};
-#[cfg(feature = "ble")]
-use nrf_sdc::{self as sdc, Peripherals as SdcPeripherals};
 
 #[cfg(feature = "boot-delay")]
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -429,15 +424,6 @@ bind_interrupts!(struct SaadcIrqs {
     SAADC => IsrEnter<{ isr_crumbs::SAADC }>, embassy_nrf::saadc::InterruptHandler, IsrExit;
 });
 
-#[cfg(feature = "ble")]
-bind_interrupts!(struct BleIrqs {
-    EGU0_SWI0 => nrf_sdc::mpsl::LowPrioInterruptHandler;
-    CLOCK_POWER => nrf_sdc::mpsl::ClockInterruptHandler;
-    RADIO => nrf_sdc::mpsl::HighPrioInterruptHandler;
-    TIMER0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
-    RTC0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
-});
-
 #[embassy_executor::main]
 #[allow(unreachable_code)]
 async fn main(spawner: Spawner) {
@@ -477,15 +463,15 @@ async fn main(spawner: Spawner) {
     {
         nrf_config.lfclk_source = embassy_nrf::config::LfclkSource::ExternalXtal;
     }
-    #[cfg(any(feature = "ble", feature = "ble-s140"))]
+    #[cfg(feature = "ble-s140")]
     {
-        // S140/MPSL own priority 0 (and S140 also reserves 1 and 4). Set the
+        // S140 owns priority 0 and reserves 1 and 4. Set the
         // embassy-level priorities before the drivers enable their IRQs.
         nrf_config.gpiote_interrupt_priority = embassy_nrf::interrupt::Priority::P2;
         nrf_config.time_interrupt_priority = embassy_nrf::interrupt::Priority::P2;
     }
     let p = embassy_nrf::init(nrf_config);
-    #[cfg(any(feature = "ble", feature = "ble-s140"))]
+    #[cfg(feature = "ble-s140")]
     {
         use embassy_nrf::interrupt::typelevel::Interrupt as _;
         use embassy_nrf::interrupt::typelevel::{
@@ -777,7 +763,7 @@ async fn wdt_feed_task() -> ! {
 
 const MODULE_SLOTS: usize = oximesh_node::radio_task::MODULE_SLOTS;
 
-#[cfg(any(feature = "ble", feature = "ble-s140"))]
+#[cfg(feature = "ble-s140")]
 fn ble_start_allowed() -> bool {
     // Safe mode keeps BLE (the way in to see what is wrong) and drops the
     // radio instead; see run_radio_with_modules.
@@ -789,130 +775,6 @@ fn ble_start_allowed() -> bool {
     {
         true
     }
-}
-
-/// Disables the bootloader's S140 SoftDevice so MPSL can own the radio.
-///
-/// SVC 0x11 is `sd_softdevice_disable` from the S140 API. This is diagnostic:
-/// it assumes the stock S140 bootloader is present.
-#[cfg(feature = "ble-disable-s140")]
-// SAFETY: diagnostic only (`ble-disable-s140`): SVC 0x11 is valid only while
-// the stock S140 is present, which the caller assumes.
-unsafe fn sd_softdevice_disable() -> u32 {
-    let ret: u32;
-    core::arch::asm!(
-        "svc 0x11",
-        inlateout("r0") 0u32 => ret,
-        options(nostack)
-    );
-    ret
-}
-
-#[cfg(feature = "ble")]
-#[embassy_executor::task]
-async fn mpsl_task(mpsl: &'static MultiprotocolServiceLayer<'static>) -> ! {
-    mpsl.run().await
-}
-
-#[cfg(feature = "ble")]
-macro_rules! start_ble {
-    ($spawner:expr, $p:expr) => {{
-        let lfclk_cfg = {
-            #[cfg(feature = "ble-lfxo")]
-            {
-                mpsl_raw::mpsl_clock_lfclk_cfg_t {
-                    source: mpsl_raw::MPSL_CLOCK_LF_SRC_XTAL as u8,
-                    rc_ctiv: 0,
-                    rc_temp_ctiv: 0,
-                    accuracy_ppm: mpsl_raw::MPSL_WORST_CLOCK_ACCURACY_PPM as u16,
-                    skip_wait_lfclk_started: false,
-                }
-            }
-            #[cfg(not(feature = "ble-lfxo"))]
-            {
-                mpsl_raw::mpsl_clock_lfclk_cfg_t {
-                    source: mpsl_raw::MPSL_CLOCK_LF_SRC_RC as u8,
-                    rc_ctiv: 16,
-                    rc_temp_ctiv: 2,
-                    accuracy_ppm: mpsl_raw::MPSL_WORST_CLOCK_ACCURACY_PPM as u16,
-                    skip_wait_lfclk_started: false,
-                }
-            }
-        };
-        let mpsl_p = MpslPeripherals::new(
-            $p.RTC0,
-            $p.TIMER0,
-            $p.TEMP,
-            $p.PPI_CH19,
-            $p.PPI_CH30,
-            $p.PPI_CH31,
-        );
-        static MPSL: static_cell::StaticCell<MultiprotocolServiceLayer> =
-            static_cell::StaticCell::new();
-        #[cfg(feature = "ble-disable-s140")]
-        {
-            #[cfg(feature = "boot-delay")]
-            trace("ble: disable s140");
-            // SAFETY: see `sd_softdevice_disable`.
-            let result = unsafe { sd_softdevice_disable() };
-            logln!("ble: sd_softdevice_disable -> {result}");
-            #[cfg(feature = "boot-delay")]
-            trace("ble: s140 disabled");
-        }
-        #[cfg(feature = "boot-delay")]
-        {
-            trace("ble: mpsl init");
-            Timer::after(Duration::from_millis(250)).await;
-        }
-        let mpsl = MPSL.init(MultiprotocolServiceLayer::new(mpsl_p, BleIrqs, lfclk_cfg).unwrap());
-        #[cfg(feature = "boot-delay")]
-        {
-            trace("ble: mpsl ready");
-            Timer::after(Duration::from_millis(250)).await;
-        }
-        let sdc_p = SdcPeripherals::new(
-            $p.PPI_CH17,
-            $p.PPI_CH18,
-            $p.PPI_CH20,
-            $p.PPI_CH21,
-            $p.PPI_CH22,
-            $p.PPI_CH23,
-            $p.PPI_CH24,
-            $p.PPI_CH25,
-            $p.PPI_CH26,
-            $p.PPI_CH27,
-            $p.PPI_CH28,
-            $p.PPI_CH29,
-        );
-        static BLE_RNG: static_cell::StaticCell<Rng<'static, embassy_nrf::mode::Blocking>> =
-            static_cell::StaticCell::new();
-        let rng = BLE_RNG.init(Rng::new_blocking($p.RNG));
-        static SDC_MEM: static_cell::StaticCell<sdc::Mem<8192>> = static_cell::StaticCell::new();
-        #[cfg(feature = "boot-delay")]
-        {
-            trace("ble: sdc build");
-            Timer::after(Duration::from_millis(250)).await;
-        }
-        let controller = sdc::Builder::new()
-            .unwrap()
-            .support_adv()
-            .support_peripheral()
-            .build(sdc_p, &mut *rng, mpsl, SDC_MEM.init(sdc::Mem::new()))
-            .unwrap();
-        #[cfg(feature = "boot-delay")]
-        {
-            trace("ble: sdc ready");
-            Timer::after(Duration::from_millis(250)).await;
-        }
-        $spawner.spawn(mpsl_task(mpsl).expect("MPSL task"));
-        $spawner.spawn(oximesh_fw_nrf52::ble_task::run(controller).expect("BLE task"));
-        oximesh_node::ble_power::install(&oximesh_fw_nrf52::ble_task::TX_POWER_HOOKS);
-        #[cfg(feature = "boot-delay")]
-        {
-            trace("ble: tasks spawned");
-            Timer::after(Duration::from_millis(250)).await;
-        }
-    }};
 }
 
 /// Brings up the board the manifest describes: every pin comes from
@@ -1088,19 +950,10 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
         );
         spawner.spawn(oximesh_fw_nrf52::ext_flash::run(qspi).expect("external flash task"));
     }
-    #[cfg(not(any(feature = "ble", feature = "ble-s140")))]
+    #[cfg(not(feature = "ble-s140"))]
     {
         let temperature = embassy_nrf::temp::Temp::new(p.TEMP, TempIrqs);
         spawner.spawn(oximesh_fw_nrf52::system_task(temperature).expect("system task"));
-    }
-
-    #[cfg(feature = "ble")]
-    {
-        trace("boot: ble");
-        if state::bluetooth_enabled() && ble_start_allowed() {
-            start_ble!(spawner, p);
-        }
-        trace("boot: ble done");
     }
 
     #[cfg(all(feature = "module-position-gps", oximesh_pin = "gps_rx"))]
@@ -1540,7 +1393,7 @@ async fn prepare_state(
                     // The Nexus (and Oxi) vault is only ever saved by /nexus
                     // SAVE: the backup's vault stays in RAM until then.
                     request_parts_saved(parts);
-                    #[cfg(any(feature = "ble", feature = "ble-s140"))]
+                    #[cfg(feature = "ble-s140")]
                     state::request_save(SaveRequest::BleBonds);
                     if restore_requested {
                         logln!("storage: Oxi Backup #{sequence} restored on request");
@@ -2006,7 +1859,7 @@ fn apply_saved_files(storage: &Storage) {
     state::apply_nexus_vault_file(storage.load_nexus_vault(&mut vault));
     let mut oxi = [0u8; oximesh_store::oxi_vault::LEN];
     state::apply_oxi_vault_file(storage.load_oxi_vault(&mut oxi));
-    #[cfg(any(feature = "ble", feature = "ble-s140"))]
+    #[cfg(feature = "ble-s140")]
     {
         let mut bonds = [0u8; 512];
         state::set_ble_bonds(storage.load_ble_bonds(&mut bonds));

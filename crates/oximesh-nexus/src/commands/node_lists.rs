@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! NodeDB favourites and ignores, with C++ Nexus texts: `FAV`/`UNFAV`,
 //! `IGNORE`/`UNIGNORE` (and their forcing `F` forms, which create an
 //! unknown node), `DELNODE`, and the `FAVS` / `IGNORED` lists.
@@ -18,7 +20,7 @@ use crate::response::Response;
 /// `FAV`, `UNFAV`, `FFAV`, `FUNFAV`.
 pub const FAV: CommandSpec = CommandSpec {
     names: &["FAV", "UNFAV", "FFAV", "FUNFAV"],
-    usage: "FAV|UNFAV <node>  (FFAV/FUNFAV create unknown nodes)",
+    usage: help_text!("FAV|UNFAV <node>  (FFAV/FUNFAV create unknown nodes)"),
     summary: help_text!("Mark or unmark a node as favourite"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -28,7 +30,7 @@ pub const FAV: CommandSpec = CommandSpec {
 /// `IGNORE`, `UNIGNORE`, `FIGNORE`, `FUNIGNORE`.
 pub const IGNORE: CommandSpec = CommandSpec {
     names: &["IGNORE", "UNIGNORE", "FIGNORE", "FUNIGNORE"],
-    usage: "IGNORE|UNIGNORE <node>  (FIGNORE/FUNIGNORE create unknown nodes)",
+    usage: help_text!("IGNORE|UNIGNORE <node>  (FIGNORE/FUNIGNORE create unknown nodes)"),
     summary: help_text!("Drop, or stop dropping, every packet from a node"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -38,7 +40,7 @@ pub const IGNORE: CommandSpec = CommandSpec {
 /// `DELNODE`.
 pub const DELNODE: CommandSpec = CommandSpec {
     names: &["DELNODE"],
-    usage: "DELNODE <node>",
+    usage: help_text!("DELNODE <node>"),
     summary: help_text!("Remove a node from the NodeDB"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -48,7 +50,7 @@ pub const DELNODE: CommandSpec = CommandSpec {
 /// `FAVS`.
 pub const FAVS: CommandSpec = CommandSpec {
     names: &["FAVS"],
-    usage: "FAVS",
+    usage: help_text!("FAVS"),
     summary: help_text!("List favourite nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -58,7 +60,7 @@ pub const FAVS: CommandSpec = CommandSpec {
 /// `IGNORED`.
 pub const IGNORED: CommandSpec = CommandSpec {
     names: &["IGNORED"],
-    usage: "IGNORED",
+    usage: help_text!("IGNORED"),
     summary: help_text!("List ignored nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -260,7 +262,7 @@ fn ignored(
 /// `INFRA`.
 pub const INFRA: CommandSpec = CommandSpec {
     names: &["INFRA"],
-    usage: "INFRA",
+    usage: help_text!("INFRA"),
     summary: help_text!("Routers and repeaters in the node database"),
     category: Category::Nodes,
     scope: Scope::Any,

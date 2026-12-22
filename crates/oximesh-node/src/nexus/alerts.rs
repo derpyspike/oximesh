@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! C++ trace and metadata alerts (`TA ON`, `MA ON`): a traceroute or a
 //! device-metadata request addressed to us is reported to the phone and
 //! to the first Nexus channel, with the route, signal and sender.

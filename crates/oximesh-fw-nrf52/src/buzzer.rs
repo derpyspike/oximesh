@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The piezo buzzer: plays RTTTL melodies from the module slot
 //! (`oximesh_module::rtttl`) with PWM, as C++ `rtttl::begin` on the PWM
 //! path. A new melody replaces the one playing after its current note.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `SETROLESF` / `SETREBROADCASTSF` (Nexus 2.8.301): relay role and
 //! rebroadcast mode by the SF a packet was received on. The C++ texts, with
 //! one difference: the values live in RAM only and the commands never touch
@@ -21,7 +23,7 @@ use crate::sf_relay::{role, Kind, COUNT, SF_MIN, UNSET};
 /// `SETROLESF`.
 pub const SETROLESF: CommandSpec = CommandSpec {
     names: &["SETROLESF"],
-    usage: "SETROLESF <5-12> <CLIENT|MUTE|ROUTER|LATE|BASE|OFF>",
+    usage: help_text!("SETROLESF <5-12> <CLIENT|MUTE|ROUTER|LATE|BASE|OFF>"),
     summary: help_text!("Relay role per SF. Bare: list"),
     category: Category::Radio,
     scope: Scope::Any,
@@ -31,7 +33,7 @@ pub const SETROLESF: CommandSpec = CommandSpec {
 /// `SETREBROADCASTSF`.
 pub const SETREBROADCASTSF: CommandSpec = CommandSpec {
     names: &["SETREBROADCASTSF"],
-    usage: "SETREBROADCASTSF <5-12> <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|OFF>",
+    usage: help_text!("SETREBROADCASTSF <5-12> <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|OFF>"),
     summary: help_text!("Relay rebroadcast mode per SF. Bare: list"),
     category: Category::Radio,
     scope: Scope::Any,

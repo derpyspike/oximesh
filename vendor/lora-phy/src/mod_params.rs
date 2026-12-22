@@ -227,8 +227,9 @@ pub struct PacketParams {
     /// When true length, CodingRate and CRC must be known by the RX.
     /// When false, a header is automatically added to the packet allowing the RX to automatically discover the settings
     pub implicit_header: bool,
-    /// Legth of the payload in number of bytes
-    pub payload_length: u8,
+    /// Length of the payload in bytes: at most 255, except on an LR2021's
+    /// FLRC modem (511); see [`PacketParams::short_payload_length`].
+    pub payload_length: u16,
     /// Enable CRC
     pub crc_on: bool,
     /// Use inverted chirp direction (generally used to distinguished uplink/downlink)
@@ -237,13 +238,26 @@ pub struct PacketParams {
 
 impl PacketParams {
     pub(crate) fn set_payload_length(&mut self, payload_length: usize) -> Result<(), RadioError> {
-        if payload_length > 255 {
+        if payload_length > MAX_PAYLOAD_LENGTH {
             return Err(RadioError::PayloadSizeUnexpected(payload_length));
         }
-        self.payload_length = payload_length as u8;
+        self.payload_length = payload_length as u16;
         Ok(())
     }
+
+    /// The payload length for a register or command of one byte: every
+    /// modem but the LR2021's FLRC.
+    pub fn short_payload_length(&self) -> Result<u8, RadioError> {
+        u8::try_from(self.payload_length)
+            .map_err(|_| RadioError::PayloadSizeUnexpected(usize::from(self.payload_length)))
+    }
 }
+
+/// Largest payload any modem takes: the LR2021's FLRC packet (its datasheet:
+/// 6 to 511 bytes, through FIFO streaming over 256).
+pub const MAX_PAYLOAD_LENGTH: usize = 511;
+
+impl PacketParams {}
 
 /// Receive duty cycle parameters
 #[derive(Debug, Clone, Copy, PartialEq)]

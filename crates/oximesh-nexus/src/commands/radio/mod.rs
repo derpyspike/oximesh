@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Radio and modulation commands.
 //!
 //! TIER lives in its own submodule because it carries preset tables and a
@@ -31,7 +33,7 @@ pub use tier::TIER;
 /// `LORA`.
 pub const LORA: CommandSpec = CommandSpec {
     names: &["LORA", "LR"],
-    usage: "LORA",
+    usage: help_text!("LORA"),
     summary: help_text!("Current LoRa modem summary"),
     category: Category::Radio,
     scope: Scope::Any,
@@ -70,7 +72,7 @@ fn lora(
 /// `OKTOMQTT`.
 pub const OKTOMQTT: CommandSpec = CommandSpec {
     names: &["OKTOMQTT", "OKMQTT", "OMQ"],
-    usage: "OKTOMQTT [ON|OFF|STATUS]",
+    usage: help_text!("OKTOMQTT [ON|OFF|STATUS]"),
     summary: help_text!("Show or change the outgoing OK-to-MQTT bit"),
     category: Category::Radio,
     scope: Scope::Any,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! OxiRNode settings in the Nexus vault: `jen_config` bytes 0-3, as C++
 //! saves them (mode, TCP on, BLE on, tier SF). The vault in RAM is the live
 //! copy; `SAVE` writes it.

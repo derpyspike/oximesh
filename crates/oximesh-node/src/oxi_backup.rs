@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The Oxi Backup on the node side (format: `oximesh_store::oxi_backup`).
 //!
 //! The firmware keeps the record in a reserved flash page and installs
@@ -76,7 +78,15 @@ impl Status {
             node_num: settings.node_num,
             node_matches_key: settings.node_matches_key(),
             short_name: settings.owner.short_name.clone(),
-            channels: settings.channels.channels.len(),
+            // Channels in use; a saved file has all eight slots.
+            channels: settings
+                .channels
+                .channels
+                .iter()
+                .filter(|channel| {
+                    channel.role != oximesh_proto::meshtastic::Channel_::Role::Disabled
+                })
+                .count(),
             bonds: bond_count(stored.bonds),
             nexus_bytes: nexus.map_or(0, <[u8]>::len),
             oxi_bytes: oxi.map_or(0, <[u8]>::len),
@@ -292,10 +302,9 @@ mod tests {
             ..Config_::SecurityConfig::default()
         });
         let mut channels = ChannelFile::default();
-        channels
-            .channels
-            .push(oximesh_proto::meshtastic::Channel::default())
-            .unwrap();
+        let mut primary = oximesh_proto::meshtastic::Channel::default();
+        primary.set_role(oximesh_proto::meshtastic::Channel_::Role::Primary);
+        channels.channels.push(primary).unwrap();
         // Two trouble bonds (OXB1, 42 bytes each), a v77 Nexus vault and
         // an 8-byte Oxi vault.
         let mut bonds = std::vec::Vec::from(*b"OXB1");

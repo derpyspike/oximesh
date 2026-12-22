@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `TRACE`/`TR`: a traceroute whose result is the reply, as C++. The
 //! command answers at once; the result (or a 100 s timeout) comes later
 //! from the node. `TRACESF` (Nexus 2.8.301) sends the request at a chosen
@@ -19,7 +21,7 @@ use crate::response::Response;
 /// `TRACE <node>`.
 pub const TRACE: CommandSpec = CommandSpec {
     names: &["TRACE", "TR"],
-    usage: "TRACE <!id|name>",
+    usage: help_text!("TRACE <!id|name>"),
     summary: help_text!("Traceroute to a node; the route is the reply"),
     category: Category::Routing,
     scope: Scope::Any,
@@ -29,7 +31,7 @@ pub const TRACE: CommandSpec = CommandSpec {
 /// `TRACESF <sf> <node>`.
 pub const TRACESF: CommandSpec = CommandSpec {
     names: &["TRACESF"],
-    usage: "TRACESF <sf> <node>",
+    usage: help_text!("TRACESF <sf> <node>"),
     summary: help_text!("TRACE sent at <sf>"),
     category: Category::Routing,
     scope: Scope::Any,

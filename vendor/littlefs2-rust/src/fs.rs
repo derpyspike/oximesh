@@ -107,9 +107,6 @@ enum StreamingBlockMode {
     /// A freshly allocated CTZ block. It must be erased before programming and
     /// appended to the logical CTZ block list once durable.
     New,
-    /// The last block of an existing CTZ file. Appends may program its erased
-    /// tail bytes in place, but the block is already part of `blocks`.
-    ExistingTail,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `MQTT`: link status and the Nexus uplink override mode.
 //!
 //! Mode 0 DEFAULT follows the `ok_to_mqtt` bit (not enforced for a private
@@ -23,7 +25,7 @@ use crate::response::Response;
 /// `MQTT [DEFAULT|ALWAYS|STRICT]`, `MQTT RAW [OFF|ON|UNCOVERED|ALL]`.
 pub const MQTT: CommandSpec = CommandSpec {
     names: &["MQTT"],
-    usage: "MQTT [DEFAULT|ALWAYS|STRICT] | MQTT RAW [OFF|ON|UNCOVERED|ALL]",
+    usage: help_text!("MQTT [DEFAULT|ALWAYS|STRICT] | MQTT RAW [OFF|ON|UNCOVERED|ALL]"),
     summary: help_text!("MQTT link status, or set the uplink override mode"),
     category: Category::System,
     scope: Scope::Any,

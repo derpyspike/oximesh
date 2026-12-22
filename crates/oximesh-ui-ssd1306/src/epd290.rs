@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The Heltec Vision Master E290's 2.9" e-ink: a DEPG0290BNS800 (C++
 //! `GxEPD2_290_BN8`, 128x296 portrait, shown landscape) with C++'s dynamic
 //! refresh policy (`EInkDynamicDisplay`).

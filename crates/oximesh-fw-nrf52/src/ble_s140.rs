@@ -1,8 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! S140 SoftDevice BLE transport.
 //!
-//! This uses the stock Adafruit/S140 bootloader's SoftDevice instead of the
-//! nrf-sdc controller. It exposes the Meshtastic GATT service and reuses the
-//! shared `PhoneSession`.
+//! This uses the stock Adafruit/S140 bootloader's SoftDevice. It exposes the
+//! Meshtastic GATT service and reuses the shared `PhoneSession`.
 
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicI8, AtomicU16, Ordering};
@@ -131,10 +132,10 @@ fn remember_peer(peer: Peer) {
     crate::state::stage_ble_bonds(&encoded);
 }
 
-/// Fixed-PIN security handler for the phone API.
+/// PIN security handler for the phone API.
 ///
-/// The passkey itself is preprogrammed through `sd_ble_opt_set`; this handler
-/// supplies the IO capabilities, MITM requirement and a RAM-only bond slot.
+/// A fixed PIN is preprogrammed through `sd_ble_opt_set`; without one the
+/// SoftDevice draws a new PIN for each pairing. This handler supplies the IO capabilities, MITM requirement and a RAM-only bond slot.
 struct PinSecurity;
 
 impl SecurityHandler for PinSecurity {
@@ -150,11 +151,19 @@ impl SecurityHandler for PinSecurity {
         true
     }
 
-    fn display_passkey(&self, _passkey: &[u8; 6]) {
+    fn display_passkey(&self, passkey: &[u8; 6]) {
+        if random_pin() {
+            let pin = passkey.iter().fold(0, |pin, digit| {
+                pin * 10 + u32::from(digit.saturating_sub(b'0'))
+            });
+            crate::state::set_ble_pin(Some(pin));
+            // Logged, as C++ and the ESP32 do: it serves this pairing only.
+            crate::logln!("ble: pairing PIN {pin:06}");
+        } else {
+            // The fixed PIN stays out of the log (USB, the phone's debug log).
+            crate::logln!("ble: pairing, fixed PIN");
+        }
         crate::state::set_ble_pairing(true);
-        // Not the passkey itself: it is the fixed PIN, and logs travel
-        // (USB, the phone's debug log).
-        crate::logln!("ble: pairing, passkey requested");
     }
 
     fn on_bonded(
@@ -171,7 +180,7 @@ impl SecurityHandler for PinSecurity {
         } else {
             peer_id.addr
         };
-        crate::state::set_ble_pairing(false);
+        end_pairing();
         // A Just Works bond (a central with no keyboard or display) never
         // saw the PIN: every characteristic needs MITM, so it can do
         // nothing, but stored it would push real phones' bonds out of the
@@ -272,8 +281,8 @@ const fn uuid_le(text: &str) -> [u8; 16] {
     out
 }
 
-/// Meshtastic service and characteristic UUIDs (same strings as the
-/// trouble-host transports in `ble_task.rs`).
+/// Meshtastic service and characteristic UUIDs (same strings as the ESP32-S3
+/// trouble-host transport).
 const MESH_SERVICE_UUID: [u8; 16] = uuid_le("6ba1b218-15a8-461f-9fa8-5dcae273eafd");
 const TO_RADIO_UUID: [u8; 16] = uuid_le("f75c76d2-129e-4dad-a1dd-7866124401e7");
 const FROM_RADIO_UUID: [u8; 16] = uuid_le("2c55e69e-4993-11ed-b878-0242ac120002");
@@ -545,7 +554,15 @@ struct Server {
     roles: critical_section::Mutex<RefCell<Roles>>,
     /// ToRadio bytes gathered from Prepare Write fragments, delivered on
     /// Execute Write (C++/Bluefruit `_long_wr`).
-    long_write: critical_section::Mutex<RefCell<heapless::Vec<u8, MAX_TO_RADIO>>>,
+    long_write: critical_section::Mutex<RefCell<LongWrite>>,
+}
+
+/// A long write in progress and the link it belongs to: with two phones,
+/// one's fragments, Execute or Cancel must not touch the other's (review
+/// M-19a).
+struct LongWrite {
+    link: Option<u16>,
+    bytes: heapless::Vec<u8, MAX_TO_RADIO>,
 }
 
 /// Largest ToRadio accepted, the characteristic's maximum length.
@@ -643,7 +660,10 @@ impl Server {
             rnode: critical_section::Mutex::new(RefCell::new(RNodeLink::new())),
             session: critical_section::Mutex::new(RefCell::new(Session::new())),
             roles: critical_section::Mutex::new(RefCell::new(Roles::new())),
-            long_write: critical_section::Mutex::new(RefCell::new(heapless::Vec::new())),
+            long_write: critical_section::Mutex::new(RefCell::new(LongWrite {
+                link: None,
+                bytes: heapless::Vec::new(),
+            })),
         })
     }
 }
@@ -1219,11 +1239,16 @@ impl GattServer for Server {
                     let _ = reply.reply(Err(GattError::ATTERR_WRITE_NOT_PERMITTED));
                     return None;
                 }
+                let link = reply.conn().handle();
                 let stored = critical_section::with(|cs| {
-                    let mut buffer = self.long_write.borrow(cs).borrow_mut();
+                    let mut long_write = self.long_write.borrow(cs).borrow_mut();
                     if offset == 0 {
-                        buffer.clear();
+                        long_write.link = link;
+                        long_write.bytes.clear();
+                    } else if long_write.link != link {
+                        return false;
                     }
+                    let buffer = &mut long_write.bytes;
                     let end = offset + data.len();
                     if end > MAX_TO_RADIO {
                         return false;
@@ -1251,7 +1276,11 @@ impl GattServer for Server {
                 }
                 let mut frame = heapless::Vec::<u8, MAX_TO_RADIO>::new();
                 critical_section::with(|cs| {
-                    core::mem::swap(&mut frame, &mut self.long_write.borrow(cs).borrow_mut());
+                    let mut long_write = self.long_write.borrow(cs).borrow_mut();
+                    if long_write.link == conn.handle() {
+                        core::mem::swap(&mut frame, &mut long_write.bytes);
+                        long_write.link = None;
+                    }
                 });
                 if frame.is_empty() {
                     return None;
@@ -1260,7 +1289,14 @@ impl GattServer for Server {
                 self.to_radio(&conn, &frame);
             }
             WriteOp::CancelPreparedWrites => {
-                critical_section::with(|cs| self.long_write.borrow(cs).borrow_mut().clear());
+                let link = reply.conn().handle();
+                critical_section::with(|cs| {
+                    let mut long_write = self.long_write.borrow(cs).borrow_mut();
+                    if long_write.link == link {
+                        long_write.bytes.clear();
+                        long_write.link = None;
+                    }
+                });
                 let _ = reply.reply_status(Ok(()));
             }
             _ => {
@@ -1431,8 +1467,25 @@ fn install_gap_name() {
     }
 }
 
-/// Installs the configured fixed PIN and returns it.
-fn install_fixed_pin() -> u32 {
+/// Random-PIN mode: each pairing gets a new PIN, shown on the screen.
+fn random_pin() -> bool {
+    use oximesh_proto::meshtastic::Config_::BluetoothConfig_::PairingMode;
+    crate::state::bluetooth_mode() == PairingMode::RandomPin
+}
+
+/// Takes a finished pairing's prompt, and its random PIN, off the screen.
+fn end_pairing() {
+    if random_pin() {
+        crate::state::set_ble_pin(None);
+    }
+    crate::state::set_ble_pairing(false);
+}
+
+/// Installs the configured fixed PIN, unless the mode asks for random ones.
+fn install_fixed_pin() {
+    if random_pin() {
+        return;
+    }
     let pin = crate::state::bluetooth_fixed_pin() % 1_000_000;
     let mut digits = [b'0'; 6];
     let mut value = pin;
@@ -1455,7 +1508,6 @@ fn install_fixed_pin() -> u32 {
         }
     }
     crate::state::set_ble_pin(Some(pin));
-    pin
 }
 
 /// Enables the S140 SoftDevice with the board's LFXO.
@@ -1911,7 +1963,7 @@ async fn link(server: &'static Server, conn: Connection, slot: usize, handle: u1
     wake_notifiers();
     LINK_HANDLES[slot].store(u16::MAX, Ordering::Relaxed);
     BLE_CONNECTED.store(links_open() > 0, Ordering::Relaxed);
-    crate::state::set_ble_pairing(false);
+    end_pairing();
     LINK_FREED.signal(());
     let params = conn.conn_params();
     crate::logln!(

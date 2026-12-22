@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `EXT`/`XFLASH`: the external QSPI flash (C++ `nexus::extstorage`, nRF52
 //! builds with external flash). The board's flash task runs the job and
 //! answers; boards without one answer as C++ builds without it.

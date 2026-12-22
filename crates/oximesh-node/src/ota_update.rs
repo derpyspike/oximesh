@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Updates in checked blocks over the radio and the phone API
 //! (`docs/ota-plan.md`, `docs/ota-protocol.md`).
 //!
@@ -65,6 +67,12 @@ const IDLE: Duration = Duration::from_secs(60);
 
 /// Tries without progress before the receiver only asks now and then.
 const EAGER_TRIES: u8 = 10;
+
+/// Tries without progress before the receiver gives up: six slow ones,
+/// an hour. Until then it ignored every other radio offer and kept its
+/// heap; the blocks it has stay in the slot, so a new offer of the same
+/// update resumes.
+const GIVE_UP_TRIES: u8 = EAGER_TRIES + 6;
 
 /// An app slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -448,7 +456,14 @@ impl Engine {
         let id = manifest.id();
         if let Some(incoming) = self.incoming.as_mut() {
             if incoming.receiver.manifest().id() == id {
-                // The same update from (maybe) another neighbour: go on there.
+                // The same update from another neighbour: switch only when
+                // the current source went quiet, and never away from the
+                // phone, so a broadcast offer cannot take a live transfer
+                // (review H-04).
+                let stalled = incoming.peer != Peer::Phone && incoming.tries > 0;
+                if peer != incoming.peer && !stalled {
+                    return;
+                }
                 incoming.peer = peer;
                 incoming.channel = channel;
                 incoming.tries = 0;
@@ -761,6 +776,14 @@ impl Engine {
     async fn timeout(&mut self) {
         if let Some(incoming) = self.incoming.as_mut() {
             incoming.tries = incoming.tries.saturating_add(1);
+            if incoming.tries >= GIVE_UP_TRIES {
+                let id = incoming.receiver.manifest().id();
+                self.incoming = None;
+                self.event(format_args!(
+                    "update {id:08x} given up, no chunk for an hour"
+                ));
+                return;
+            }
             self.ask().await;
         }
     }

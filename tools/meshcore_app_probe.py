@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 """Talks to a node's MeshCore app port (TCP 5000) the way the MeshCore apps
 do, and prints what comes back. Standard library only.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! WiFi station and TCP StreamAPI server.
 //!
 //! WiFi is enabled only when `/prefs/config.proto` has a non-empty SSID. The
@@ -459,7 +461,7 @@ async fn ntp_client(stack: Stack<'static>) -> ! {
         };
         let wait = match answer {
             Some(epoch) => {
-                state::set_epoch_seconds(epoch);
+                state::set_wall_clock(state::ClockQuality::Ntp, epoch, false);
                 crate::logln!("ntp: clock set from {} ({epoch})", server.as_str());
                 NTP_INTERVAL
             }
@@ -831,6 +833,11 @@ async fn mqtt_session(
 
 /// Unified OTA protocol port (the loader uses the same one).
 const OTA_PORT: u16 = 3232;
+/// The longest one client may hold the OTA port, upload included (review
+/// M-07.3, Jenny 2026-12-22: a session deadline). Wi-Fi uploads took 59 s
+/// and 79 s on Delcatty and Cherubi; the per-read timeout alone let a slow
+/// client trickle bytes for ever.
+const OTA_SESSION: Duration = Duration::from_secs(10 * 60);
 
 /// Takes A/B firmware uploads, one client at a time.
 async fn ota_server(stack: Stack<'static>) -> ! {
@@ -844,7 +851,14 @@ async fn ota_server(stack: Stack<'static>) -> ! {
             continue;
         }
         crate::logln!("ota: client connected");
-        let _ = serve_ota(&mut socket).await;
+        // Flash is written between socket reads, never across an await, so
+        // the deadline only ever drops a client, as a disconnect would.
+        if with_timeout(OTA_SESSION, serve_ota(&mut socket))
+            .await
+            .is_err()
+        {
+            crate::logln!("ota: session deadline, client dropped");
+        }
         socket.close();
         let _ = socket.flush().await;
         crate::logln!("ota: client disconnected");
@@ -1096,7 +1110,7 @@ async fn ip_modem_serve(socket: &mut TcpSocket<'_>) -> Result<(), ()> {
     let mut got = 0usize;
     let mut input = [0u8; 256];
     loop {
-        match select(socket.read(&mut input), ip_modem::RECEIVED.receive()).await {
+        match select(socket.read(&mut input), ip_modem::take()).await {
             Either::First(Ok(0)) => return Ok(()),
             Either::First(Ok(count)) => {
                 for &byte in &input[..count] {
@@ -1147,7 +1161,7 @@ async fn ip_modem_queue(
     frame: Option<oximesh_node::ip_modem::Frame>,
 ) -> Result<bool, ()> {
     use core::sync::atomic::Ordering::Relaxed;
-    use oximesh_node::ip_modem::{IN_FLIGHT, MAX_IN_FLIGHT, RECEIVED};
+    use oximesh_node::ip_modem::{try_take, IN_FLIGHT, MAX_IN_FLIGHT};
 
     let Some(frame) = frame else {
         return Ok(false);
@@ -1160,7 +1174,7 @@ async fn ip_modem_queue(
                 .await;
             return Ok(true);
         }
-        while let Ok(packet) = RECEIVED.try_receive() {
+        while let Some(packet) = try_take() {
             ip_modem_write(socket, &packet).await?;
         }
         Timer::after(Duration::from_millis(2)).await;

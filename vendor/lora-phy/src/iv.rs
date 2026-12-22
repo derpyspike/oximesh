@@ -1,5 +1,5 @@
 use embassy_futures::select::{Either, select};
-use embedded_hal::digital::OutputPin;
+use embedded_hal::digital::{InputPin, OutputPin};
 use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::digital::Wait;
 
@@ -161,10 +161,15 @@ where
     }
 }
 
+/// BUSY reads before [`GenericSx126xInterfaceVariant`] waits on the pin. A
+/// command that keeps BUSY longer (calibration) blocks the executor this
+/// long first, then waits as before.
+const BUSY_SPIN_READS: u32 = 20_000;
+
 impl<CTRL, WAIT> InterfaceVariant for GenericSx126xInterfaceVariant<CTRL, WAIT>
 where
     CTRL: OutputPin,
-    WAIT: Wait,
+    WAIT: Wait + InputPin,
 {
     async fn reset(&mut self, delay: &mut impl DelayNs) -> Result<(), RadioError> {
         delay.delay_ms(10).await;
@@ -175,6 +180,15 @@ where
         Ok(())
     }
     async fn wait_on_busy(&mut self) -> Result<(), RadioError> {
+        // Commands hold BUSY for µs to a few hundred µs: read it a while
+        // before the pin wait, which goes through the GPIO interrupt and the
+        // executor and made an LR2021 miss its FIFO deadlines on long FLRC
+        // frames (2026-12-20: no wait outlasted 20,000 reads)
+        for _ in 0..BUSY_SPIN_READS {
+            if self.busy.is_low().map_err(|_| Busy)? {
+                return Ok(());
+            }
+        }
         self.busy.wait_for_low().await.map_err(|_| Busy)
     }
     async fn await_irq(&mut self) -> Result<(), RadioError> {

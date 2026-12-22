@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The Oxi Backup on ESP32-S3 (format: `oximesh_store::oxi_backup`).
 //!
 //! The record lives in the first 4 KiB sector of the `coredump` partition

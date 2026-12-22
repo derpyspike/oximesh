@@ -1116,7 +1116,12 @@ impl Filesystem<'static> {
         for block in 0..cfg.block_count {
             cache.erase(device, block as u32)?;
         }
-        cache.prog(device, 0, 0, &root)?;
+        // OxiMesh: program only the commit, as C's lfs_format does, not the
+        // erased tail: the first mkdir appends there, and the nRF52's NVMC
+        // counts every word write between erases, 0xFF words too.
+        let used = root.iter().rposition(|&byte| byte != 0xff).map_or(0, |last| last + 1);
+        let used = used.div_ceil(options.prog_size) * options.prog_size;
+        cache.prog(device, 0, 0, &root[..used.min(root.len())])?;
         cache.sync(device)
     }
 

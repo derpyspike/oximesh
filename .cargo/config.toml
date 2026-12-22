@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Cargo aliases used by contributors and docs.
 #
 # Do not set a global `build.target` here: the host tests and the nRF52

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Relaying packets this node cannot decode (C++ `relayOpaquePacket`).
 //!
 //! Another mesh's channel, or a DM between two other nodes, is relayed from
@@ -54,7 +56,8 @@ pub fn should_relay(header: &PacketHeader) -> bool {
         RebroadcastMode::KnownOnly,
     ]
     .contains(&mode);
-    let our_byte = (our_num & 0xff) as u8;
+    // C++ `getLastByteOfNodeNum`: a node ending in 0x00 is 0xff.
+    let our_byte = state::our_byte();
     if to == our_num
         || from == our_num
         || id == 0

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 """Static worst-case stack depth of an ESP32-S3 (Xtensa) or nRF52840
 (Cortex-M, Thumb-2) firmware ELF.
 
@@ -17,12 +19,20 @@ reserve; edges are `bl` and branches to another function's start (tail
 calls, counted as calls: a little high). The stack runs from `_stack_end`
 (after the statics) to `_stack_start` (cortex-m-rt), less the MPU guard at
 its low end. The deepest interrupt handler (HardFault aside) is added on
-top: handlers run on the same stack.
+top: handlers run on the same stack. A `sub sp, rN` frame takes rN's value
+from a `movw`/`movt`/`mov` or a `ldr rN, [pc, ..]` literal before it.
+
+Both: the frames below the tasks (entry function and executor, BASE) and
+one interrupt (its handler chain plus the exception frame the CPU or the
+runtime stacks) count against the stack too; on nRF with S140 the
+SoftDevice's own worst-case stack as well (S140_STACK).
 Disassemble with llvm-objdump (`nix shell nixpkgs#llvm`).
 
 It is a lower bound: calls through trait objects and function pointers
-stored elsewhere are not followed, except the ones listed in INDIRECT (and on ESP interrupt frames are not
-counted). Recursion: each call cycle counts as one step costing all of its
+stored elsewhere are not followed, except the ones listed in INDIRECT.
+Interrupts that nest (a higher priority interrupting a lower one) count
+once. Register values are followed in straight lines only, not across
+branches. Recursion: each call cycle counts as one step costing all of its
 frames once (high for a cycle that never runs whole, but the same answer
 every run; cutting cycles where the search met them made the result depend
 on Python's set order, 2026-12-08). Known boot-only edges are left out (see
@@ -87,6 +97,27 @@ EM_ARM = 40
 # oximesh-fw-nrf52 STACK_GUARD_SIZE: read-only at the stack's low end.
 MPU_GUARD = 256
 
+# Frames below every task: the entry function and the executor loop that
+# polls the tasks (review H-26.3d).
+BASE = (
+    r"^main$",
+    r"^Reset$",
+    r"^firmware::__cortex_m_rt_main$",
+    r"^<embassy_executor::platform::thread::Executor>::run::",
+    r"^<esp_rtos::embassy::Executor>::run(_inner)?::",
+)
+# Xtensa interrupt entries (xtensa-lx-rt), which reserve XT_STK_FRMSZ for
+# the saved context (xtensa-lx-rt 0.23 exception/asm.rs: 256).
+XTENSA_HANDLERS = tuple(f"__level_{n}_interrupt" for n in range(1, 8)) + ("__user_exception",)
+XTENSA_EXCEPTION_FRAME = 256
+# Cortex-M4F exception entry with the FPU in use: 26 words (extended frame)
+# plus 4 bytes of alignment.
+ARM_EXCEPTION_FRAME = 108
+# Nordic's worst-case S140 call stack: the S140/S132 7.x release notes say
+# 0x600 to 0x700; not found for our 6.1.1, so the larger. Its interrupts
+# (priorities 0, 1 and 4) each stack an FPU frame too.
+S140_STACK = 0x700 + 3 * ARM_EXCEPTION_FRAME
+
 
 def sections(data):
     shoff = struct.unpack_from("<I", data, 0x20)[0]
@@ -138,10 +169,26 @@ def unique(fn, addr, frames):
     return f"{fn}@{addr}" if fn in frames else fn
 
 
-def load_xtensa(elf, data, objdump):
-    secs = sections(data)
-    progbits = [(a, o, s) for (_n, t, a, o, s) in secs if t == 1 and a]
-    stack = next((s for (n, _t, _a, _o, s) in secs if n == ".stack"), None)
+def symbol_ends(elf, nm):
+    """End address of every sized symbol, by start address. The disassembly
+    runs on to the next symbol, and what lies between (data, padding) decodes
+    as instructions: a fake `call4` after `state::our_user` closed an 18-step
+    cycle worth 15 KB (2026-12-20). Code past a symbol's size is ignored."""
+    ends = {}
+    for line in subprocess.run(
+        [nm, "-S", "-n", elf], capture_output=True, text=True, check=True
+    ).stdout.splitlines():
+        parts = line.split(" ", 3)
+        if len(parts) == 4 and parts[2] in "tTwW":
+            start, size = int(parts[0], 16), int(parts[1], 16)
+            if size:
+                ends[start] = max(ends.get(start, 0), start + size)
+    return ends
+
+
+def reader(data):
+    """read32(addr): a 32-bit word of the image (literals), or None."""
+    progbits = [(a, o, s) for (_n, t, a, o, s) in sections(data) if t == 1 and a]
 
     def read32(addr):
         for a, o, s in progbits:
@@ -149,7 +196,20 @@ def load_xtensa(elf, data, objdump):
                 return struct.unpack_from("<I", data, o + addr - a)[0]
         return None
 
-    frames, targets, starts, fn, regs = {}, {}, {}, None, {}
+    return read32
+
+
+# Xtensa mnemonics whose first operand is read, not written.
+XTENSA_READS_FIRST = re.compile(r"^(s8i|s16i|s32i|s32e|s32ri|s32nb|ssi|ssx|b|j|call|ret|wsr|wur|wer|wfr)")
+
+
+def load_xtensa(elf, data, objdump, nm):
+    ends = symbol_ends(elf, nm)
+    secs = sections(data)
+    stack = next((s for (n, _t, _a, _o, s) in secs if n == ".stack"), None)
+    read32 = reader(data)
+
+    frames, targets, starts, fn, regs, end = {}, {}, {}, None, {}, None
     dis = subprocess.run(
         [objdump, "-d", "-C", elf], capture_output=True, text=True, check=True
     ).stdout
@@ -157,12 +217,17 @@ def load_xtensa(elf, data, objdump):
         m = re.match(r"^([0-9a-f]+) <(.*)>:$", line)
         if m:
             fn = unique(m.group(2), m.group(1), frames)
-            starts[int(m.group(1), 16)] = fn
+            start = int(m.group(1), 16)
+            starts[start] = fn
+            end = ends.get(start)
             frames[fn] = 0
             targets[fn] = set()
             regs = {}
             continue
         if fn is None:
+            continue
+        m = re.match(r"^\s*([0-9a-f]+):", line)
+        if m and end is not None and int(m.group(1), 16) >= end:
             continue
         m = re.search(r"\tentry\ta1, (0x[0-9a-f]+|\d+)", line)
         if m:
@@ -173,20 +238,41 @@ def load_xtensa(elf, data, objdump):
         if m:
             regs[m.group(1)] = int(m.group(2), 16)
             continue
-        m = re.search(r"\tcallx(?:0|4|8|12)\t(a\d+)", line)
+        m = re.search(r"\tcallx(0|4|8|12)\t(a\d+)", line)
         if m:
-            if m.group(1) in regs:
-                targets[fn].add(read32(regs[m.group(1)]))
+            if m.group(2) in regs:
+                targets[fn].add(read32(regs[m.group(2)]))
+            forget_call(regs, int(m.group(1)))
             continue
-        m = re.search(r"\tcall(?:0|4|8|12)\t([0-9a-f]+) ", line)
+        m = re.search(r"\tcall(0|4|8|12)\t([0-9a-f]+) ", line)
         if m:
-            targets[fn].add(int(m.group(1), 16))
+            targets[fn].add(int(m.group(2), 16))
+            forget_call(regs, int(m.group(1)))
+            continue
+        # Review H-26.3c: any other write to a register ends what an l32r
+        # put there (a callx through it would read the wrong literal).
+        m = re.search(r"\t([a-z][a-z0-9.]*)\t(a\d+)\b", line)
+        if m and not XTENSA_READS_FIRST.match(m.group(1)):
+            regs.pop(m.group(2), None)
     calls = {f: {starts[a] for a in t if a in starts} for f, t in targets.items()}
     return frames, calls, stack
 
 
-def load_arm(elf, objdump, nm):
-    frames, targets, starts, fn = {}, {}, {}, None
+def forget_call(regs, window):
+    """A windowed callN rotates by N: the callee may write the caller's
+    aN..a15 (call0: the caller-saved a0, a2..a11)."""
+    lost = range(window, 16) if window else [0, *range(2, 12)]
+    for n in lost:
+        regs.pop(f"a{n}", None)
+
+
+# Thumb-2 mnemonics whose first operand is read, not written.
+ARM_READS_FIRST = re.compile(r"^(st|cmp|cmn|tst|teq|b|cb|push|vst|it|msr)")
+
+
+def load_arm(elf, data, objdump, nm):
+    read32 = reader(data)
+    frames, targets, starts, fn, values = {}, {}, {}, None, {}
     dis = subprocess.run(
         [objdump, "-d", "--no-show-raw-insn", "-C", elf],
         capture_output=True,
@@ -200,6 +286,7 @@ def load_arm(elf, objdump, nm):
             starts[int(m.group(1), 16)] = fn
             frames.setdefault(fn, 0)
             targets.setdefault(fn, set())
+            values = {}
             continue
         if fn is None:
             continue
@@ -215,9 +302,46 @@ def load_arm(elf, objdump, nm):
         if m:
             frames[fn] += int(m.group(1), 0)
             continue
+        # Review H-26.3b: a frame too big for an immediate is a register.
+        m = re.search(r"\ssub(?:s|\.w)?\s+sp,\s+(?:sp,\s+)?(r\d+)\b", line)
+        if m:
+            if m.group(1) in values:
+                frames[fn] += values[m.group(1)]
+            else:
+                print(f"warning: {short(fn, 80)}: sub sp, {m.group(1)} of unknown size")
+            continue
+        m = re.search(r"\smovw\s+(r\d+),\s+#(0x[0-9a-f]+|\d+)", line)
+        if m:
+            values[m.group(1)] = int(m.group(2), 0)
+            continue
+        m = re.search(r"\smovt\s+(r\d+),\s+#(0x[0-9a-f]+|\d+)", line)
+        if m:
+            if m.group(1) in values:
+                values[m.group(1)] = (values[m.group(1)] & 0xFFFF) | (int(m.group(2), 0) << 16)
+            continue
+        m = re.search(r"\smovs?(?:\.w)?\s+(r\d+),\s+#(0x[0-9a-f]+|\d+)", line)
+        if m:
+            values[m.group(1)] = int(m.group(2), 0)
+            continue
+        m = re.search(r"\sldr(?:\.w)?\s+(r\d+),\s+\[pc,.*@\s+0x([0-9a-f]+)", line)
+        if m:
+            value = read32(int(m.group(2), 16))
+            if value is None:
+                values.pop(m.group(1), None)
+            else:
+                values[m.group(1)] = value
+            continue
         m = re.search(r"\s(?:bl|b|b\.w)\s+0x([0-9a-f]+)", line)
         if m:
             targets[fn].add(int(m.group(1), 16))
+            if "\tbl" in line or " bl" in line:
+                for n in range(4):
+                    values.pop(f"r{n}", None)
+                values.pop("r12", None)
+            continue
+        m = re.search(r"\t([a-z][a-z0-9.]*)\t(r\d+)\b", line)
+        if m and not ARM_READS_FIRST.match(m.group(1)):
+            values.pop(m.group(2), None)
     calls = {
         f: {starts[a] for a in t if a in starts and starts[a] != f}
         for f, t in targets.items()
@@ -236,9 +360,9 @@ def load(elf, objdump, nm):
     data = open(elf, "rb").read()
     arm = machine(data) == EM_ARM
     if arm:
-        frames, calls, stack = load_arm(elf, objdump, nm)
+        frames, calls, stack = load_arm(elf, data, objdump, nm)
     else:
-        frames, calls, stack = load_xtensa(elf, data, objdump)
+        frames, calls, stack = load_xtensa(elf, data, objdump, nm)
     add_indirect(calls)
     drop_boot_only(calls)
     return frames, calls, stack, arm
@@ -345,13 +469,20 @@ def main():
         label = m.group(0) if m else short(r, 80)
         print(f"{d:7d} B  {label}")
     worst, root = ranked[0]
+    base = sum(frames[f] for f in frames if any(re.search(b, f) for b in BASE))
+    print(f"below the tasks (entry, executor): {base} B")
     handler = 0
-    if arm:
-        handlers = sorted((depth(h)[0], h) for h in ARM_HANDLERS if h in cycle_of)
-        if handlers:
-            handler, name = handlers[-1]
-            print(f"deepest interrupt handler: {handler} B  {name} (added on top)")
-    margin = stack - worst - handler if stack is not None else None
+    names = ARM_HANDLERS if arm else XTENSA_HANDLERS
+    handlers = sorted((depth(h)[0], h) for h in names if h in cycle_of)
+    if handlers:
+        handler, name = handlers[-1]
+        frame = ARM_EXCEPTION_FRAME if arm else XTENSA_EXCEPTION_FRAME
+        print(f"deepest interrupt handler: {handler} B  {name}, + {frame} B exception frame")
+        handler += frame
+    if arm and any("nrf_softdevice" in f for f in frames):
+        print(f"S140 SoftDevice: {S140_STACK} B (worst case, 7.x release notes)")
+        handler += S140_STACK
+    margin = stack - worst - base - handler if stack is not None else None
     print(f"worst task chain: {worst} B, margin {margin} B")
     total = 0
     for c in depth(root)[1][: args.chain]:

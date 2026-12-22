@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Phone, BLE and WiFi status commands.
 
 use core::fmt::Write as _;
@@ -12,7 +14,7 @@ use crate::response::Response;
 /// `PHONE`.
 pub const PHONE: CommandSpec = CommandSpec {
     names: &["PHONE"],
-    usage: "PHONE",
+    usage: help_text!("PHONE"),
     summary: help_text!("USB, BLE and WiFi phone transport state"),
     category: Category::System,
     scope: Scope::Any,
@@ -22,7 +24,7 @@ pub const PHONE: CommandSpec = CommandSpec {
 /// `WIFI`.
 pub const WIFI: CommandSpec = CommandSpec {
     names: &["WIFI"],
-    usage: "WIFI",
+    usage: help_text!("WIFI"),
     summary: help_text!("WiFi association and IP address"),
     category: Category::System,
     scope: Scope::Any,

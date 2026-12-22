@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Commands from the app, read with upstream's length checks. A frame that
 //! fails its check falls through to `ERR_CODE_UNSUPPORTED_CMD` upstream, so
 //! [`parse`] gives [`Command::Unsupported`] for it, as for unknown codes.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Firewall lists kept in the vault, with C++ Nexus texts:
 //! `PRALLOW`/`PRBLOCK` (channel hashes for undecodable packets), `RDROP`
 //! (relay bytes) and `NIGN` (ignored nodes).
@@ -15,7 +17,7 @@ use crate::response::Response;
 /// `PRALLOW` / `PRWHITELIST`.
 pub const PRALLOW: CommandSpec = CommandSpec {
     names: &["PRALLOW", "PRWHITELIST"],
-    usage: "PRALLOW [ADD|REM <hash>|LIST]",
+    usage: help_text!("PRALLOW [ADD|REM <hash>|LIST]"),
     summary: help_text!("Only relay undecodable packets on these channel hashes"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -25,7 +27,7 @@ pub const PRALLOW: CommandSpec = CommandSpec {
 /// `PRBLOCK` / `PRBLACKLIST`.
 pub const PRBLOCK: CommandSpec = CommandSpec {
     names: &["PRBLOCK", "PRBLACKLIST"],
-    usage: "PRBLOCK [ADD|REM <hash>|LIST]",
+    usage: help_text!("PRBLOCK [ADD|REM <hash>|LIST]"),
     summary: help_text!("Drop undecodable packets on these channel hashes"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -35,7 +37,7 @@ pub const PRBLOCK: CommandSpec = CommandSpec {
 /// `RDROP` / `RUNDROP`.
 pub const RDROP: CommandSpec = CommandSpec {
     names: &["RDROP", "RUNDROP"],
-    usage: "RDROP [<relay hex>|CLEAR|LIST]",
+    usage: help_text!("RDROP [<relay hex>|CLEAR|LIST]"),
     summary: help_text!("Drop packets relayed by a node (relay byte)"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -45,7 +47,7 @@ pub const RDROP: CommandSpec = CommandSpec {
 /// `IDR` / `IGNORE-DUPE-RELAY` and `UNIDR`.
 pub const IDR: CommandSpec = CommandSpec {
     names: &["IDR", "IGNORE-DUPE-RELAY", "UNIDR"],
-    usage: "IDR [<relay hex>|CLEAR|LIST], UNIDR <relay hex>",
+    usage: help_text!("IDR [<relay hex>|CLEAR|LIST], UNIDR <relay hex>"),
     summary: help_text!("Never cancel our relay because of these relays' copies"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -55,7 +57,7 @@ pub const IDR: CommandSpec = CommandSpec {
 /// `NIGN`.
 pub const NIGN: CommandSpec = CommandSpec {
     names: &["NIGN"],
-    usage: "NIGN [ADD|REM <!id>|LIST]",
+    usage: help_text!("NIGN [ADD|REM <!id>|LIST]"),
     summary: help_text!("Drop every packet from a node"),
     category: Category::Firewall,
     scope: Scope::Any,

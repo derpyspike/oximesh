@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The OxiCore companion on the node (C++ `jencoreCompanion` with its
 //! `MeshService` hooks and `JenCoreStore` contacts): JenCore texts become
 //! Meshtastic packets for the phone, and the phone's texts on `JC:` channels
@@ -80,6 +82,17 @@ fn place_companion() -> &'static mut Companion {
 /// Contacts it pushes out of RAM go to the external flash where there is
 /// one with room ([`crate::ext_contacts`]).
 fn with<R>(f: impl FnOnce(&mut Companion) -> R) -> R {
+    let mut f = Some(f);
+    let mut result = None;
+    enter(&mut |companion| result = f.take().map(|f| f(companion)));
+    // `enter` always runs the closure once.
+    result.unwrap_or_else(|| unreachable!())
+}
+
+/// The body of [`with`], once for all its callers (not one copy each: the
+/// nRF `-oxicore` images are short of flash).
+#[inline(never)]
+fn enter(f: &mut dyn FnMut(&mut Companion)) {
     let identity = crate::jencore::peek(|repeater| {
         repeater
             .and_then(|repeater| repeater.identity.as_ref())
@@ -103,11 +116,10 @@ fn with<R>(f: impl FnOnce(&mut Companion) -> R) -> R {
         } else {
             room.0
         };
-        let result = f(companion);
+        f(companion);
         if crate::ext_contacts::ENABLED {
             hand_over_spilled(companion);
         }
-        result
     })
 }
 
@@ -130,6 +142,52 @@ pub(crate) fn restore_contact(contact: companion::Contact) {
 /// Runs `f` on the companion (the MeshCore app shares its contacts).
 pub(crate) fn with_companion<R>(f: impl FnOnce(&mut Companion) -> R) -> R {
     with(f)
+}
+
+/// Our MeshCore private key, read without the companion's lock.
+fn our_private() -> Option<[u8; 64]> {
+    crate::jencore::peek(|repeater| {
+        repeater
+            .and_then(|repeater| repeater.identity.as_ref())
+            .map(|identity| identity.private_key())
+    })
+}
+
+/// The secret we share with `key`, made here with interrupts on (review
+/// H-14b): an X25519 is ~43 ms on the ESP32-S3, and inside [`with`] (a
+/// critical section) it masked interrupts that long, on a frame anyone
+/// could send.
+pub(crate) fn make_secret(key: &[u8; 32]) -> Option<[u8; 32]> {
+    companion::shared_secret(&our_private()?, key)
+}
+
+/// Makes `keys`' secrets outside the lock and hands them to the
+/// companion, so what [`with`] runs next finds them made.
+#[inline(never)]
+fn make_secrets(keys: &[[u8; 32]]) {
+    for key in keys {
+        if let Some(secret) = make_secret(key) {
+            with(|companion| companion.install_secret(key, secret));
+        }
+    }
+}
+
+/// [`with_companion`], after making outside the lock the secret of the
+/// contact `which` picks, if it is not made yet.
+pub(crate) fn with_secret_for<R>(
+    which: impl Fn(&companion::Contact) -> bool,
+    f: impl FnOnce(&mut Companion) -> R,
+) -> R {
+    if let Some(key) = with(|companion| companion.secret_needed(&which)) {
+        make_secrets(&[key]);
+    }
+    with(f)
+}
+
+/// Whether `frame` opens with the secret we share with `key` (a contact on
+/// the external flash), checked without the lock.
+pub(crate) fn opens_from(key: &[u8; 32], frame: &[u8]) -> bool {
+    make_secret(key).is_some_and(|secret| Companion::opens_with(&secret, frame))
 }
 
 /// Hands an event the MeshCore app did not take to the Meshtastic bridge.
@@ -467,6 +525,8 @@ fn decode(frame: &[u8]) -> (Option<Decoded>, bool) {
     // app's.
     let app_channels = crate::mc_companion::channel_secrets();
     let path_len = path_len_byte();
+    let wanted = with(|companion| companion.frame_secrets_needed(frame));
+    make_secrets(&wanted);
     let (event, for_us, news) = with(|companion| {
         let event = companion.handle_frame(
             frame,
@@ -508,7 +568,23 @@ fn deliver(event: Event, jc_key: Option<&[u8]>, frame: &[u8], signal: Signal) {
     if crate::mc_companion::observe(&event, frame, &signal, jc_key) {
         return;
     }
+    if !crate::jencore::bridge() {
+        unbridged(event);
+        return;
+    }
     apply(event, meta(frame, signal).as_ref());
+}
+
+/// `JC BRIDGE OFF`: nothing reaches the Meshtastic app. A DM still gets
+/// its ACK when a MeshCore app can read it (the app queues it); without
+/// the app nobody would, so the sender is not told it was delivered.
+#[inline(never)]
+fn unbridged(event: Event) {
+    if let Event::DirectText { ack: Some(ack), .. } = event {
+        if crate::mc_companion::APP_BUILT && !crate::jencore::queue_own(&ack) {
+            state::log(format_args!("jencore: ACK could not be queued"));
+        }
+    }
 }
 
 /// The C++ `RX_SRC_LOCAL` packet for the phone: never relayed, as if one
@@ -828,6 +904,16 @@ pub fn phone_send(packet: &MeshPacket) -> bool {
     if !to_contact && (to_us || !is_jc_channel(channel)) {
         return false;
     }
+    if !crate::jencore::bridge() {
+        // Not sent as Meshtastic either: that would put a MeshCore
+        // channel's key on Meshtastic traffic.
+        state::log(format_args!(
+            "jencore: bridge off, phone packet 0x{:08X} dropped",
+            packet.id
+        ));
+        state::queue_phone_nak(packet.id, channel, Routing_::Error::NoInterface);
+        return true;
+    }
     let text = core::str::from_utf8(data.payload.as_slice()).unwrap_or("");
     let sent = if to_contact {
         direct(packet.to, packet.id, text)
@@ -862,16 +948,25 @@ fn direct(to: u32, packet_id: u32, text: &str) -> bool {
     let now = state::now_ms();
     let path_len = path_len_byte();
     let mut frame = [0u8; oximesh_meshcore::repeater::MAX_FRAME_LEN];
-    let built = with(|companion| {
-        companion.direct_text(to, packet_id, text, now_s, now, path_len, &mut frame)
-    });
+    let built = with_secret_for(
+        |contact| {
+            contact.node_num == to && contact.kind == oximesh_meshcore::repeater::ADV_TYPE_CHAT
+        },
+        |companion| companion.direct_text(to, packet_id, text, now_s, now, path_len, &mut frame),
+    );
     let Some((len, given_up)) = built else {
         return false;
     };
     if let Some(event) = given_up {
         apply(event, None);
     }
-    crate::jencore::queue_own(&frame[..len])
+    // Not queued: the caller tells the phone now, so the pending ACK must
+    // not time out into a second failure (review M-13c).
+    let queued = crate::jencore::queue_own(&frame[..len]);
+    if !queued {
+        with(|companion| companion.cancel_pending_packet(packet_id));
+    }
+    queued
 }
 
 /// C++ `sendJenCoreGroupText`: mentions rewritten, sent as the policy name

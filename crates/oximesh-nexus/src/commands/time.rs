@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Wall-clock commands.
 
 use core::fmt::Write as _;
@@ -16,7 +18,7 @@ const MIN_EPOCH: u32 = 1_700_000_000;
 /// `TIME`.
 pub const TIME: CommandSpec = CommandSpec {
     names: &["TIME"],
-    usage: "TIME",
+    usage: help_text!("TIME"),
     summary: help_text!("Current wall clock and uptime"),
     category: Category::System,
     scope: Scope::Any,
@@ -26,7 +28,7 @@ pub const TIME: CommandSpec = CommandSpec {
 /// `SETTIME`.
 pub const SETTIME: CommandSpec = CommandSpec {
     names: &["SETTIME"],
-    usage: "SETTIME <epoch_seconds>",
+    usage: help_text!("SETTIME <epoch_seconds>"),
     summary: help_text!("Set the wall clock from Unix epoch seconds"),
     category: Category::System,
     scope: Scope::Any,

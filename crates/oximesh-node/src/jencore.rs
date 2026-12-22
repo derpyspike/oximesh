@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! OxiCore, the JenCore/MeshCore persona on the node (C++ `jencoreRepeater`
 //! in `RadioLibInterface`, `JenCoreStore`, `JenCoreVault`).
 //!
@@ -112,6 +114,12 @@ pub const BUILT: bool = cfg!(feature = "persona-oxicore");
 /// The master switch (`JC ON`/`OFF`); always off without the persona.
 pub fn enabled() -> bool {
     BUILT && state::with_nexus_vault(|vault| oximesh_nexus::jencore::config(vault).enabled)
+}
+
+/// `JC BRIDGE`: MeshCore traffic is turned into Meshtastic packets for the
+/// phone and back. Off by default; always off without the persona.
+pub fn bridge() -> bool {
+    BUILT && state::with_nexus_vault(|vault| oximesh_nexus::jencore::config(vault).bridge)
 }
 
 /// Runs `f` on the relay with its settings fresh from the vault.
@@ -324,7 +332,8 @@ pub fn import_key(key: &[u8; 64]) -> bool {
 }
 
 /// C++ `refreshJenCoreAdvertSchedule`: the next automatic ADVERTs, one
-/// interval from now (0 = off).
+/// interval from now (0 = off). The room server's follow the same
+/// intervals, so they are armed again too (review M-14c).
 pub fn refresh_advert_schedule() {
     let now = state::now_ms();
     let config = state::with_nexus_vault(|vault| oximesh_nexus::jencore::config(vault));
@@ -341,6 +350,8 @@ pub fn refresh_advert_schedule() {
         live.next_flood_advert = next(config.advert_flood_min);
         live.schedule_armed = true;
     });
+    #[cfg(feature = "oxicore-room-server")]
+    crate::jc_room::arm_adverts();
 }
 
 /// Our identity is installed, or asked for (C++ creates it on first use).
@@ -515,6 +526,25 @@ pub fn can_relay() -> bool {
     !client_mute() && crate::routing::mode() != RebroadcastMode::None
 }
 
+/// Upstream v1.19 `lastRxHadCRC`: MeshCore frames always carry a CRC, so
+/// one whose header says it has none was never checked and is dropped. A
+/// raw-tunnel listener (JRAW) still gets it.
+#[cold]
+#[inline(never)]
+fn drop_unchecked(frame: &[u8], heard: &crate::nexus::jctrace::Heard) {
+    state::PACKETS_RX_BAD.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    state::log(format_args!("jencore: frame without a CRC dropped"));
+    crate::jc_companion::forward_raw(
+        frame,
+        &crate::jc_companion::Signal {
+            snr: heard.snr,
+            rssi: heard.rssi,
+            frequency_error: heard.frequency_error,
+            coding_rate: heard.coding_rate.unwrap_or(0),
+        },
+    );
+}
+
 /// A received frame: true when it was JenCore's (and must not reach the
 /// Meshtastic router). `decodes_as_meshtastic` is C++
 /// `isMeshtasticOnOurChannels`.
@@ -532,6 +562,10 @@ pub fn handle_frame(
     };
     if decodes_as_meshtastic() {
         return false;
+    }
+    if heard.no_crc {
+        drop_unchecked(frame, heard);
+        return true;
     }
     state::log(format_args!(
         "jencore: frame len={} type=0x{:02x} path={}/{}",
@@ -626,6 +660,16 @@ pub fn queue_own_scoped(frame: &[u8], scope: repeater::OwnScope) -> bool {
         return true;
     }
     queue_radio(frame, scope)
+}
+
+/// [`queue_own`] for a DIRECT frame that goes out `delay_ms` from now.
+#[cfg(feature = "mcapp-full")]
+pub(crate) fn queue_own_after(frame: &[u8], delay_ms: u32) -> bool {
+    if !enabled() || !state::tx_enabled() {
+        return false;
+    }
+    let now = state::now_ms();
+    with(|repeater| repeater.queue_own_scoped(frame, repeater::OwnScope::Home, delay_ms, now))
 }
 
 /// [`queue_own_scoped`] straight to the radio queue (the room's own frames

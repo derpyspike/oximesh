@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The C++ public ping responder (`PPING ON`: `/ping`, `/test`, `/prueba`)
 //! and the 🤖 hop reaction on Nexus channels.
 //!
@@ -147,6 +149,12 @@ pub fn hop_reaction(header: &PacketHeader, channel: u8) {
         (u32::MAX, state::broadcast_reply_jitter_ms())
     };
     queue_reply(to, channel, id, &emoji, true, delay);
+}
+
+/// Takes the pending mesh answer, for tests.
+#[cfg(test)]
+pub(crate) fn take_pending_reply() -> bool {
+    critical_section::with(|cs| PENDING.borrow(cs).borrow_mut().take().is_some())
 }
 
 /// `/ping`, `/test` or `/prueba` (any case) with the responder on.

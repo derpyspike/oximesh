@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus `SPLIT` and `APC` on the transmit side (C++ `NexusTxHook` with
 //! `NexusModule`'s relay and client hooks): which link and power each
 //! queued frame goes out with.

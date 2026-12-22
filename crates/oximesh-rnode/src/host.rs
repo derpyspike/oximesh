@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The RNode side of the host link: parses KISS bytes from RNS, answers its
 //! queries and hands packets and radio changes to the caller.
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Our own position on the air, as C++ 2.8 `PositionModule` and
 //! `PositionPrecision`.
 //!
@@ -117,6 +119,16 @@ pub fn apply_precision(position: &mut Position, precision: u32) {
         let longitude = truncate(position.longitude_i, precision);
         position.set_latitude_i(latitude);
         position.set_longitude_i(longitude);
+    }
+}
+
+/// The altitude as a `PositionLite` keeps it, which has no presence flag:
+/// 0 is "no altitude", so a real 0 m is stored as 1 m (Meshtastic 2.8.3).
+pub fn lite_altitude(position: &Position) -> i32 {
+    match position.altitude() {
+        None => 0,
+        Some(0) => 1,
+        Some(&altitude) => altitude,
     }
 }
 

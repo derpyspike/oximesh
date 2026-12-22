@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Boot-time I2C scan with the C++ `ScanI2C` device names (`SENSORS`).
 //!
 //! Every 7-bit address answers a one-byte read or not. A few chips are

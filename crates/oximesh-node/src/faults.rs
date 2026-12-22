@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! What is broken, for whoever connects: each subsystem reports its state
 //! here instead of taking the firmware down, and Nexus `FAULTS` (and the
 //! boot log) read it back. A subsystem that never reports is `Ok`.

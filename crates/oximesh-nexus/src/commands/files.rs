@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Filesystem and vault commands, with C++ Nexus texts: `LS`, `FS`, `CAT`,
 //! `RM`, `LOAD`, `VAULT`/`VST`.
 //!
@@ -45,7 +47,7 @@ const VAULT_PATH: &str = "/nexus.bin";
 /// `LS`.
 pub const LS: CommandSpec = CommandSpec {
     names: &["LS"],
-    usage: "LS",
+    usage: help_text!("LS"),
     summary: help_text!("List files"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -55,7 +57,7 @@ pub const LS: CommandSpec = CommandSpec {
 /// `FS`.
 pub const FS: CommandSpec = CommandSpec {
     names: &["FS"],
-    usage: "FS",
+    usage: help_text!("FS"),
     summary: help_text!("Filesystem space"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -65,7 +67,7 @@ pub const FS: CommandSpec = CommandSpec {
 /// `CAT`.
 pub const CAT: CommandSpec = CommandSpec {
     names: &["CAT"],
-    usage: "CAT <file>",
+    usage: help_text!("CAT <file>"),
     summary: help_text!("Send a file (up to 700 B) as base64"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -75,7 +77,7 @@ pub const CAT: CommandSpec = CommandSpec {
 /// `RM`.
 pub const RM: CommandSpec = CommandSpec {
     names: &["RM"],
-    usage: "RM <file>",
+    usage: help_text!("RM <file>"),
     summary: help_text!("Delete a file"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -85,7 +87,7 @@ pub const RM: CommandSpec = CommandSpec {
 /// `LOAD`.
 pub const LOAD: CommandSpec = CommandSpec {
     names: &["LOAD"],
-    usage: "LOAD",
+    usage: help_text!("LOAD"),
     summary: help_text!("Reload /nexus.bin into RAM, dropping unsaved changes"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -95,7 +97,7 @@ pub const LOAD: CommandSpec = CommandSpec {
 /// `VAULT` / `VST`.
 pub const VAULT: CommandSpec = CommandSpec {
     names: &["VAULT", "VST"],
-    usage: "VAULT",
+    usage: help_text!("VAULT"),
     summary: help_text!("Summary of the saved /nexus.bin"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -111,7 +113,7 @@ pub const VAULT: CommandSpec = CommandSpec {
 /// `VDF`, short for `VAULT DIFF`.
 pub const VDF: CommandSpec = CommandSpec {
     names: &["VDF"],
-    usage: "VDF",
+    usage: help_text!("VDF"),
     summary: help_text!("Vault fields that SAVE would change"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -298,8 +300,10 @@ fn write_vault_summary(out: &mut Response, vault: &NexusVault) -> Result<(), Com
             .count()
     };
     let groups = count(fields::GROUPS, 8, |group| group[0] != 0);
-    let aliases = count(fields::ALIASES, 9, |alias| alias[4] != 0);
-    let macros = count(fields::MACROS, 140, |entry| entry[12] != 0);
+    // In use as ALIAS LIST and MR see them: DEL clears an alias's node and a
+    // macro's name, not the bytes C++ counts (review M-15).
+    let aliases = count(fields::ALIASES, 9, |alias| alias[..4] != [0; 4]);
+    let macros = count(fields::MACROS, 140, |entry| entry[0] != 0);
     let cron = count(fields::CRON_TABLE, 74, |entry| entry[0] != 0);
     let volt = count(fields::VOLT_RULES, 38, |rule| {
         rule[2] != 0 && u16::from_le_bytes([rule[0], rule[1]]) > 0
@@ -327,7 +331,7 @@ fn write_vault_summary(out: &mut Response, vault: &NexusVault) -> Result<(), Com
 
 /// The persisted fields `VAULT DIFF` compares, by their C++ names. JenTag is
 /// left out, as in C++.
-const DIFF_FIELDS: [(&str, Field); 73] = [
+const DIFF_FIELDS: [(&str, Field); 74] = [
     ("drop_mask", fields::DROP_MASK),
     ("out_drop_mask", fields::OUT_DROP_MASK),
     ("ping_emoji_mode", fields::PING_EMOJI_MODE),
@@ -401,6 +405,8 @@ const DIFF_FIELDS: [(&str, Field); 73] = [
     ("tier_channels", fields::TIER_CHANNELS),
     ("jen_advert", fields::JEN_ADVERT),
     ("jen_flood", fields::JEN_FLOOD),
+    // v77, missing from the C++ list (review M-15).
+    ("sf_relay", fields::SF_RELAY),
 ];
 
 /// One line per field where `ram` and `saved` differ; the count of them.
@@ -617,10 +623,12 @@ mod tests {
         context.vault.set_u64(fields::DROP_MASK, 0x0100);
         context.vault.set_u8(fields::DM_FORWARD, 1);
         context.vault.set_bytes(fields::GROUPS, &[b'A'; 32]);
+        context.vault.set_bytes(fields::SF_RELAY, &[0; 16]);
         assert_eq!(
             run_job(&job("/nexus-local VDF"), &mut files, &mut context).report_text(),
             "OM VAULT DIFF:\ndrop_mask: RAM=0x0000000000000100 Vault=0x0000000000000000\n\
-             dm_forward: RAM=1 Vault=0\ngroups: differs (32 B)\n3 field(s) differ"
+             dm_forward: RAM=1 Vault=0\ngroups: differs (32 B)\nsf_relay: differs (16 B)\n\
+             4 field(s) differ"
         );
         // A damaged file (CRC): LOAD fails and RAM keeps every value.
         let ram_before = context.vault.clone();
@@ -656,5 +664,27 @@ mod tests {
         (CAT.run)(&invocation, &mut TestContext::default(), &mut response).unwrap();
         assert_eq!(response.reply(), "OM: Unknown command 'CAT'");
         assert_eq!(response.deferred(), None);
+    }
+
+    /// DEL leaves an alias's name and a macro's command behind; VAULT counts
+    /// what ALIAS LIST and MR still see (review M-15).
+    #[test]
+    fn vault_counts_skip_deleted_aliases_and_macros() {
+        let mut vault = TestContext::default().vault;
+        let mut aliases = [0u8; 144];
+        aliases[4] = b'X';
+        aliases[9..13].copy_from_slice(&7u32.to_le_bytes());
+        aliases[13] = b'Y';
+        vault.set_bytes(fields::ALIASES, &aliases);
+        let mut macros = [0u8; 560];
+        macros[12] = b'U';
+        vault.set_bytes(fields::MACROS, &macros);
+        let mut out = Response::new();
+        write_vault_summary(&mut out, &vault).unwrap();
+        assert!(
+            out.reply().contains("Aliases:1/16\nMacros:0/4"),
+            "{}",
+            out.reply()
+        );
     }
 }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Frames on the wire, and which protocol a client speaks.
 //!
 //! - BLE (Nordic UART service): one frame per write or notification, no

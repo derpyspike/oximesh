@@ -156,7 +156,7 @@ plan live in [`docs/nexus-port-plan.md`](docs/nexus-port-plan.md).
       `LOAD` check it like C++ `loadVault` (2026-11-28).
 - [ ] LR2021 side of TIER: everything of Nexus 2.8.301 is in (2026-12-01; see
       `docs/parity-plan.md`); still to check on the X1 against a C++ node.
-- [ ] Remove the unused `Rule`/`Firewall` from `oximesh-policy`.
+- [x] Remove the unused `Rule`/`Firewall` from `oximesh-policy` (2026-12-22).
 - [ ] MQTT: re-encrypt a traceroute before uplink (C++ uplinks the updated
       route); TLS; the default-server region root rewrite.
 - [x] Zero-Hop auto masks (routers and client bases heard directly).

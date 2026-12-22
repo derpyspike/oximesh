@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `SEARCHRELAY`/`SRELAY`, `SEARCHKEY` and `NODECRC`, with the C++ texts.
 
 use core::fmt::Write as _;
@@ -15,7 +17,7 @@ use crate::zero_hop::base64_decode;
 /// `SEARCHRELAY` / `SRELAY`.
 pub const SEARCHRELAY: CommandSpec = CommandSpec {
     names: &["SEARCHRELAY", "SRELAY"],
-    usage: "SEARCHRELAY <[*]relay byte>",
+    usage: help_text!("SEARCHRELAY <[*]relay byte>"),
     summary: help_text!("Nodes whose number ends in a relay byte"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -25,7 +27,7 @@ pub const SEARCHRELAY: CommandSpec = CommandSpec {
 /// `SEARCHKEY`.
 pub const SEARCHKEY: CommandSpec = CommandSpec {
     names: &["SEARCHKEY"],
-    usage: "SEARCHKEY <base64 public key>",
+    usage: help_text!("SEARCHKEY <base64 public key>"),
     summary: help_text!("Nodes with this public key"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -35,7 +37,7 @@ pub const SEARCHKEY: CommandSpec = CommandSpec {
 /// `NODECRC`.
 pub const NODECRC: CommandSpec = CommandSpec {
     names: &["NODECRC"],
-    usage: "NODECRC <base64 public key>",
+    usage: help_text!("NODECRC <base64 public key>"),
     summary: help_text!("The node number a public key gives (crc32)"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -58,8 +60,22 @@ fn search_relay(
     if args.is_empty() {
         return unknown(invocation, out);
     }
-    // The documented "*A4" display form is accepted.
-    let id = crate::args::strtoul_base0(args.strip_prefix('*').unwrap_or(args)) as u8;
+    // The documented "*A4" display form is hex, as the reply shows it (C++
+    // reads it with base 0, so *A4 was 0 and *12 was 0x0c); a bare number
+    // keeps C++ base 0 (240, 0xf0).
+    let id = match args.strip_prefix('*') {
+        Some(hex) => {
+            let digits = hex
+                .strip_prefix("0x")
+                .or_else(|| hex.strip_prefix("0X"))
+                .unwrap_or(hex);
+            let end = digits
+                .find(|c: char| !c.is_ascii_hexdigit())
+                .unwrap_or(digits.len());
+            u64::from_str_radix(&digits[..end], 16).unwrap_or(0) as u8
+        }
+        None => crate::args::strtoul_base0(args) as u8,
+    };
     let names = relay_names::<63>(context, id);
     if names.is_empty() {
         write!(out, "OM Relay *{id:02x}: No matches in NodeDB")?;
@@ -169,6 +185,15 @@ mod tests {
         assert_eq!(
             run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY *0x67").0,
             "OM Relay *67 Matches:\nUxie"
+        );
+        // The display form is hex: *67 and *f0, as the replies show them.
+        assert_eq!(
+            run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY *67").0,
+            "OM Relay *67 Matches:\nUxie"
+        );
+        assert_eq!(
+            run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY *F0").0,
+            "OM Relay *f0 Matches:\nVulp"
         );
         assert_eq!(
             run(&mut context, &SEARCHRELAY, "/nexus-local SEARCHRELAY 240").0,

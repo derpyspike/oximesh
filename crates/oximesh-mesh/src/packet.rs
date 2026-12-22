@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Packet identifiers and the 16-byte on-air header.
 //!
 //! Meshtastic's header is a packed structure, not a protobuf message. Its wire

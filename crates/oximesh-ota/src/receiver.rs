@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The receiving side: asks for one block at a time, writes its chunks as
 //! they come, and counts the block only when its hash is right.
 

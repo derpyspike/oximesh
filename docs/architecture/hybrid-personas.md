@@ -60,11 +60,10 @@ Rules:
 `oximesh-policy` owns the smallest shared vocabulary:
 
 - `Protocol`: Meshtastic, MeshCore, RNode, JenWan, Unknown.
-- `Direction`: ingress or egress.
-- `PacketMeta`: protocol, direction, channel index, port, endpoints, length.
-- `Rule` / `Firewall`: an ordered allow/drop policy. Nothing uses it any
-  more: the Nexus bitmask firewall in `oximesh-firewall` replaced it on
-  2026-11-27 (5bed8c1). It can go when `oximesh-policy` is next touched.
+
+Its first rule firewall (`Rule` / `Firewall`, with `Direction` and
+`PacketMeta`) was replaced by the Nexus bitmask firewall in
+`oximesh-firewall` on 2026-11-27 (5bed8c1) and removed on 2026-12-22.
 
 `oximesh-hybrid` owns the radio-table vocabulary:
 
@@ -194,6 +193,12 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
   switched off when TIER is on, bad overrides are dropped).
 - `TIER MADRID`, `CAT` and `EU868` are the C++ presets; `MAIN`, `SIDE`, `TX`
   and `TXCHANNEL` edit the table; `validate` is C++ `validateMultiSF`.
+- OxiMesh only: `TIER TX MAIN` (also `TX 0` or `TX <main SF>`) sends our
+  Meshtastic frames on the main tier when it carries Meshtastic (MESHTASTIC
+  or TRIPLESHARED); on the 0x1B hybrid word they go out with 0x2B. C++
+  accepts only sides; the value (`meshtastic_tx_slot` 0xFE) makes C++ switch
+  TIER off when it loads such a vault. A `TXCHANNEL` side still wins for its
+  channel.
 - The radio side (a preset's main LoRa link, `APPLY`, clearing the side
   detectors, turning the RNode/JenCore bridges on) goes through
   `NexusContext::tier_radio`, a stub until the LR2021 driver exists.

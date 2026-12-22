@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # RAK3401 + RAK13302 1 W LoRa module (nRF52840 + SX1262 + PA), no screen.
 #
 # Pin values come from variants/nrf52840/rak3401_1watt/variant.h and the

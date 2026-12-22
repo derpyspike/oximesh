@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Read-only overviews with the C++ texts: `CONFIG`, `SETTINGS`/`ST`,
 //! `MODULES`/`MOD`, `PSRAM`, `METRICS`, `ADMINS` and `NODES28`/`N28`.
 

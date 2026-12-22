@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Command metadata and the flat command table.
 //!
 //! A command is data: names, usage, summary, category, scope and a small `run`
@@ -147,15 +149,22 @@ pub enum Origin {
 pub type RunCommand =
     fn(&Invocation<'_>, &mut dyn NexusContext, &mut Response) -> Result<(), CommandError>;
 
+/// A text only `HELP` prints; takes no room in an image without it.
+#[cfg(not(feature = "no-cmd-help"))]
+pub type HelpText = &'static str;
+/// A text only `HELP` prints: nothing, as this image has no `HELP`.
+#[cfg(feature = "no-cmd-help")]
+pub type HelpText = ();
+
 /// One registered command.
 #[derive(Clone, Copy)]
 pub struct CommandSpec {
     /// Primary name first, then aliases.
     pub names: &'static [&'static str],
     /// Usage string shown by help.
-    pub usage: &'static str,
+    pub usage: HelpText,
     /// One-line summary shown by help.
-    pub summary: &'static str,
+    pub summary: HelpText,
     /// Help category.
     pub category: Category,
     /// Interface scope.
@@ -215,27 +224,90 @@ impl CommandTable {
     }
 
     /// Why `line` (a command and its arguments, no root) may not be stored
-    /// now to run later as a local job (CRON, VOLT), or `None` when it may:
-    /// a job runs as `Local`, so it is checked against its creator's origin
-    /// and target when it is created.
+    /// now to run later as a local job (CRON, VOLT, a macro), or `None`
+    /// when it may: a job runs as `Local`, so it is checked against its
+    /// creator's origin and target when it is created (review NX-02).
+    ///
+    /// It looks through what runs inside: every step of a `;` sequence, the
+    /// command after `R CH|DM <target>`, and the text of a macro `MR` runs.
+    /// A command it does not know is refused, and a job made from the mesh
+    /// may not make jobs itself (review C-02).
     pub fn refuse_stored(
         &self,
         line: &str,
         creator: &Invocation<'_>,
-        context: &dyn NexusContext,
+        context: &mut dyn NexusContext,
     ) -> Option<&'static str> {
-        let name = line.trim_start().split(' ').next().unwrap_or("");
-        let spec = self.find(name)?;
-        if !spec.scope.allows(creator.origin) {
-            Some("that command is local only")
-        } else if !spec
-            .scope
-            .permits(creator.origin, is_targeted(creator, context))
-        {
-            Some("that command needs a targeted request (-device, -node, -mac, -group or a DM)")
-        } else {
-            None
+        // The phone or USB may run anything now, so later too (as C++).
+        if matches!(creator.origin, Origin::Local) {
+            return None;
         }
+        self.refuse_stored_at(line, creator, context, 0)
+    }
+
+    fn refuse_stored_at(
+        &self,
+        line: &str,
+        creator: &Invocation<'_>,
+        context: &mut dyn NexusContext,
+        depth: u8,
+    ) -> Option<&'static str> {
+        if depth > crate::commands::automation::MAX_DEPTH {
+            return Some("commands nested too deep");
+        }
+        for step in line.split(';') {
+            let mut words = step.split_whitespace();
+            let Some(name) = words.next() else {
+                continue;
+            };
+            let Some(spec) = self.find(name) else {
+                return Some("unknown command");
+            };
+            if !spec.scope.allows(creator.origin) {
+                return Some("that command is local only");
+            }
+            if !spec
+                .scope
+                .permits(creator.origin, is_targeted(creator, context))
+            {
+                return Some(
+                    "that command needs a targeted request (-device, -node, -mac, -group or a DM)",
+                );
+            }
+            let first = words.next().unwrap_or("");
+            let inner = match spec.name() {
+                // R CH|CHAN <channel> <command>, R DM <node> <command>.
+                "REDIRECT" => {
+                    let _target = words.next();
+                    match words.next() {
+                        Some(next) => Some(Inner::Line(&step[offset_of(step, next)..])),
+                        None => return Some("R needs CH or DM, a target and a command"),
+                    }
+                }
+                "MACRO" if name.eq_ignore_ascii_case("MR") => Some(Inner::Macro(first)),
+                "MACRO" if first.eq_ignore_ascii_case("RUN") => {
+                    Some(Inner::Macro(words.next().unwrap_or("")))
+                }
+                "MACRO" | "CRON" | "VOLTAGE" => {
+                    return Some("a job made from the mesh cannot make jobs")
+                }
+                _ => None,
+            };
+            let refused = match inner {
+                Some(Inner::Line(text)) => self.refuse_stored_at(text, creator, context, depth + 1),
+                Some(Inner::Macro(macro_name)) => {
+                    match crate::commands::automation::macro_text(context, macro_name) {
+                        Some(text) => self.refuse_stored_at(&text, creator, context, depth + 1),
+                        None => Some("no such macro"),
+                    }
+                }
+                None => None,
+            };
+            if refused.is_some() {
+                return refused;
+            }
+        }
+        None
     }
 
     /// Runs one invocation.
@@ -289,9 +361,21 @@ impl CommandTable {
     }
 }
 
+/// What a stored command runs inside it.
+enum Inner<'a> {
+    Line(&'a str),
+    Macro(&'a str),
+}
+
+/// Where `word` (a slice of `line`) starts in `line`.
+fn offset_of(line: &str, word: &str) -> usize {
+    word.as_ptr() as usize - line.as_ptr() as usize
+}
+
 /// The request names this node (any target suffix) or came as a DM to it.
+/// A broadcast `R DM <node> ...` stays a broadcast (review C-02).
 fn is_targeted(invocation: &Invocation<'_>, context: &dyn NexusContext) -> bool {
-    !matches!(invocation.target, crate::invocation::Target::Broadcast) || context.request_to_us()
+    !matches!(invocation.target, crate::invocation::Target::Broadcast) || context.request_dm()
 }
 
 #[cfg(test)]

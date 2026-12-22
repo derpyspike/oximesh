@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Drives the board LEDs (`oximesh_node::status_led`): the status LED, or
 //! where the board has one (the X1), an RGB LED on PWM.
 

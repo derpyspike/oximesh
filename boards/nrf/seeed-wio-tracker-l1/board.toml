@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Seeed Wio Tracker L1: nRF52840 + SX1262 + SSD1306, L76K GPS, QSPI flash
 # and the S140 v7 SoftDevice.
 #
@@ -95,13 +97,16 @@ features = ["ble-s140", "crash-capture", "module-position-gps", "module-external
 # this node,
 [[release.variant]]
 suffix = "oxicore"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
+# Without the Nexus `HELP` command and its texts (1,152 B over with it at
+# 4ed6208; Jenny, 2026-12-22).
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "no-cmd-help"]
 
 # and everything that fits, OxiRNode included: not module-mesh-beacon
-# here (flash; measured 2026-12-12).
+# here (flash; measured 2026-12-12), and without the Nexus `HELP` command
+# and its texts (2,368 B over with it at 3db3012; Jenny, 2026-12-20).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help"]
 without = ["module-mesh-beacon"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list

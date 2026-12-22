@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus `GPIO` on the ESP32-S3: raw pin access by GPIO number. Pins the
 //! board manifest assigns, and the chip's own (USB, flash/PSRAM, console
 //! UART), are refused.
@@ -7,7 +9,8 @@ use oximesh_nexus::context::{GpioError, GpioMode};
 
 include!(concat!(env!("OUT_DIR"), "/board_pins.rs"));
 
-/// USB D-/D+, the SPI flash/PSRAM bus and the UART0 console.
+/// USB D-/D+, the SPI flash/PSRAM bus and the UART0 console. Boards with
+/// octal PSRAM add GPIO 33-37 to `BOARD_PINS`.
 const CHIP_PINS: &[u8] = &[19, 20, 26, 27, 28, 29, 30, 31, 32, 43, 44];
 
 /// The ESP32-S3 pin access.

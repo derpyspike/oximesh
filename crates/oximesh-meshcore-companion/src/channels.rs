@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The MeshCore channel list the app manages (`GET_CHANNEL`/`SET_CHANNEL`):
 //! fixed slots of name and 128-bit secret, slot 0 preset to upstream's
 //! `Public`. Separate from the node's `JC:` Meshtastic channels.

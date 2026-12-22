@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Last-packet signal reports.
 
 use core::fmt::Write as _;
@@ -12,7 +14,7 @@ use crate::response::Response;
 /// `RSSI` / `RS`.
 pub const RSSI: CommandSpec = CommandSpec {
     names: &["RSSI", "RS"],
-    usage: "RSSI",
+    usage: help_text!("RSSI"),
     summary: help_text!("Signal report for the last received packet"),
     category: Category::Sigint,
     scope: Scope::Any,
@@ -22,7 +24,7 @@ pub const RSSI: CommandSpec = CommandSpec {
 /// `SHORTRSSI` / `SR`.
 pub const SHORTRSSI: CommandSpec = CommandSpec {
     names: &["SHORTRSSI", "SR"],
-    usage: "SHORTRSSI",
+    usage: help_text!("SHORTRSSI"),
     summary: help_text!("Compact signal report for the last received packet"),
     category: Category::Sigint,
     scope: Scope::Any,

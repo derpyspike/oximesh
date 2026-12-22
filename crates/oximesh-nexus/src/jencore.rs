@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! JenCore (OxiCore) settings in the Nexus vault, laid out as C++ saves
 //! them: `jen_config` (v71), `jen_regions` (v72), `jen_advert` (v74) and
 //! `jen_flood` (v75). The vault in RAM is the live copy; `SAVE` writes it.
@@ -14,6 +16,9 @@ const ADVERT_TYPE: usize = 7;
 /// `JC ADVTAG OFF`. The set bit is "off", so a vault from before the tag
 /// has it on.
 const ADVERT_TAG_OFF: u8 = 0x80;
+/// `JC BRIDGE ON`: clear means off, so a vault from before it has the
+/// bridge off (Jenny, 2026-12-20).
+const BRIDGE_ON: u8 = 0x40;
 
 /// The relay settings.
 pub fn config(vault: &NexusVault) -> Config {
@@ -26,8 +31,9 @@ pub fn config(vault: &NexusVault) -> Config {
         ..Config::default()
     };
     config.set_path_hash_size(jen[PATH_HASH]);
-    config.set_advert_type(jen[ADVERT_TYPE] & !ADVERT_TAG_OFF);
+    config.set_advert_type(jen[ADVERT_TYPE] & !(ADVERT_TAG_OFF | BRIDGE_ON));
     config.advert_tag = jen[ADVERT_TYPE] & ADVERT_TAG_OFF == 0;
+    config.bridge = jen[ADVERT_TYPE] & BRIDGE_ON != 0;
     config.set_flood_limits(flood[0], flood[1], flood[2]);
     config.set_advert_intervals(
         u16::from_le_bytes([advert[0], advert[1]]),
@@ -43,7 +49,9 @@ pub fn set_config(vault: &mut NexusVault, config: &Config) {
     jen[ENABLED] = u8::from(config.enabled);
     jen[RELAY] = u8::from(config.relay);
     jen[PATH_HASH] = config.path_hash_size;
-    jen[ADVERT_TYPE] = config.advert_type | if config.advert_tag { 0 } else { ADVERT_TAG_OFF };
+    jen[ADVERT_TYPE] = config.advert_type
+        | if config.advert_tag { 0 } else { ADVERT_TAG_OFF }
+        | if config.bridge { BRIDGE_ON } else { 0 };
     vault.set_bytes(fields::JEN_CONFIG, &jen);
     let mut flood = [0u8; 4];
     flood.copy_from_slice(vault.bytes(fields::JEN_FLOOD));
@@ -135,6 +143,26 @@ mod tests {
         assert_eq!(
             (stored.advert_local_min, stored.advert_flood_min),
             (60, 720)
+        );
+        // The bridge has its own bit next to ADVTYPE and ADVTAG.
+        assert!(!stored.bridge);
+        update(&mut vault, |config| {
+            config.bridge = true;
+            config.set_advert_type(oximesh_meshcore::repeater::ADV_TYPE_REPEATER);
+            config.advert_tag = false;
+        });
+        let stored = config(&vault);
+        assert!(stored.bridge && !stored.advert_tag);
+        assert_eq!(
+            stored.advert_type,
+            oximesh_meshcore::repeater::ADV_TYPE_REPEATER
+        );
+        update(&mut vault, |config| config.bridge = false);
+        let stored = config(&vault);
+        assert!(!stored.bridge && !stored.advert_tag);
+        assert_eq!(
+            stored.advert_type,
+            oximesh_meshcore::repeater::ADV_TYPE_REPEATER
         );
         // jen_config bytes 0-3 (RNode) are left alone.
         assert_eq!(&vault.bytes(fields::JEN_CONFIG)[..4], &[0, 1, 1, 5]);

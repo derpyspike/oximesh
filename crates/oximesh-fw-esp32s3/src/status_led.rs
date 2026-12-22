@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Drives the status LED (`oximesh_node::status_led`, C++ `LED_POWER`): a
 //! heartbeat on battery, the charge on external power. The ESP boards wire no
 //! power-detect pin, so a battery above the charging voltage means external

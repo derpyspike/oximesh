@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! KISS framing for the link to an APRS app (APRSdroid, aprs.fi).
 //!
 //! `FEND <type> <escaped data> FEND`, where the type byte is the TNC port in

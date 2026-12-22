@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `oximesh-radio` adapter over `lora-phy`.
 //!
 //! The board constructs a `lora-phy` radio kind (SX126x, LR11x0, LR2021, or
@@ -10,8 +12,8 @@
 //! `sx126x::Config` passed to [`MeshtasticRadio::new`].
 //!
 //! An FLRC link (LR2021) runs the chip in FLRC, with C++ Nexus's framing
-//! ([`crate::flrc_frames`]): packets go out in fragments and come back
-//! whole, so callers see the same packets as on LoRa.
+//! ([`crate::flrc_frames`]): every packet whole in one frame behind a
+//! header byte, so callers see the same packets as on LoRa.
 //!
 //! An ADS-B link (LR2021, feature `adsb`) runs the chip as a 1090 MHz
 //! receiver: it hands over aircraft frames and refuses to transmit.
@@ -32,7 +34,7 @@ use oximesh_radio::{
 };
 
 use crate::board_io::{set_busy_timeout_ms, BUSY_TIMEOUT_INIT_MS, BUSY_TIMEOUT_RUN_MS};
-use crate::flrc_frames::{self, Fragments, Reassembly, Received};
+use crate::flrc_frames;
 use crate::lora_support::{HYBRID_SYNCWORD, MESHTASTIC_SYNCWORD_LEGACY};
 use crate::SYNCWORD_MESHTASTIC;
 
@@ -55,10 +57,9 @@ where
     side_count: usize,
     /// The modem the chip runs.
     modem: ChipModem,
-    /// Tells one FLRC packet's fragments from the last one's.
-    fragment_tag: u8,
-    /// FLRC fragments received so far.
-    reassembly: Reassembly,
+    /// The chip was reset and set up for LoRa by `recover` and nothing has
+    /// run since: a modem change needs no second reset (review M-18).
+    fresh: bool,
 }
 
 /// Extra time a chip gets past an operation's own length before it counts as
@@ -120,8 +121,7 @@ where
             sides: [SideDetector::default(); 3],
             side_count: 0,
             modem: ChipModem::Lora,
-            fragment_tag: 0,
-            reassembly: Reassembly::default(),
+            fresh: false,
         })
     }
 
@@ -191,6 +191,7 @@ where
     /// and sets it up from scratch first, as C++ does (`fullBegin` before
     /// `beginFLRC`, and on the way back to LoRa); ADS-B the same way.
     async fn ensure_modem(&mut self, link: &LinkConfig) -> Result<(), RadioError> {
+        let fresh = core::mem::take(&mut self.fresh);
         let want = chip_modem(link)?;
         if want == self.modem {
             return Ok(());
@@ -205,10 +206,12 @@ where
         }
         self.rx = None;
         self.modem = ChipModem::Lora;
-        set_busy_timeout_ms(BUSY_TIMEOUT_INIT_MS);
-        let reset = self.lora.init().await;
-        set_busy_timeout_ms(BUSY_TIMEOUT_RUN_MS);
-        reset.map_err(map_lora_error)?;
+        if !fresh {
+            set_busy_timeout_ms(BUSY_TIMEOUT_INIT_MS);
+            let reset = self.lora.init().await;
+            set_busy_timeout_ms(BUSY_TIMEOUT_RUN_MS);
+            reset.map_err(map_lora_error)?;
+        }
         match want {
             ChipModem::Lora => {}
             ChipModem::Flrc(params) => {
@@ -257,6 +260,8 @@ where
             .await
             .map_err(map_lora_error)?;
         self.lora.start_tx().await.map_err(map_lora_error)?;
+        // A frame over the chip's buffer streams in as it goes out.
+        self.lora.feed_tx(frame).await.map_err(map_lora_error)?;
         for _ in 0..MAX_WAKES {
             self.wait_irq_for(timeout_ms).await?;
             if self.lora.service_tx().await.map_err(map_lora_error)? {
@@ -266,26 +271,17 @@ where
         Err(RadioError::Stuck)
     }
 
-    /// An FLRC packet: its fragments, [`flrc_frames::GAP_MS`] apart.
-    async fn transmit_fragments(
+    /// An FLRC packet: whole, in one frame behind its header.
+    async fn transmit_flrc(
         &mut self,
         packet: &[u8],
         request: &TxRequest,
         timeout_ms: u32,
     ) -> Result<(), RadioError> {
-        self.fragment_tag = (self.fragment_tag + 1) & 0x07;
-        let mut fragments = Fragments::new(packet, self.fragment_tag);
         let mut frame = [0u8; flrc_frames::MAX_FRAME];
-        let mut first = true;
-        while let Some(len) = fragments.next_into(&mut frame) {
-            if !first {
-                self.delay.delay_ms(flrc_frames::GAP_MS).await;
-            }
-            first = false;
-            self.transmit_frame(&frame[..len], request, timeout_ms)
-                .await?;
-        }
-        Ok(())
+        let len = flrc_frames::frame(packet, &mut frame).ok_or(RadioError::InvalidConfiguration)?;
+        self.transmit_frame(&frame[..len], request, timeout_ms)
+            .await
     }
 }
 
@@ -296,6 +292,21 @@ enum ChipModem {
     Flrc(ChipFlrc),
     /// ADS-B receive on 1090 MHz.
     Adsb,
+}
+
+/// Whether a continuous receive stays armed after a frame (`error` `None`)
+/// or a failed one. ADS-B does, for good frames and bad CRCs alike: the
+/// LR2021 stays in continuous RX once the frame is read out of the FIFO
+/// and the interrupts are cleared, as RadioLib's `ADSB_Receive` arms once
+/// and only calls `readData` per frame (review M-17.1, Jenny, 2026-12-22).
+/// LoRa and FLRC re-arm after every frame, and every other failure
+/// re-arms.
+fn keeps_listening(modem: ChipModem, error: Option<&LoraError>) -> bool {
+    modem == ChipModem::Adsb
+        && matches!(
+            error,
+            None | Some(LoraError::CrcError | LoraError::HeaderError)
+        )
 }
 
 /// The modem `link` needs, with the chip's FLRC settings.
@@ -340,7 +351,7 @@ where
 {
     async fn receive_info(
         &mut self,
-        len: u8,
+        len: u16,
         status: PacketStatus,
         link: &LinkConfig,
     ) -> Result<RxInfo, RadioError> {
@@ -362,6 +373,7 @@ where
                 frequency_hz: link.frequency_hz,
                 spreading_factor: None,
                 detector: 0,
+                no_crc: false,
             });
         }
         let bandwidth_hz = link.bandwidth_hz().unwrap_or(125_000);
@@ -393,6 +405,7 @@ where
                 .map(|side| side.spreading_factor)
                 .or(link.spreading_factor()),
             detector,
+            no_crc: self.lora.rx_no_crc(),
         })
     }
 
@@ -415,7 +428,11 @@ where
             .create_rx_packet_params(
                 Self::preamble_len(link)?,
                 !link.packet.explicit_header,
-                u8::MAX,
+                // FLRC: up to a long frame; every other modem: 255.
+                match link.modulation {
+                    Modulation::Flrc(_) => flrc_frames::MAX_FRAME as u16,
+                    _ => u16::from(u8::MAX),
+                },
                 link.packet.crc,
                 link.packet.invert_iq,
                 modulation,
@@ -487,7 +504,7 @@ where
         }
         self.link = Some(request.link);
         if matches!(self.modem, ChipModem::Flrc(_)) {
-            return self.transmit_fragments(frame, request, timeout_ms).await;
+            return self.transmit_flrc(frame, request, timeout_ms).await;
         }
         self.transmit_frame(frame, request, timeout_ms).await
     }
@@ -557,29 +574,26 @@ where
         let packet = self.rx_packet(&link, &modulation)?;
         match self.lora.service_rx(&packet, buffer).await {
             Ok(Some((len, status))) => {
-                // Re-armed fresh for the next frame: a chip that left RX
-                // after this one must not stay deaf unnoticed.
-                self.rx = None;
+                // LoRa and FLRC are re-armed fresh for the next frame: a
+                // chip that left RX after this one must not stay deaf
+                // unnoticed. ADS-B keeps listening.
+                if !keeps_listening(self.modem, None) {
+                    self.rx = None;
+                }
                 if !matches!(self.modem, ChipModem::Flrc(_)) {
                     return Ok(Some(self.receive_info(len, status, &link).await?));
                 }
-                match self.reassembly.push(&buffer[..usize::from(len)]) {
-                    Received::Packet(whole) if whole <= buffer.len() => {
-                        buffer[..whole].copy_from_slice(self.reassembly.packet(whole));
-                        let info = self.receive_info(len, status, &link).await?;
-                        Ok(Some(RxInfo { len: whole, ..info }))
-                    }
-                    Received::Partial => {
-                        // More fragments to come: listen on.
-                        self.start_receive().await?;
-                        Ok(None)
-                    }
-                    Received::Packet(_) | Received::Invalid => Err(RadioError::Corrupt),
-                }
+                let frame = buffer.get(..usize::from(len)).ok_or(RadioError::Corrupt)?;
+                let whole = flrc_frames::packet_len(frame).ok_or(RadioError::Corrupt)?;
+                buffer.copy_within(1..=whole, 0);
+                let info = self.receive_info(len, status, &link).await?;
+                Ok(Some(RxInfo { len: whole, ..info }))
             }
             Ok(None) => Ok(None),
             Err(error) => {
-                self.rx = None;
+                if !keeps_listening(self.modem, Some(&error)) {
+                    self.rx = None;
+                }
                 Err(map_lora_error(error))
             }
         }
@@ -605,9 +619,16 @@ where
             .start_cad_handoff(listen, &modulation, &packet, timeout_ms)
             .await
             .map_err(map_lora_error)?;
+        // The CAD itself lasts a few symbols: 2.1 s for 4 at SF12/BW7.8,
+        // past the plain slack (review M-17). Eight symbols plus the slack.
+        let symbol_ms = link
+            .spreading_factor()
+            .zip(link.bandwidth_hz())
+            .map_or(0, |(sf, hz)| (1u32 << sf) * 1000 / hz.max(1));
+        let cad_ms = STUCK_SLACK_MS + 8 * symbol_ms;
         let mut detected = false;
         for _ in 0..MAX_WAKES {
-            self.wait_irq_for(STUCK_SLACK_MS).await?;
+            self.wait_irq_for(cad_ms).await?;
             match self
                 .lora
                 .service_cad(listen)
@@ -640,6 +661,7 @@ where
 
     async fn sleep(&mut self) -> Result<(), Self::Error> {
         self.rx = None;
+        self.fresh = false;
         // Warm sleep keeps the channel configuration, matching the C++ path.
         self.lora.sleep(true).await.map_err(map_lora_error)
     }
@@ -652,8 +674,9 @@ where
         let result = self.lora.init().await;
         set_busy_timeout_ms(BUSY_TIMEOUT_RUN_MS);
         // The chip is on LoRa again; the next arm or send puts FLRC or
-        // ADS-B back.
+        // ADS-B back, without resetting it a second time.
         self.modem = ChipModem::Lora;
+        self.fresh = result.is_ok();
         result.map_err(map_lora_error)
     }
 
@@ -803,7 +826,23 @@ mod tests {
     use lora_phy::mod_params::RadioError as LoraError;
     use oximesh_radio::RadioError;
 
-    use super::{bandwidth, coding_rate, map_lora_error, spreading_factor};
+    use super::{
+        bandwidth, coding_rate, keeps_listening, map_lora_error, spreading_factor, ChipModem,
+    };
+
+    /// Review M-17.1: ADS-B keeps its continuous receive across frames.
+    #[test]
+    fn only_adsb_keeps_listening_after_a_frame() {
+        assert!(keeps_listening(ChipModem::Adsb, None));
+        assert!(keeps_listening(ChipModem::Adsb, Some(&LoraError::CrcError)));
+        assert!(!keeps_listening(ChipModem::Adsb, Some(&LoraError::SPI)));
+        assert!(!keeps_listening(ChipModem::Adsb, Some(&LoraError::Busy)));
+        assert!(!keeps_listening(ChipModem::Lora, None));
+        assert!(!keeps_listening(
+            ChipModem::Lora,
+            Some(&LoraError::CrcError)
+        ));
+    }
 
     #[test]
     fn spreading_factor_maps_the_meshtastic_range() {

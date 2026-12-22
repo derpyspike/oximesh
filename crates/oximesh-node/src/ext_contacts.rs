@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! OxiCore contacts beyond the 32 in RAM, on the external flash's `sec`
 //! partition (Jenny, 2026-12-02; boards with QSPI flash and the
 //! `ext-contacts` feature: X1, Wio L1, XIAO kit).
@@ -250,29 +252,42 @@ fn read(prefix: &[u8; PREFIX]) -> Option<Box<Record>> {
     found
 }
 
-/// A file's records (none for a missing or foreign file).
+/// A file's records (none for a missing or foreign file, or one that could
+/// not be read).
 fn load_shard(files: &mut dyn Files, shard: usize) -> Vec<Record> {
+    read_shard(files, shard).unwrap_or_default()
+}
+
+/// A file's records: none for a missing or foreign file, `None` when the
+/// file is there but reading it failed. A shard about to be rewritten must
+/// not take a failed read for an empty file: the rewrite would delete it.
+fn read_shard(files: &mut dyn Files, shard: usize) -> Option<Vec<Record>> {
     let path = path(shard);
     let Some(size) = files.size(&path) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let size = size as usize;
     if size < MAGIC.len() || !(size - MAGIC.len()).is_multiple_of(RECORD) {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let mut image = alloc::vec![0u8; size];
-    if files.read(&path, &mut image) != Some(size) || image[..4] != MAGIC[..] {
-        return Vec::new();
+    if files.read(&path, &mut image) != Some(size) {
+        return None;
     }
-    image[4..]
-        .chunks_exact(RECORD)
-        .filter(|chunk| chunk[0] == USED)
-        .map(|chunk| {
-            let mut record = [0u8; RECORD];
-            record.copy_from_slice(chunk);
-            record
-        })
-        .collect()
+    if image[..4] != MAGIC[..] {
+        return Some(Vec::new());
+    }
+    Some(
+        image[4..]
+            .chunks_exact(RECORD)
+            .filter(|chunk| chunk[0] == USED)
+            .map(|chunk| {
+                let mut record = [0u8; RECORD];
+                record.copy_from_slice(chunk);
+                record
+            })
+            .collect(),
+    )
 }
 
 /// Which contacts to bring back.
@@ -420,10 +435,11 @@ pub fn shard_contacts(shard: usize, since: u32) -> Vec<Record> {
 }
 
 /// Applies the queued changes for `shard` to its records; `take` removes
-/// them from the queue.
-fn apply_pending(shard: usize, records: &mut Vec<Record>, take: bool) {
+/// them from the queue and returns them (see [`requeue`]).
+fn apply_pending(shard: usize, records: &mut Vec<Record>, take: bool) -> Vec<Op> {
     with(|live| {
         let mut kept = Vec::new();
+        let mut taken = Vec::new();
         for op in core::mem::take(&mut live.pending) {
             let in_shard = match &op {
                 Op::Put(record) => shard_of(record[KEY]) == shard,
@@ -440,11 +456,26 @@ fn apply_pending(shard: usize, records: &mut Vec<Record>, take: bool) {
                 }
                 Op::Remove(prefix) => records.retain(|r| r[KEY..KEY + PREFIX] != prefix[..]),
             }
-            if !take {
+            if take {
+                taken.push(op);
+            } else {
                 kept.push(op);
             }
         }
         live.pending = kept;
+        taken
+    })
+}
+
+/// Puts changes whose write failed back at the front of the queue, for the
+/// next [`service`].
+fn requeue(ops: Vec<Op>) {
+    if ops.is_empty() {
+        return;
+    }
+    with(|live| {
+        let newer = core::mem::replace(&mut live.pending, ops);
+        live.pending.extend(newer);
     });
 }
 
@@ -491,9 +522,13 @@ pub fn service() {
     });
     for shard in shards {
         let mut done = false;
+        let mut taken = Vec::new();
         state::with_ext_files(&mut |files| {
-            let mut records = load_shard(files, shard);
-            apply_pending(shard, &mut records, true);
+            // Unreadable now: keep the changes for the next try.
+            let Some(mut records) = read_shard(files, shard) else {
+                return;
+            };
+            taken = apply_pending(shard, &mut records, true);
             let path = path(shard);
             done = if records.is_empty() {
                 files.size(&path).is_none() || files.remove(&path)
@@ -507,6 +542,7 @@ pub fn service() {
             };
         });
         if !done {
+            requeue(taken);
             state::log(format_args!("ext contacts: writing {} failed", path(shard)));
         }
     }
@@ -533,16 +569,16 @@ pub fn before_frame(frame: &[u8], our_byte: u8) {
                 promote_key(&key);
             }
         }
-        // OxiCore handles no REQ/RESPONSE yet: nothing to bring back.
-        PayloadType::TextMessage | PayloadType::Path
+        // A server's RESPONSE too (mcapp-full logins and requests, review
+        // H-14a); OxiCore itself takes no REQ.
+        PayloadType::TextMessage | PayloadType::Path | PayloadType::Response
             if payload.len() >= 2 && payload[0] == our_byte =>
         {
             // Of the contacts with the sender's byte, only the one the
             // frame's MAC checks with comes back.
+            // The X25519 runs here, outside every lock (review H-14b).
             promote_if(Wanted::Prefix(&[payload[1]]), |contact| {
-                crate::jc_companion::with_companion(|companion| {
-                    companion.opens_from(&contact.public_key, frame)
-                })
+                crate::jc_companion::opens_from(&contact.public_key, frame)
             });
         }
         _ => {}
@@ -603,5 +639,37 @@ mod tests {
         // The other shard's change stays queued.
         assert_eq!(with(|live| live.pending.len()), 1);
         with(|live| live.pending.clear());
+    }
+
+    /// A shard file that is there but cannot be read.
+    struct Unreadable;
+
+    impl Files for Unreadable {
+        fn visit(&mut self, _visit: &mut dyn FnMut(&str, u32)) {}
+        fn size(&mut self, _path: &str) -> Option<u32> {
+            Some((MAGIC.len() + RECORD) as u32)
+        }
+        fn read(&mut self, _path: &str, _buf: &mut [u8]) -> Option<usize> {
+            None
+        }
+        fn remove(&mut self, _path: &str) -> bool {
+            panic!("an unreadable shard must not be removed")
+        }
+        fn write(&mut self, _path: &str, _data: &[u8]) -> bool {
+            panic!("an unreadable shard must not be rewritten")
+        }
+        fn usage(&mut self) -> (u32, u32) {
+            (0, 0)
+        }
+        fn is_nrf52(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_failed_read_is_not_an_empty_shard() {
+        assert!(read_shard(&mut Unreadable, 3).is_none());
+        // Lookups still see nothing rather than failing.
+        assert!(load_shard(&mut Unreadable, 3).is_empty());
     }
 }

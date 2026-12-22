@@ -350,7 +350,10 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
     /// CTZ data blocks intentionally stay on the owned block device and are
     /// fetched through the view's small read cache instead of being copied into
     /// a resident metadata snapshot.
-    pub fn as_filesystem(&self) -> &Filesystem<'static> {
+    ///
+    /// OxiMesh: the view borrows `self` (it was `Filesystem<'static>`, which
+    /// a clone could keep past the device's drop; review C-04).
+    pub fn as_filesystem(&self) -> &Filesystem<'_> {
         &self.fs
     }
 

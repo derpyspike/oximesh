@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `JC TRACE` / `JC PING` (C++ `NexusModule::jenTrace*`): one MeshCore TRACE
 //! at a time, sent with a random tag. The receive path hands every TRACE it
 //! hears to [`observe`]: ours collects hops until the endpoint copy comes
@@ -194,6 +196,8 @@ pub struct Heard {
     pub frequency_error: f32,
     /// Raw header coding rate.
     pub coding_rate: Option<u8>,
+    /// The LoRa header said that the payload has no CRC.
+    pub no_crc: bool,
 }
 
 /// C++ `formatJenCoreTraceResult`.

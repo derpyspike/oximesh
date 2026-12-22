@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Radio owner task.
 //!
 //! One task owns the SX1262 and is the only code allowed to transmit. The
@@ -18,9 +20,9 @@ use oximesh_mesh::payload::encode_neighbor_info;
 #[cfg(feature = "module-status-message")]
 use oximesh_mesh::payload::encode_status_message;
 use oximesh_mesh::payload::{
-    ack_data, add_trace_hop, decode_position, decode_route_discovery, decode_routing,
-    decode_telemetry, decode_user, encode_position, encode_route_discovery, encode_routing,
-    encode_telemetry, encode_user, is_signable_portnum, nak_data, sign_data, verify_data_signature,
+    add_trace_hop, decode_position, decode_route_discovery, decode_routing, decode_telemetry,
+    decode_user, encode_position, encode_route_discovery, encode_routing, encode_telemetry,
+    encode_user, is_signable_portnum, nak_data, sign_data, verify_data_signature,
 };
 use oximesh_mesh::relay;
 use oximesh_mesh::{HopLimit, HopStart, NodeNum, PacketHeader, PacketId};
@@ -157,8 +159,12 @@ enum TxSource {
     Relay { snr_q4: i16, sf: u8 },
 }
 
+/// A frame on the radio path: up to 511 bytes in `long-frames` builds (IP
+/// frames on FLRC), 255 otherwise.
+type Frame = heapless::Vec<u8, { oximesh_radio::MAX_FRAME }>;
+
 struct QueuedFrame {
-    frame: heapless::Vec<u8, 255>,
+    frame: Frame,
     due: Option<oximesh_time::Millis>,
     source: TxSource,
     /// C++ `MeshPacket.priority` after `fixPriority`; higher goes first.
@@ -175,6 +181,8 @@ struct QueuedFrame {
     from_us: bool,
     /// Moved into ROUTER_LATE's late window; sorts after every other frame.
     late: bool,
+    /// Duplicates heard while queued (extra repeats).
+    dupes: u8,
     /// An OxiRNode frame (the only kind sent while STANDALONE has the radio).
     rnode: bool,
     /// The last frame of a packet from the RNode host: the host gets its
@@ -183,10 +191,14 @@ struct QueuedFrame {
     /// An IP modem frame: counted in `ip_modem::IN_FLIGHT` until it leaves.
     #[cfg(feature = "ip-modem")]
     ip: bool,
+    /// One of our directed packets with `want_ack` built outside the phone
+    /// path (a Nexus reply): retried until acknowledged from the moment it
+    /// leaves the queue (see [`track_sent`]).
+    track_ack: bool,
 }
 
 impl QueuedFrame {
-    fn new(frame: heapless::Vec<u8, 255>, source: TxSource, priority: u8) -> Self {
+    fn new(frame: Frame, source: TxSource, priority: u8) -> Self {
         let header = oximesh_mesh::PacketHeader::decode(&frame).ok();
         Self {
             key: header.map(|h| (h.from.as_u32(), h.id.as_u32())),
@@ -199,10 +211,12 @@ impl QueuedFrame {
             link: None,
             power_dbm: None,
             late: false,
+            dupes: 0,
             rnode: false,
             rnode_ready: false,
             #[cfg(feature = "ip-modem")]
             ip: false,
+            track_ack: false,
         }
     }
 
@@ -227,6 +241,20 @@ impl TxQueue {
     const fn new() -> Self {
         Self {
             entries: heapless::Vec::new(),
+        }
+    }
+
+    /// Our queued packet `id` gets retries when `header` asks for an ACK
+    /// from one node (C++ `ReliableRouter::send` tracks every such packet
+    /// we originate, replies included).
+    fn track_ack(&mut self, header: &PacketHeader) {
+        let us = state::our_num();
+        if !header.want_ack || header.to.is_broadcast() || header.to.as_u32() == us {
+            return;
+        }
+        let key = Some((us, header.id.as_u32()));
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
+            entry.track_ack = true;
         }
     }
 
@@ -306,6 +334,10 @@ impl TxQueue {
     /// Meshtastic (no key, no SPLIT copy, no history).
     #[cfg(feature = "ip-modem")]
     fn push_ip(&mut self, frame: &[u8], link: LinkConfig) -> bool {
+        // Over 255 bytes only FLRC carries it (an LR2021's long frame).
+        if frame.len() > 255 && !matches!(link.modulation, oximesh_radio::Modulation::Flrc(_)) {
+            return false;
+        }
         let Ok(frame) = heapless::Vec::from_slice(frame) else {
             return false;
         };
@@ -368,16 +400,33 @@ impl TxQueue {
     /// Queues `entry` in C++ order; false when it was dropped.
     fn insert(&mut self, entry: QueuedFrame) -> bool {
         if self.entries.is_full() {
-            // C++ evicts the last non-late frame of lower priority, else a
-            // late one, else drops the new frame.
+            // C++ evicts the most overdue late frame (another node already
+            // relayed it), else a late one of lower priority, else the last
+            // other one of lower priority, else drops the new frame.
+            let now = oximesh_time::Millis::from_millis(state::now_ms());
+            let overdue = |queued: &QueuedFrame| {
+                queued
+                    .due
+                    .filter(|due| queued.late && now.deadline_passed(*due))
+                    .map(|due| now.elapsed_since(due))
+            };
             let victim = self
                 .entries
                 .iter()
-                .rposition(|queued| !queued.late && queued.priority < entry.priority)
+                .enumerate()
+                .filter_map(|(index, queued)| Some((overdue(queued)?, index)))
+                .max()
+                .filter(|&(elapsed, _)| {
+                    !entry.late || overdue(&entry).is_some_and(|ours| elapsed > ours)
+                })
+                .map(|(_, index)| index)
                 .or_else(|| {
-                    self.entries
-                        .iter()
-                        .rposition(|queued| queued.late && !entry.late)
+                    let lower = |late: bool| {
+                        self.entries.iter().rposition(|queued| {
+                            queued.late == late && queued.priority < entry.priority
+                        })
+                    };
+                    lower(true).or_else(|| lower(false))
                 });
             match victim {
                 Some(index) => {
@@ -407,6 +456,16 @@ impl TxQueue {
 
     fn contains(&self, from: u32, id: u32) -> bool {
         self.position(from, id).is_some()
+    }
+
+    /// Counts a duplicate of a queued relay; true once `enough` were heard.
+    fn note_dupe(&mut self, from: u32, id: u32, enough: u8) -> bool {
+        let Some(index) = self.position(from, id) else {
+            return false;
+        };
+        let entry = &mut self.entries[index];
+        entry.dupes = entry.dupes.saturating_add(1);
+        entry.dupes >= enough
     }
 
     /// `cancelSending`: drops a queued copy of `(from, id)`.
@@ -542,16 +601,28 @@ fn retry_interval_ms(frame_len: usize) -> u32 {
 }
 
 /// How long the FLRC receiver listens before each of our sends: two frames
-/// of the largest size.
-fn flrc_listen_ms(link: &LinkConfig) -> u32 {
-    2 * crate::flrc::packet_time_ms(crate::flrc::MAX_FRAME - 1, link)
+/// of the largest size; before an IP frame one frame of its own size (Jenny,
+/// 2026-12-20), so a burst of IP frames leaves the channel to others less.
+fn flrc_listen_ms(front: Option<&QueuedFrame>, link: &LinkConfig) -> u32 {
+    match front.filter(|front| is_ip(front)) {
+        Some(front) => crate::flrc::packet_time_ms(front.frame.len(), link),
+        None => 2 * crate::flrc::packet_time_ms(crate::flrc::MAX_FRAME - 1, link),
+    }
+}
+
+/// An IP modem frame.
+fn is_ip(_queued: &QueuedFrame) -> bool {
+    #[cfg(feature = "ip-modem")]
+    return _queued.ip;
+    #[cfg(not(feature = "ip-modem"))]
+    false
 }
 
 /// C++ `getTxDelayMsec` / `getTxDelayMsecWeighted`.
-fn channel_access_delay_ms(source: TxSource) -> u32 {
+fn channel_access_delay_ms(source: TxSource, key: Option<(u32, u32)>) -> u32 {
     match source {
         TxSource::Local => crate::routing::local_delay_ms(),
-        TxSource::Relay { snr_q4, sf } => crate::routing::relay_delay_ms(snr_q4, sf),
+        TxSource::Relay { snr_q4, sf } => crate::routing::relay_delay_ms(snr_q4, sf, key),
     }
 }
 
@@ -559,7 +630,14 @@ fn channel_access_delay_ms(source: TxSource) -> u32 {
 fn arm_front_due(queue: &mut TxQueue, now: oximesh_time::Millis) {
     if let Some(front) = queue.front_mut() {
         if front.due.is_none() {
-            let delay = channel_access_delay_ms(front.source);
+            // IP frames on FLRC go out without the contention window and
+            // C++'s 10 ms gap (Jenny, 2026-12-20): the listen before each
+            // send still lets others in.
+            let delay = if is_ip(front) && crate::flrc::active() {
+                0
+            } else {
+                channel_access_delay_ms(front.source, front.key)
+            };
             front.due = Some(now.wrapping_add(delay));
             logln!("tx: backoff {}ms", delay);
         }
@@ -580,15 +658,62 @@ fn next_wake_ms(queue: &TxQueue, now: oximesh_time::Millis) -> u64 {
     u64::from(due.elapsed_since(now)).min(500)
 }
 
+/// A request we refused with a NAK: a retransmission of it gets the same
+/// NAK, not an ACK (C++ `rememberRefusal`).
+struct Refusal {
+    from: u32,
+    id: u32,
+    at: oximesh_time::Millis,
+    error: Routing_::Error,
+}
+
+/// How many refusals are kept, and for how long.
+const REFUSALS: usize = 8;
+const REFUSAL_TTL_MS: u32 = 5 * 60 * 1000;
+
 struct PendingAcks {
     entries: [Option<PendingTx>; PENDING_SLOTS],
+    refusals: heapless::Vec<Refusal, REFUSALS>,
 }
 
 impl PendingAcks {
     const fn new() -> Self {
         Self {
             entries: [const { None }; PENDING_SLOTS],
+            refusals: heapless::Vec::new(),
         }
+    }
+
+    /// Notes the outcome of request `(from, id)`: refused with `error`, or
+    /// accepted (`None`), which forgets an older refusal.
+    fn note_outcome(&mut self, from: u32, id: u32, error: Option<Routing_::Error>) {
+        self.refusals
+            .retain(|refusal| (refusal.from, refusal.id) != (from, id));
+        let Some(error) = error else {
+            return;
+        };
+        if self.refusals.is_full() {
+            self.refusals.remove(0);
+        }
+        let at = oximesh_time::Millis::from_millis(state::now_ms());
+        let _ = self.refusals.push(Refusal {
+            from,
+            id,
+            at,
+            error,
+        });
+    }
+
+    /// What a repeated request `(from, id)` is answered with.
+    fn outcome(&self, from: u32, id: u32) -> Routing_::Error {
+        let now = oximesh_time::Millis::from_millis(state::now_ms());
+        self.refusals
+            .iter()
+            .find(|refusal| {
+                (refusal.from, refusal.id) == (from, id)
+                    && now.elapsed_since(refusal.at) < REFUSAL_TTL_MS
+            })
+            .map_or(Routing_::Error::None, |refusal| refusal.error)
     }
 
     /// Tracks our own packet for retransmission until it is acknowledged.
@@ -1019,6 +1144,17 @@ fn phone_routing(entry: &PendingTx, reason: Routing_::Error, relay_node: u8) -> 
     }
 }
 
+/// A frame left the queue for the radio: one marked by
+/// [`TxQueue::track_ack`] is retried from now on until acknowledged.
+fn track_sent(queued: &QueuedFrame, pending: &mut PendingAcks) {
+    if !queued.track_ack {
+        return;
+    }
+    if let Ok(header) = oximesh_mesh::PacketHeader::decode(&queued.frame) {
+        pending.add(header.to.as_u32(), header.id.as_u32(), &queued.frame, false);
+    }
+}
+
 fn service_retries(queue: &mut TxQueue, pending: &mut PendingAcks) {
     // `no-meshtastic`: nothing Meshtastic to do.
     if !crate::MESHTASTIC {
@@ -1070,7 +1206,7 @@ fn service_retries(queue: &mut TxQueue, pending: &mut PendingAcks) {
 }
 
 /// Rewrites the `next_hop` byte of a queued frame (header byte 14).
-fn retarget(frame: &mut heapless::Vec<u8, 255>, next_hop: u8) {
+fn retarget(frame: &mut [u8], next_hop: u8) {
     if let Ok(mut header) = PacketHeader::decode(frame) {
         header.next_hop = next_hop;
         let _ = header.encode(&mut frame[..oximesh_mesh::packet::HEADER_LEN]);
@@ -1099,7 +1235,14 @@ pub async fn run_with_modules<R>(mut radio: R, modules: &mut ModuleBus<MODULE_SL
 where
     R: Radio<Error = RadioError>,
 {
-    let mut frame = [0u8; 255];
+    // The receive buffer and the TX queue are statics, filled in at build
+    // time: in the task's future they made it so big that spawning it,
+    // which builds the future on the stack first, took 18 KB at boot (X1).
+    static FRAME: static_cell::ConstStaticCell<[u8; oximesh_radio::MAX_FRAME]> =
+        static_cell::ConstStaticCell::new([0; oximesh_radio::MAX_FRAME]);
+    static QUEUE: static_cell::ConstStaticCell<TxQueue> =
+        static_cell::ConstStaticCell::new(TxQueue::new());
+    let frame = FRAME.take();
     crate::flrc::set_supported(radio.capabilities().flrc);
     crate::adsb::set_supported(radio.capabilities().adsb);
     crate::convolutional::set_supported(radio.capabilities().convolutional);
@@ -1123,13 +1266,13 @@ where
     );
 
     state::trace("radio: node init");
-    let mut queue = TxQueue::new();
+    let queue = QUEUE.take();
     let mut pending = PendingAcks::new();
     let mut preamble_hold = PreambleHold::new();
     let classifier = oximesh_hybrid::Classifier::new();
     let mut rnode = crate::rnode::Engine::new();
     let mut core_persona = OxiCorePersona::new(link);
-    if let Err(error) = send_node_info(&mut queue, &state::channel_key()) {
+    if let Err(error) = send_node_info(queue, &state::channel_key()) {
         logln!("radio: boot NodeInfo failed: {error:?}");
     }
     state::trace("radio: node loop");
@@ -1173,9 +1316,9 @@ where
             ip_waiting = waiting;
         }
         crate::rnode::retry_reload();
-        arm_front_due(&mut queue, now);
+        arm_front_due(queue, now);
         TX_QUEUED.store(queue.len() as u8, Ordering::Relaxed);
-        let wait = next_wake_ms(&queue, now);
+        let wait = next_wake_ms(queue, now);
         // While ADS-B has the radio no relay is due, and its own deadline
         // keeps the tick running between the frames.
         let wait = if crate::adsb::active() {
@@ -1267,8 +1410,8 @@ where
             _ => {}
         }
         match event {
-            Either4::Fourth(packet) => send_rnode(&packet, true, &mut queue),
-            Either4::First(Ok(())) => match radio.service_receive(&mut frame).await {
+            Either4::Fourth(packet) => send_rnode(&packet, true, queue),
+            Either4::First(Ok(())) => match radio.service_receive(&mut frame[..]).await {
                 // An aircraft, for the phone: nothing on the mesh hears it.
                 Ok(Some(info)) if crate::adsb::is_adsb(&info) => {
                     idle_wakes = 0;
@@ -1299,7 +1442,7 @@ where
                         &info,
                         &frame[..len],
                         &mut pending,
-                        &mut queue,
+                        queue,
                         modules,
                     ) {
                         logln!("radio: no persona for protocol");
@@ -1348,7 +1491,7 @@ where
                 Timer::after(Duration::from_millis(100)).await;
             }
             Either4::Second(RadioCommand::MqttDownlink(frame)) => {
-                handle_mqtt_frame(&frame, &mut pending, &mut queue, modules);
+                handle_mqtt_frame(&frame, &mut pending, queue, modules);
             }
             #[cfg(feature = "ip-modem")]
             Either4::Second(RadioCommand::IpTx(frame)) => {
@@ -1365,36 +1508,35 @@ where
                 // C++ `sendReticulumPayload`: as from the RNode host, while
                 // OxiRNode runs.
                 if crate::rnode::mode() != crate::rnode::Mode::Off {
-                    send_rnode(&payload, false, &mut queue);
+                    send_rnode(&payload, false, queue);
                 }
             }
             // The loop top looks at the power state.
             Either4::Second(RadioCommand::CheckPower) => {}
             Either4::Second(RadioCommand::SendDeferredReplies) => {
-                send_deferred_replies(&mut queue);
+                send_deferred_replies(queue);
             }
             Either4::Second(RadioCommand::SendNodeInfo) => {
                 if !airtime::channel_util_allows(false) {
                     logln!("radio: NodeInfo skipped, channel busy");
-                } else if let Err(error) = send_node_info(&mut queue, &state::channel_key()) {
+                } else if let Err(error) = send_node_info(queue, &state::channel_key()) {
                     logln!("radio: NodeInfo failed: {error:?}");
                 }
             }
             Either4::Second(RadioCommand::SendPacket(packet)) => {
-                if let Err(error) = send_phone_packet(packet, &mut pending, &mut queue) {
+                if let Err(error) = send_phone_packet(packet, &mut pending, queue) {
                     logln!("radio: phone packet failed: {error:?}");
                 }
             }
             Either4::Second(RadioCommand::SendInjected(packet)) => {
-                if let Err(error) = send_local_packet(packet, true, &mut pending, &mut queue) {
+                if let Err(error) = send_local_packet(packet, true, &mut pending, queue) {
                     logln!("radio: injected packet failed: {error:?}");
                 }
             }
             Either4::Second(RadioCommand::SendBroadcast(data)) => {
                 if !airtime::channel_util_allows(true) {
                     logln!("radio: module broadcast skipped, channel busy");
-                } else if let Err(error) = send_broadcast(&mut queue, &state::channel_key(), &data)
-                {
+                } else if let Err(error) = send_broadcast(queue, &state::channel_key(), &data) {
                     logln!("radio: broadcast failed: {error:?}");
                 }
             }
@@ -1402,8 +1544,7 @@ where
                 match state::channel_entry_for_index(usize::from(channel)) {
                     Some(entry) => {
                         let header = own_header(NodeNum::BROADCAST, entry.hash, false);
-                        if let Err(error) = send_data(&mut queue, &entry.key, &header, &data, true)
-                        {
+                        if let Err(error) = send_data(queue, &entry.key, &header, &data, true) {
                             logln!("radio: broadcast on channel {channel} failed: {error:?}");
                         }
                     }
@@ -1411,13 +1552,13 @@ where
                 }
             }
             #[cfg(feature = "module-mesh-beacon")]
-            Either4::Second(RadioCommand::SendMeshBeacon) => send_mesh_beacon(&mut queue),
+            Either4::Second(RadioCommand::SendMeshBeacon) => send_mesh_beacon(queue),
             #[cfg(feature = "radio-ota")]
             Either4::Second(RadioCommand::SendOta {
                 to,
                 channel,
                 payload,
-            }) => send_ota(&mut queue, to, channel, payload),
+            }) => send_ota(queue, to, channel, payload),
             Either4::Second(RadioCommand::ReloadLink) => {
                 let link = state::link_config();
                 if let Err(error) = radio.set_convolutional(crate::convolutional::raw()).await {
@@ -1465,7 +1606,7 @@ where
                 crate::jc_admin::tick(state::now_ms());
                 #[cfg(feature = "oxicore-room-server")]
                 crate::jc_room::tick(state::now_ms());
-                service_retries(&mut queue, &mut pending);
+                service_retries(queue, &mut pending);
                 if crate::MESHTASTIC {
                     crate::mqtt::tick_map_report(state::now_ms());
                 }
@@ -1520,7 +1661,7 @@ where
                     last_health = now;
                     log_radio_health(radio.receiving());
                 }
-                arm_front_due(&mut queue, now);
+                arm_front_due(queue, now);
 
                 let due = queue
                     .front()
@@ -1539,13 +1680,13 @@ where
                     {
                         core_retry_at = send_jencore(
                             &mut radio,
-                            &mut frame,
+                            frame,
                             &mut preamble_hold,
                             &classifier,
                             &mut rnode,
                             &mut core_persona,
                             &mut pending,
-                            &mut queue,
+                            queue,
                             modules,
                         )
                         .await
@@ -1568,7 +1709,7 @@ where
                 // node sending back to back hears nothing (0 of 12 frames
                 // while bursting, 2026-12-19).
                 if crate::flrc::is_flrc(&link) {
-                    let listen = flrc_listen_ms(&link);
+                    let listen = flrc_listen_ms(queue.front(), &link);
                     if !now.has_elapsed(rx_armed_at, listen) {
                         if let Some(front) = queue.front_mut() {
                             front.due = Some(rx_armed_at.wrapping_add(listen));
@@ -1612,6 +1753,7 @@ where
                 #[cfg(feature = "no-cad")]
                 {
                     if let Some(queued) = queue.pop_front() {
+                        track_sent(&queued, &mut pending);
                         let tx_link = queued.link.unwrap_or(crate::tier_radio::tx_home(link));
                         let airtime_ms = airtime::packet_time_ms(queued.frame.len(), &tx_link);
                         let request = TxRequest {
@@ -1649,7 +1791,7 @@ where
                 preamble_hold.hold(now, &link);
                 let rx_window_ms = airtime::max_rx_frame_ms(&link);
                 crate::breadcrumb::mark(crate::breadcrumb::Spot::RadioCad);
-                let cad = channel_check(&mut radio, &mut frame, rx_window_ms).await;
+                let cad = channel_check(&mut radio, &mut frame[..], rx_window_ms).await;
                 if let Err(error) = cad {
                     if chip_lost(error) {
                         preamble_hold.clear();
@@ -1662,6 +1804,7 @@ where
                         preamble_hold.clear();
                         logln!("tx: CAD free");
                         if let Some(queued) = queue.pop_front() {
+                            track_sent(&queued, &mut pending);
                             let tx_link = queued.link.unwrap_or(crate::tier_radio::tx_home(link));
                             let airtime_ms = airtime::packet_time_ms(queued.frame.len(), &tx_link);
                             let request = TxRequest {
@@ -1714,10 +1857,16 @@ where
                             &info,
                             &frame[..len],
                             &mut pending,
-                            &mut queue,
+                            queue,
                             modules,
                         ) {
                             logln!("radio: no persona for protocol");
+                        }
+                        // A new contention window before the next try, as
+                        // after every other busy CAD (C++ setTransmitDelay;
+                        // review M-11).
+                        if let Some(front) = queue.front_mut() {
+                            front.due = None;
                         }
                     }
                     Err(RadioError::Timeout) => {
@@ -1838,6 +1987,7 @@ fn dispatch_persona(
         rssi: i32::from(info.rssi_dbm),
         frequency_error: info.frequency_error_hz.unwrap_or(0) as f32,
         coding_rate: info.coding_rate,
+        no_crc: info.no_crc,
     };
     let airtime_ms = airtime::packet_time_ms(frame.len(), &link);
     // C++ RadioLibInterface: "lora rx disabled: Region unset". Its air time
@@ -1879,6 +2029,7 @@ fn dispatch_persona(
                 return true;
             }
             if !is_our_mesh_packet(frame)
+                && rnode.claims_shared(frame)
                 && dispatch_alternate_persona(Protocol::RNode, rnode, core, info, frame, queue)
             {
                 return true;
@@ -1948,7 +2099,7 @@ fn is_our_mesh_packet(frame: &[u8]) -> bool {
 #[allow(clippy::too_many_arguments)]
 async fn send_jencore<R>(
     radio: &mut R,
-    frame: &mut [u8; 255],
+    frame: &mut [u8; oximesh_radio::MAX_FRAME],
     preamble_hold: &mut PreambleHold,
     classifier: &oximesh_hybrid::Classifier,
     rnode: &mut crate::rnode::Engine,
@@ -2459,6 +2610,7 @@ fn handle_mqtt_frame(
         frequency_hz: 0,
         spreading_factor: None,
         detector: 0,
+        no_crc: false,
     };
     RX_FROM_MQTT.store(true, Ordering::Relaxed);
     let _ = handle_received(&info, frame, 0, 0, pending, queue, modules);
@@ -2544,7 +2696,11 @@ fn handle_received(
 
     // `perhapsHandleReceived` drops (`Router.cpp:1801-1815`).
     let from_us = header.from.as_u32() == state::our_num();
+    // Sender 0 is never a real node: C++ drops it at the interface
+    // (`RadioLibInterface.cpp`, remote admin), and the packet history
+    // would keep a fresh record for every copy.
     if header.from.as_u32() == u32::MAX
+        || header.from.as_u32() == 0
         || (header.via_mqtt && state::ignore_mqtt())
         || (!from_us && header.hop_start.as_u8() < header.hop_limit.as_u8())
     {
@@ -2653,7 +2809,8 @@ fn handle_received(
     }
 
     let signature = signature_state(&header, &data, pki_used);
-    if !signature_allowed(signature) {
+    let aead = channel.as_ref().is_some_and(|entry| entry.key.is_aead());
+    if !signature_allowed(signature, aead) {
         logln!("rx: signature reject from 0x{:08X}", header.from.as_u32());
         return Ok(());
     }
@@ -2725,6 +2882,7 @@ fn handle_received(
     // C++ `shouldSkipHandleForPostDecodeHop` (MESHTASTIC_PREHOP_DROP, on by
     // default): hop_start 0 without a bitfield is pre-2.3 firmware.
     if header.hop_start.as_u8() == 0 && data.bitfield().is_none() {
+        note_rf_hear(&header);
         queue.cancel(from, id);
         logln!("rx: pre-hop drop from 0x{from:08X}");
         return Ok(());
@@ -2741,6 +2899,7 @@ fn handle_received(
     if crate::routing::relay_mode(&header) == RebroadcastMode::CorePortnumsOnly
         && !relay::is_core_port(data.portnum)
     {
+        note_rf_hear(&header);
         queue.cancel(from, id);
         return Ok(());
     }
@@ -2930,23 +3089,8 @@ fn nexus_text(rx: &Received<'_>, queue: &mut TxQueue) -> Result<(), oximesh_radi
         // C++ emoji triggers on Nexus channels: 🐱/🙂 answer with RSSI,
         // 🤖 with the hops as a reaction.
         if let Some(index) = channel_index.filter(|&index| state::is_nexus_channel(index)) {
-            if !pki_used && (text.starts_with("🐱".as_bytes()) || text.starts_with("🙂".as_bytes()))
-            {
-                const RSSI: &str = "/nexus RSSI";
-                if let Some(invocation) = oximesh_nexus::invocation::parse(RSSI) {
-                    let trusted = crate::nexus::security::trusted_signer(header, data);
-                    run_mesh_invocation(
-                        queue,
-                        header,
-                        RSSI,
-                        &invocation,
-                        index,
-                        reply_key,
-                        request_signature(data, signature, trusted),
-                    )?;
-                }
-            } else if !pki_used && text.starts_with("🤖".as_bytes()) {
-                crate::nexus::ping::hop_reaction(header, index as u8);
+            if !pki_used {
+                nexus_emoji(queue, header, data, index, reply_key, signature)?;
             }
         }
         crate::nexus::ping::on_text(
@@ -3167,7 +3311,9 @@ fn answer_requests(
 
     if pki_used && data.portnum == PortNum::AdminApp {
         match state::peer_public_key(header.from.as_u32()) {
-            Some(peer) if state::is_admin_key(&peer) => {
+            // C++ isAuthorizedAdmin: an admin key, a Nexus master key or
+            // an SKEY slot (review H-08).
+            Some(peer) if crate::nexus::security::is_authorized_admin(&peer) => {
                 let request = MeshPacket {
                     r#from: header.from.as_u32(),
                     r#to: header.to.as_u32(),
@@ -3177,7 +3323,10 @@ fn answer_requests(
                     r#payload_variant: Some(MeshPacket_::PayloadVariant::Decoded(data.clone())),
                     ..MeshPacket::default()
                 };
-                if let Some(reply) = crate::admin::handle(&request) {
+                let reply = crate::admin::handle(&request);
+                let refusal = reply.as_ref().and_then(routing_error_in);
+                pending.note_outcome(header.from.as_u32(), header.id.as_u32(), refusal);
+                if let Some(reply) = reply {
                     state::queue_phone_packet(reply.clone());
                     send_phone_packet(reply, pending, queue)?;
                     replied = true;
@@ -3188,6 +3337,29 @@ fn answer_requests(
                 header.from.as_u32()
             ),
             None => logln!("admin: remote admin without a known key"),
+        }
+    }
+    // Admin we do not take is refused with a NAK: with a plain ACK the
+    // sender's app would show the change as made (Meshtastic 2.8.3).
+    if data.portnum == PortNum::AdminApp
+        && !replied
+        && header.to == NodeNum::from_u32(state::our_num())
+        && (header.want_ack || data.want_response)
+    {
+        let authorized = pki_used
+            && state::peer_public_key(header.from.as_u32())
+                .is_some_and(|peer| crate::nexus::security::is_authorized_admin(&peer));
+        if !authorized && crate::admin::needs_authority(data) {
+            let error = if pki_used {
+                Routing_::Error::AdminPublicKeyUnauthorized
+            } else {
+                Routing_::Error::NotAuthorized
+            };
+            pending.note_outcome(header.from.as_u32(), header.id.as_u32(), Some(error));
+            send_ack_or_nak(
+                queue, pending, header, data, reply_key, pki_used, None, error,
+            )?;
+            replied = true;
         }
     }
 
@@ -3213,6 +3385,19 @@ fn answer_requests(
         replied = true;
     }
     Ok(replied)
+}
+
+/// The error in a routing reply, `None` for any other packet.
+fn routing_error_in(packet: &MeshPacket) -> Option<Routing_::Error> {
+    let Some(MeshPacket_::PayloadVariant::Decoded(data)) = &packet.payload_variant else {
+        return None;
+    };
+    match decode_routing(data).ok()?.variant {
+        Some(Routing_::Variant::ErrorReason(error)) if error != Routing_::Error::None => {
+            Some(error)
+        }
+        _ => None,
+    }
 }
 
 /// Step 5: the ACK, when the packet was for us and nothing replied.
@@ -3326,9 +3511,15 @@ fn handle_duplicate(
         let relayed = relay_again(queue, pending)?;
         let to_us = header.to == NodeNum::from_u32(state::our_num());
         if !relayed && to_us && header.want_ack {
-            if let Some(entry) = channel {
-                send_ack(queue, pending, header, data, &entry.key, pki_used, Some(0))?;
-            }
+            // A PKI DM (channel hash 0) usually matches no channel: the ACK
+            // then goes on the primary key, as for the first copy (review
+            // H-10; C++ NextHopRouter re-ACKs every repeated DM to us).
+            let key = channel
+                .map(|entry| entry.key.clone())
+                .unwrap_or_else(state::channel_key);
+            // The answer the first copy got: the NAK if we refused it.
+            let error = pending.outcome(from, id);
+            send_ack_or_nak(queue, pending, header, data, &key, pki_used, Some(0), error)?;
         }
     } else {
         // Any LoRa copy of a packet we retry shows it moved on.
@@ -3349,12 +3540,18 @@ fn cancel_duplicate(header: &PacketHeader, port: PortNum, queue: &mut TxQueue) {
         return;
     }
     let (from, id) = (header.from.as_u32(), header.id.as_u32());
-    if crate::routing::may_cancel(header, port) && queue.cancel(from, id) {
-        state::history_forget_our_relay(from, id);
-        state::PACKETS_RELAY_CANCELED.fetch_add(1, Ordering::Relaxed);
-        logln!("relay: cancelled id=0x{:08X}, heard another relay", id);
+    let mut late = crate::routing::moves_to_late_window(header);
+    if crate::routing::may_cancel(header, port) && queue.contains(from, id) {
+        if crate::routing::fills_in_late(header) {
+            late = true;
+        } else if queue.note_dupe(from, id, crate::routing::dupes_to_cancel(port)) {
+            queue.cancel(from, id);
+            state::history_forget_our_relay(from, id);
+            state::PACKETS_RELAY_CANCELED.fetch_add(1, Ordering::Relaxed);
+            logln!("relay: cancelled id=0x{:08X}, heard another relay", id);
+        }
     }
-    if crate::routing::moves_to_late_window(header) {
+    if late {
         queue.move_to_late_window(from, id, |source| match source {
             TxSource::Relay { snr_q4, .. } => crate::routing::late_delay_ms(snr_q4),
             TxSource::Local => crate::routing::late_delay_ms(0),
@@ -3503,19 +3700,45 @@ fn send_ack(
     pki_used: bool,
     hops: Option<u8>,
 ) -> Result<(), oximesh_radio::RadioError> {
+    send_ack_or_nak(
+        queue,
+        pending,
+        request,
+        request_data,
+        key,
+        pki_used,
+        hops,
+        Routing_::Error::None,
+    )
+}
+
+/// The routing reply to a request: an ACK for `Error::None`, else a NAK.
+#[allow(clippy::too_many_arguments)]
+fn send_ack_or_nak(
+    queue: &mut TxQueue,
+    pending: &mut PendingAcks,
+    request: &PacketHeader,
+    request_data: &Data,
+    key: &oximesh_crypto::ChannelKey,
+    pki_used: bool,
+    hops: Option<u8>,
+    error: Routing_::Error,
+) -> Result<(), oximesh_radio::RadioError> {
     let hop_limit = hops.unwrap_or_else(|| hop_limit_for_response(request));
     let reliable = hops.is_none()
         && matches!(
             request_data.portnum,
             PortNum::TextMessageApp | PortNum::TextMessageCompressedApp
         );
-    let mut ack = ack_data(request.id.as_u32());
-    attach_ack_proof(&mut ack, request.from.as_u32());
+    let mut ack = nak_data(request.id.as_u32(), error);
+    if error == Routing_::Error::None {
+        attach_ack_proof(&mut ack, request.from.as_u32());
+    }
     let reply = PacketHeader {
         to: request.from,
         ..*request
     };
-    if crate::firewall::egress_drop(&reply, &ack).is_some() {
+    if crate::firewall::egress_drop(&reply, &ack, key).is_some() {
         return Ok(());
     }
     let id = state::next_packet_id();
@@ -3921,6 +4144,13 @@ fn phone_packet(
     packet
 }
 
+/// The packet is dropped here, but its sender was heard over our radio.
+fn note_rf_hear(header: &PacketHeader) {
+    if !rx_from_mqtt() && !header.via_mqtt {
+        state::note_rf_hear(header.from.as_u32());
+    }
+}
+
 fn record_node(
     header: &PacketHeader,
     data: &Data,
@@ -3936,12 +4166,16 @@ fn record_node(
             .as_u8()
             .saturating_sub(header.hop_limit.as_u8()),
     );
+    let aead_channel = state::channel_is_aead(usize::from(channel));
+    // Not from MQTT: that proves nothing about our own radio.
+    let heard_slot = (!rx_from_mqtt() && !header.via_mqtt).then(state::lora_slot);
 
     critical_section::with(|cs| {
         let mut nodes = state::NODES.borrow(cs).borrow_mut();
         let (mut position, mut device_metrics, mut environment) = (None, None, None);
         let record = nodes.touch(header.from, now, snr_q4, hops, channel, header.via_mqtt);
         record.set_last_heard_epoch(epoch);
+        record.heard_slot = heard_slot.or(record.heard_slot);
         // C++ sets the signer bit on a verified packet and never clears it
         // from an unsigned one, so a known signer cannot be downgraded.
         record.has_xeddsa_signed |= signed;
@@ -3950,9 +4184,11 @@ fn record_node(
             PortNum::NodeinfoApp => {
                 // C++ `refusesUnsignedIdentity`: outside Compatible, an
                 // unsigned NodeInfo from a known signer changes nothing.
+                // An AEAD channel authenticates the sender already.
                 let refused = !signed
                     && record.has_xeddsa_signed
                     && state::signature_policy() != 0
+                    && !aead_channel
                     && header.from.as_u32() != state::our_num();
                 if refused {
                     logln!(
@@ -4073,7 +4309,7 @@ fn position_lite(position: &Position) -> PositionLite {
     let mut lite = PositionLite::default();
     lite.set_latitude_i(position.latitude_i)
         .set_longitude_i(position.longitude_i)
-        .set_altitude(position.altitude)
+        .set_altitude(crate::position::lite_altitude(position))
         .set_time(position.time)
         .set_location_source(*position.location_source())
         .set_precision_bits(*position.precision_bits());
@@ -4217,7 +4453,7 @@ fn send_local_packet(
     let mut frame = [0u8; 255];
     let mut header = header;
     let egress_channel = if pki { 0 } else { channel.index };
-    if let Some(rule) = crate::firewall::egress_drop(&header, &data) {
+    if let Some(rule) = crate::firewall::egress_drop(&header, &data, &channel.key) {
         logln!(
             "phone: Nexus out-drop {rule} stopped port {}",
             data.portnum.0
@@ -4248,6 +4484,17 @@ fn send_local_packet(
     );
     queue.push(&frame[..len], TxSource::Local, priority);
     if let Some(position) = own_position {
+        // C++ `PositionModule::handleReceivedProtobuf`: the phone's time on
+        // the primary channel counts as NTP, unless the position is fixed.
+        let primary = state::channels()
+            .channels
+            .get(channel_index)
+            .is_some_and(|channel| {
+                channel.role == oximesh_proto::meshtastic::Channel_::Role::Primary
+            });
+        if position.time > 0 && primary && !state::state_is_fixed_position() {
+            state::set_wall_clock(state::ClockQuality::Ntp, position.time, false);
+        }
         state::set_last_position(position);
     }
     logln!(
@@ -4469,10 +4716,15 @@ fn reply_prefix(signature: &oximesh_nexus::context::RequestSignature) -> oximesh
     }
 }
 
-fn signature_allowed(signature: SignatureState) -> bool {
+/// `aead`: the packet came on an AEAD channel, whose tag authenticates
+/// every packet, so Strict does not apply there (C++
+/// `checkXeddsaReceivePolicy`).
+fn signature_allowed(signature: SignatureState, aead: bool) -> bool {
     match signature {
         SignatureState::Verified => true,
-        SignatureState::Absent | SignatureState::Unverified => state::signature_policy() != 2,
+        SignatureState::Absent | SignatureState::Unverified => {
+            aead || state::signature_policy() != 2
+        }
         // C++ `checkXeddsaReceivePolicy`: a signature that fails against the
         // sender's key drops the packet in every policy (review ND-10).
         SignatureState::Invalid | SignatureState::Malformed => false,
@@ -4603,6 +4855,9 @@ fn seal_frame(
     match peer {
         Some((identity, peer)) => {
             header.channel = oximesh_mesh::ChannelHash::from_u8(0);
+            if header.from.as_u32() == state::our_num() {
+                crate::mqtt::note_own_pki(header.id.as_u32());
+            }
             encode_frame_pki(header, data, identity, peer, state::random_u32(), frame)
         }
         None => encode_frame(header, data, key, frame),
@@ -4642,7 +4897,7 @@ fn send_data_on(
     if !crate::MESHTASTIC {
         return Ok(());
     }
-    if let Some(rule) = crate::firewall::egress_drop(header, data) {
+    if let Some(rule) = crate::firewall::egress_drop(header, data, key) {
         logln!(
             "egress: Nexus out-drop {rule} stopped port {}",
             data.portnum.0
@@ -4688,6 +4943,9 @@ fn send_data_on(
             priority,
             radio: Some((link, power_dbm)),
         }) => queue.push_on(&frame[..len], priority, link, power_dbm),
+    }
+    if header.from.as_u32() == state::our_num() {
+        queue.track_ack(header);
     }
     Ok(())
 }
@@ -4863,11 +5121,7 @@ fn targets_us(target: &oximesh_nexus::Target<'_>) -> bool {
 }
 
 /// Handles a Nexus text command from the air, as C++ `handleReceived`:
-/// replay ring, then authorization (a Nexus channel is open unless
-/// REQ_SIG asks for a trusted signature; a DM needs ALLOW_DM and a trusted
-/// key), then the target. Rejections are answered unless SILENT_LOG is on
-/// or the command was for another node. Replies bypass the packet
-/// firewall because a Nexus channel is the operator's management path.
+/// the gates of [`mesh_command_gates`], then the command.
 fn handle_mesh_command(
     queue: &mut TxQueue,
     header: &PacketHeader,
@@ -4876,21 +5130,97 @@ fn handle_mesh_command(
     reply_key: &oximesh_crypto::ChannelKey,
     auth: &CommandAuth,
 ) -> Result<(), oximesh_radio::RadioError> {
-    use core::fmt::Write as _;
-
-    use oximesh_nexus::security::bit;
-    use oximesh_nexus::Target;
-
-    if header.from.as_u32() == state::our_num() {
-        return Ok(());
-    }
     let Some(text) = core::str::from_utf8(data.payload.as_slice()).ok() else {
         return Ok(());
     };
     let Some(invocation) = oximesh_nexus::invocation::parse(text) else {
         return Ok(());
     };
+    if let Some(signature) = mesh_command_gates(
+        queue,
+        header,
+        data,
+        &invocation,
+        channel_index,
+        reply_key,
+        auth,
+    )? {
+        run_mesh_invocation(
+            queue,
+            header,
+            text,
+            &invocation,
+            channel_index,
+            reply_key,
+            signature,
+        )?;
+    }
+    Ok(())
+}
 
+/// The C++ emoji triggers on a Nexus channel: 🐱/🙂 run `/nexus RSSI`,
+/// 🤖 answers with the hops as a reaction. They pass every `/nexus` gate
+/// first, as that broadcast command would: REQ_SIG, the replay ring, the
+/// MQTT gate and the broadcast rate limit (review H-03, Jenny, 2026-12-22).
+fn nexus_emoji(
+    queue: &mut TxQueue,
+    header: &PacketHeader,
+    data: &Data,
+    index: usize,
+    reply_key: &oximesh_crypto::ChannelKey,
+    signature: SignatureState,
+) -> Result<(), oximesh_radio::RadioError> {
+    const RSSI: &str = "/nexus RSSI";
+    let text = data.payload.as_slice();
+    let rssi = text.starts_with("🐱".as_bytes()) || text.starts_with("🙂".as_bytes());
+    if !rssi && !text.starts_with("🤖".as_bytes()) {
+        return Ok(());
+    }
+    let Some(invocation) = oximesh_nexus::invocation::parse(RSSI) else {
+        return Ok(());
+    };
+    let auth = CommandAuth {
+        nexus_channel: true,
+        signature,
+        dm_key: None,
+    };
+    let Some(request) =
+        mesh_command_gates(queue, header, data, &invocation, index, reply_key, &auth)?
+    else {
+        return Ok(());
+    };
+    if rssi {
+        run_mesh_invocation(queue, header, RSSI, &invocation, index, reply_key, request)
+    } else {
+        crate::nexus::ping::hop_reaction(header, index as u8);
+        Ok(())
+    }
+}
+
+/// The gates of C++ `handleReceived` for a command from the air: replay
+/// ring, then authorization (a Nexus channel is open unless REQ_SIG asks
+/// for a trusted signature; a DM needs ALLOW_DM and a trusted key), then
+/// the target and the broadcast rate limit. Rejections are answered unless
+/// SILENT_LOG is on or the command was for another node. Replies bypass
+/// the packet firewall because a Nexus channel is the operator's
+/// management path. The request's signature facts when it may run.
+fn mesh_command_gates(
+    queue: &mut TxQueue,
+    header: &PacketHeader,
+    data: &Data,
+    invocation: &oximesh_nexus::Invocation<'_>,
+    channel_index: usize,
+    reply_key: &oximesh_crypto::ChannelKey,
+    auth: &CommandAuth,
+) -> Result<Option<oximesh_nexus::context::RequestSignature>, oximesh_radio::RadioError> {
+    use core::fmt::Write as _;
+
+    use oximesh_nexus::security::bit;
+    use oximesh_nexus::Target;
+
+    if header.from.as_u32() == state::our_num() {
+        return Ok(None);
+    }
     let dm = header.to == NodeNum::from_u32(state::our_num());
     let targeted = matches!(
         invocation.target,
@@ -4905,11 +5235,11 @@ fn handle_mesh_command(
             header.from.as_u32()
         );
         if silent || elsewhere {
-            return Ok(());
+            return Ok(None);
         }
         let mut reply = heapless::String::<200>::new();
         let _ = write!(reply, "OM SECURITY: rejected — {reason}");
-        send_mesh_text(queue, header, reply_key, &reply, reply_delay_ms(header))
+        send_mesh_text(queue, header, reply_key, &reply, reply_delay_ms(header)).map(|()| None)
     };
 
     if mask & bit::BYPASS_RP == 0 && crate::nexus::security::replayed(header.id.as_u32()) {
@@ -4921,7 +5251,9 @@ fn handle_mesh_command(
     let trusted = crate::nexus::security::trusted_signer(header, data);
     // OxiMesh (review NP-02; C++ has no such gate): anyone who can publish
     // to the broker could inject a command as plaintext downlink, so a
-    // command that came through MQTT needs a trusted signature.
+    // command that came through MQTT needs a trusted signature, or a PKI DM
+    // from a trusted admin key, which a broker cannot forge (Jenny,
+    // 2026-12-20; review M-06).
     let via_mqtt = rx_from_mqtt() || header.via_mqtt;
     let refused = if auth.nexus_channel {
         (mask & bit::REQUIRE_SIG != 0 && trusted.is_none())
@@ -4934,10 +5266,13 @@ fn handle_mesh_command(
     } else if dm {
         Some("DM not authorized (ALLOW_DM=OFF)")
     } else {
-        return Ok(());
+        return Ok(None);
     };
+    // Not refused above and PKI: the DM came from a trusted admin key.
+    let pki_admin = auth.dm_key.is_some();
     let refused = refused.or_else(|| {
-        (via_mqtt && trusted.is_none()).then_some("came via MQTT without a trusted signature")
+        (via_mqtt && trusted.is_none() && !pki_admin)
+            .then_some("came via MQTT without a trusted signature")
     });
     if let Some(reason) = refused {
         return reject(queue, reason);
@@ -4952,24 +5287,16 @@ fn handle_mesh_command(
                 send_mesh_text(queue, header, reply_key, warning, delay)?;
                 queue_mesh_reply_to_phone(header, channel_index as u8, warning);
             }
-            return Ok(());
+            return Ok(None);
         }
-        _ if elsewhere => return Ok(()),
+        _ if elsewhere => return Ok(None),
         _ => {}
     }
 
     if broadcast_rate_limited(&invocation.target) {
-        return Ok(());
+        return Ok(None);
     }
-    run_mesh_invocation(
-        queue,
-        header,
-        text,
-        &invocation,
-        channel_index,
-        reply_key,
-        request_signature(data, auth.signature, trusted),
-    )
+    Ok(Some(request_signature(data, auth.signature, trusted)))
 }
 
 /// C++ rate-limits broadcast (and group) commands, not targeted ones: one
@@ -5110,6 +5437,7 @@ fn run_mesh_invocation(
         from: header.from.as_u32(),
         channel: channel_index as u8,
         to_us: header.to == NodeNum::from_u32(state::our_num()),
+        redirected_to_us: None,
         origin: oximesh_nexus::Origin::Mesh,
         route: crate::nexus::deferred::Route::Mesh(crate::nexus::deferred::MeshRoute {
             header: *header,
@@ -5308,6 +5636,7 @@ fn send_mesh_text(
         delay_ms,
         relay::priority::HIGH,
     );
+    queue.track_ack(&reply_header);
     logln!(
         "nexus: tx reply to 0x{:08X} ch=0x{:02X} len={} delay={}ms",
         to.as_u32(),
@@ -5386,6 +5715,7 @@ mod tests {
             frequency_hz: 869_618_000,
             spreading_factor: Some(9),
             detector: 2,
+            no_crc: false,
         });
         let packet = super::phone_packet(
             &header,
@@ -5442,6 +5772,7 @@ mod tests {
             frequency_hz: 872_000_000,
             spreading_factor: None,
             detector: 0,
+            no_crc: false,
         };
         let frame = [0u8; 20];
         assert_eq!(
@@ -5471,6 +5802,7 @@ mod tests {
             frequency_hz: 869_618_000,
             spreading_factor: Some(9),
             detector: 2,
+            no_crc: false,
         };
         super::note_rx_tier(&info);
         let (sf, detector) = critical_section::with(|cs| super::RX_TIER.borrow(cs).get());
@@ -5522,6 +5854,35 @@ mod tests {
         let bitfield = ours.bitfield().copied().expect("C++ receivers need it");
         assert_ne!(bitfield & super::BITFIELD_WANT_RESPONSE, 0);
         assert!(seal(0x1234).bitfield().is_none());
+    }
+
+    #[test]
+    fn a_nexus_dm_reply_is_retried_once_it_leaves_the_queue() {
+        use oximesh_mesh::{NodeNum, PacketHeader, PacketId};
+        let key = crate::state::channel_key();
+        let request = PacketHeader {
+            from: NodeNum::from_u32(0x1234_5678),
+            to: NodeNum::from_u32(crate::state::our_num()),
+            id: PacketId::from_u32(77),
+            ..PacketHeader::default()
+        };
+        let mut queue = TxQueue::new();
+        let mut pending = super::PendingAcks::new();
+        super::send_mesh_text(&mut queue, &request, &key, "OM: ok", 0).unwrap();
+        let tracked = |pending: &super::PendingAcks| {
+            pending
+                .entries
+                .iter()
+                .flatten()
+                .any(|entry| entry.to == 0x1234_5678)
+        };
+        assert!(!tracked(&pending), "not before it is sent");
+        let queued = queue.pop_front().expect("the reply is queued");
+        super::track_sent(&queued, &mut pending);
+        assert!(
+            tracked(&pending),
+            "a DM reply wants an ACK and gets retries"
+        );
     }
 
     /// Frames queued after the phone sends `text` as a broadcast.
@@ -5595,6 +5956,126 @@ mod tests {
         );
     }
 
+    /// Frames queued (and whether a 🤖 reaction is pending) after an emoji
+    /// trigger with packet id `id` arrives on a Nexus channel.
+    fn emoji_answers(text: &str, id: u32, via_mqtt: bool) -> (usize, bool) {
+        use oximesh_mesh::{NodeNum, PacketHeader, PacketId};
+        use oximesh_proto::meshtastic::{Data, PortNum};
+        let header = PacketHeader {
+            from: NodeNum::from_u32(0x1234_5678),
+            to: NodeNum::BROADCAST,
+            id: PacketId::from_u32(id),
+            via_mqtt,
+            ..PacketHeader::default()
+        };
+        let mut data = Data::default();
+        data.set_portnum(PortNum::TextMessageApp);
+        data.set_payload(heapless::Vec::from_slice(text.as_bytes()).unwrap());
+        let mut queue = TxQueue::new();
+        let key = crate::state::channel_key();
+        crate::nexus::ping::take_pending_reply();
+        super::nexus_emoji(
+            &mut queue,
+            &header,
+            &data,
+            0,
+            &key,
+            super::SignatureState::Absent,
+        )
+        .unwrap();
+        (queue.len(), crate::nexus::ping::take_pending_reply())
+    }
+
+    fn set_security_mask(mask: u32) {
+        use oximesh_store::nexus_vault::fields;
+        crate::state::with_nexus_vault(|vault| vault.set_u32(fields::NEXUS_SECURITY_BITMASK, mask));
+    }
+
+    /// Review H-03 (Jenny, 2026-12-22): the emoji triggers pass the same
+    /// gates as a `/nexus` command. SILENT_LOG keeps the refusals quiet, so
+    /// a refused trigger queues nothing.
+    #[test]
+    fn emoji_triggers_pass_the_nexus_gates() {
+        use oximesh_nexus::security::bit;
+        let _lock = crate::state::node_test_lock();
+        super::NEXUS_LAST_BROADCAST_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+        set_security_mask(bit::SILENT_LOG);
+        // Open channel: 🐱 answers with RSSI, 🤖 with a reaction.
+        assert_eq!(emoji_answers("🐱", 0xE000_0001, false), (1, false));
+        assert_eq!(emoji_answers("🤖", 0xE000_0002, false), (0, true));
+        // A replayed id is ignored.
+        assert_eq!(emoji_answers("🙂", 0xE000_0001, false), (0, false));
+        // Through MQTT without a trusted signature: refused, as /nexus.
+        assert_eq!(emoji_answers("🐱", 0xE000_0003, true), (0, false));
+        assert_eq!(emoji_answers("🤖", 0xE000_0004, true), (0, false));
+        // REQ_SIG: an unsigned trigger gets no answer.
+        set_security_mask(bit::SILENT_LOG | bit::REQUIRE_SIG);
+        assert_eq!(emoji_answers("🐱", 0xE000_0005, false), (0, false));
+        assert_eq!(emoji_answers("🤖", 0xE000_0006, false), (0, false));
+        // Without SILENT_LOG the refusal is answered like a command's.
+        set_security_mask(bit::REQUIRE_SIG);
+        assert_eq!(emoji_answers("🐱", 0xE000_0007, false), (1, false));
+        // The 5 s broadcast limit: the host clock reads 0, so a command
+        // 100 ms "ago" is just before it.
+        set_security_mask(bit::SILENT_LOG);
+        super::NEXUS_LAST_BROADCAST_MS.store(
+            0u32.wrapping_sub(100),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        assert_eq!(emoji_answers("🐱", 0xE000_0008, false), (0, false));
+        assert_eq!(emoji_answers("🤖", 0xE000_0009, false), (0, false));
+        super::NEXUS_LAST_BROADCAST_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+        set_security_mask(0);
+    }
+
+    /// An IP frame over 255 bytes goes out on FLRC only: LoRa can't carry it.
+    #[cfg(all(feature = "ip-modem", feature = "long-frames"))]
+    #[test]
+    fn long_ip_frames_go_on_flrc_only() {
+        let lora = crate::state::link_config();
+        let flrc = crate::flrc::link(
+            &lora,
+            &crate::flrc::Setting {
+                bitrate_kbps: 1300,
+                cr: 2,
+                bt: 2,
+                preamble_bits: 32,
+            },
+        );
+        let mut queue = TxQueue::new();
+        assert!(!queue.push_ip(&[0x40; 300], lora));
+        assert!(queue.push_ip(&[0x40; 255], lora));
+        assert!(queue.push_ip(&[0x40; 300], flrc));
+        assert!(queue.push_ip(&[0x40; 510], flrc));
+        assert_eq!(queue.ip_waiting(), 3);
+        assert_eq!(crate::ip_modem::MTU, 505);
+    }
+
+    /// Before an IP frame the FLRC receiver listens one frame of its size,
+    /// before anything else two of the largest.
+    #[cfg(all(feature = "ip-modem", feature = "long-frames"))]
+    #[test]
+    fn ip_frames_listen_one_frame_of_their_size() {
+        use oximesh_mesh::relay;
+        let flrc = crate::flrc::link(
+            &crate::state::link_config(),
+            &crate::flrc::Setting {
+                bitrate_kbps: 1300,
+                cr: 2,
+                bt: 2,
+                preamble_bits: 32,
+            },
+        );
+        let mut queue = TxQueue::new();
+        assert!(queue.push_ip(&[0x40; 510], flrc));
+        let largest = crate::flrc::packet_time_ms(510, &flrc);
+        assert_eq!(super::flrc_listen_ms(queue.front(), &flrc), largest);
+        let mut other = TxQueue::new();
+        other.push(&[1, 2, 3], TxSource::Local, relay::priority::DEFAULT);
+        assert_eq!(super::flrc_listen_ms(other.front(), &flrc), 2 * largest);
+        assert_eq!(super::flrc_listen_ms(None, &flrc), 2 * largest);
+    }
+
     #[test]
     fn priority_frames_are_inserted_ahead_of_normal_traffic() {
         use oximesh_mesh::relay;
@@ -5639,6 +6120,58 @@ mod tests {
         assert!(!queue.cancel_lower_hop(3, 30, 2));
         assert!(queue.cancel_lower_hop(3, 30, 3));
         assert_eq!(queue.len(), 1);
+    }
+
+    #[test]
+    fn a_text_relay_survives_its_first_duplicate() {
+        use oximesh_mesh::relay::priority;
+        let mut queue = TxQueue::new();
+        let relay = TxSource::Relay { snr_q4: 0, sf: 0 };
+        queue.push(&relay_frame(1, 10, 2), relay, priority::HIGH);
+        assert!(!queue.note_dupe(1, 10, 2));
+        assert!(queue.note_dupe(1, 10, 2));
+        assert!(!queue.note_dupe(9, 9, 1));
+    }
+
+    #[test]
+    fn a_full_queue_gives_up_overdue_late_relays_first() {
+        use oximesh_mesh::relay::priority;
+        let relay = TxSource::Relay { snr_q4: 0, sf: 0 };
+        let mut queue = TxQueue::new();
+        for id in 1..=super::TX_QUEUE_SLOTS as u32 {
+            queue.push(&relay_frame(1, id, 2), relay, priority::DEFAULT);
+        }
+        // Due now, and due later.
+        queue.move_to_late_window(1, 2, |_| 0);
+        queue.move_to_late_window(1, 3, |_| 60_000);
+        // Even a frame of the lowest priority goes before an overdue one.
+        queue.push(&relay_frame(2, 100, 2), relay, 1);
+        assert!(!queue.contains(1, 2) && queue.contains(2, 100));
+        // A late one that is not due yet only makes room for a higher
+        // priority, and before any other frame does.
+        queue.push(&relay_frame(2, 101, 2), relay, priority::DEFAULT);
+        assert!(queue.contains(1, 3));
+        queue.push(&relay_frame(2, 102, 2), relay, priority::HIGH);
+        assert!(!queue.contains(1, 3) && queue.contains(2, 102));
+    }
+
+    #[test]
+    fn a_repeated_request_gets_the_answer_of_the_first() {
+        use oximesh_proto::meshtastic::Routing_::Error;
+        let mut pending = super::PendingAcks::new();
+        assert_eq!(pending.outcome(1, 5), Error::None);
+        pending.note_outcome(1, 5, Some(Error::NotAuthorized));
+        assert_eq!(pending.outcome(1, 5), Error::NotAuthorized);
+        assert_eq!(pending.outcome(2, 5), Error::None);
+        for id in 10..17 {
+            pending.note_outcome(1, id, Some(Error::NotAuthorized));
+        }
+        assert_eq!(pending.outcome(1, 5), Error::NotAuthorized);
+        pending.note_outcome(1, 17, Some(Error::NotAuthorized));
+        assert_eq!(pending.outcome(1, 5), Error::None);
+        // Accepted later: the old refusal is forgotten.
+        pending.note_outcome(1, 17, None);
+        assert_eq!(pending.outcome(1, 17), Error::None);
     }
 
     #[test]

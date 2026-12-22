@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! C++ `NodeDB::installRoleDefaults`: the settings a role brings with it,
 //! applied when the role changes (C++ `handleSetConfig`, `SETROLE`).
 

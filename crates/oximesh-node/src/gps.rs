@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Minimal NMEA 0183 position parser.
 //!
 //! The firmware feeds raw GPS bytes through [`Parser::push`]. A complete and
@@ -263,20 +265,26 @@ impl Parser {
             .unwrap_or(0.0);
         let altitude = fields
             .next()
-            .and_then(|value| oximesh_nexus::args::parse_decimal(value).map(|v| v as f32))
-            .unwrap_or(0.0);
+            .and_then(|value| oximesh_nexus::args::parse_decimal(value).map(|v| v as f32));
 
         self.status.total_used = sats.min(255) as u8;
         self.status.hdop_centi = (hdop * 100.0 + 0.5) as u16;
         self.fix
             .set_latitude_i(apply_hemisphere(lat, lat_dir))
             .set_longitude_i(apply_hemisphere(lon, lon_dir))
-            .set_altitude(round_i32(f64::from(altitude)))
             .set_location_source(Position_::LocSource::LocExternal)
-            .set_altitude_source(Position_::AltSource::AltExternal)
             .set_fix_quality(quality)
             .set_sats_in_view(sats)
             .set_HDOP(u32::from(self.status.hdop_centi));
+        // A fix without an altitude is not one at 0 m.
+        if let Some(altitude) = altitude {
+            self.fix
+                .set_altitude(round_i32(f64::from(altitude)))
+                .set_altitude_source(Position_::AltSource::AltExternal);
+        } else {
+            self.fix.clear_altitude();
+            self.fix.set_altitude_source(Position_::AltSource::AltUnset);
+        }
         self.valid = true;
         true
     }
@@ -422,6 +430,22 @@ mod tests {
         assert_eq!(position.sats_in_view, 8);
         assert_eq!(position.fix_quality, 1);
         assert_eq!(position.HDOP, 90);
+    }
+
+    #[test]
+    fn a_fix_without_altitude_has_none() {
+        let mut parser = Parser::new();
+        let mut position = |altitude: &str| {
+            let body =
+                std::format!("GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,{altitude},M,46.9,M,,");
+            let checksum = body.bytes().fold(0, |sum, byte| sum ^ byte);
+            feed(&mut parser, &std::format!("${body}*{checksum:02X}")).expect("fix")
+        };
+        assert_eq!(position("0.0").altitude(), Some(&0));
+        assert_eq!(position("").altitude(), None);
+        assert_eq!(crate::position::lite_altitude(&position("0.0")), 1);
+        assert_eq!(crate::position::lite_altitude(&position("")), 0);
+        assert_eq!(crate::position::lite_altitude(&position("-3.0")), -3);
     }
 
     #[test]

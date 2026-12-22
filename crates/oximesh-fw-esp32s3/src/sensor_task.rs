@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Optional I2C sensor polling for the V3 board.
 //!
 //! The display and sensors share one blocking bus through a critical-section

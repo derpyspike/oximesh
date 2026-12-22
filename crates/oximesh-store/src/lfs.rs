@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Verified writes on LittleFS.
 //!
 //! LittleFS is copy-on-write: replacing a file writes the new data first and
@@ -102,10 +104,13 @@ impl BlockDevice for SliceDevice<'_> {
     }
 
     fn read(&self, block: u32, off: usize, out: &mut [u8]) -> littlefs_rust::Result<()> {
-        let start = block as usize * self.config.block_size + off;
+        let start = (block as usize)
+            .checked_mul(self.config.block_size)
+            .and_then(|start| start.checked_add(off))
+            .ok_or(Error::OutOfBounds)?;
         let bytes = self
             .bytes
-            .get(start..start + out.len())
+            .get(start..start.checked_add(out.len()).ok_or(Error::OutOfBounds)?)
             .ok_or(Error::OutOfBounds)?;
         out.copy_from_slice(bytes);
         Ok(())

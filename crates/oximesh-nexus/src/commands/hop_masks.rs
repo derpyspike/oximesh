@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `HOPMASK`, `CH-HOPMASK`/`CHM` and `PORT-HOPMASK`/`PHM`, with the C++
 //! texts. They change the vault in RAM; `SAVE` persists them. The masks
 //! themselves are applied in [`crate::hop_masks`].
@@ -21,7 +23,7 @@ const REPLY_MAX: usize = 199;
 /// `HOPMASK`.
 pub const HOPMASK: CommandSpec = CommandSpec {
     names: &["HOPMASK"],
-    usage: "HOPMASK [<start> <limit>|OFF]",
+    usage: help_text!("HOPMASK [<start> <limit>|OFF]"),
     summary: help_text!("Hop start/limit for every packet this node sends"),
     category: Category::Routing,
     scope: Scope::Any,
@@ -31,7 +33,7 @@ pub const HOPMASK: CommandSpec = CommandSpec {
 /// `CH-HOPMASK` / `CHM`.
 pub const CHM: CommandSpec = CommandSpec {
     names: &["CH-HOPMASK", "CHM"],
-    usage: "CHM [<ch> <start> <limit>|<ch> OFF]",
+    usage: help_text!("CHM [<ch> <start> <limit>|<ch> OFF]"),
     summary: help_text!("Hop start/limit for packets this node sends on a channel"),
     category: Category::Routing,
     scope: Scope::Any,
@@ -41,7 +43,7 @@ pub const CHM: CommandSpec = CommandSpec {
 /// `PORT-HOPMASK` / `PHM`.
 pub const PHM: CommandSpec = CommandSpec {
     names: &["PORT-HOPMASK", "PHM"],
-    usage: "PHM [<NI|TL|PO|TR|TX> <start> <limit>|<port> OFF]",
+    usage: help_text!("PHM [<NI|TL|PO|TR|TX> <start> <limit>|<port> OFF]"),
     summary: help_text!("Hop start/limit for packets this node sends on a port"),
     category: Category::Routing,
     scope: Scope::Any,

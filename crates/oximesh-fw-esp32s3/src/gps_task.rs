@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! GPS UART reader for boards with a serial NMEA receiver, as on nRF52.
 //!
 //! The board code owns the UART and the receiver's enable/standby/reset
@@ -23,6 +25,13 @@ pub async fn run(mut rx: UartRx<'static, Async>) {
                         // Switched off (gps_mode): a receiver without a
                         // power line keeps talking, its fixes are dropped.
                         if state::gps_on() {
+                            if position.time > 0 {
+                                state::set_wall_clock(
+                                    state::ClockQuality::Gps,
+                                    position.time,
+                                    false,
+                                );
+                            }
                             state::set_last_position(position);
                         }
                     }

@@ -32,3 +32,6 @@ __pycache__/
 # Build output of the vendored crates (built on their own, outside the workspace).
 vendor/*/target/
 /dist/
+
+# Stray cargo target dirs from test runs
+/vendor/relvar/

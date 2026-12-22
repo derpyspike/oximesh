@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Wait for an OxiMesh USB serial port and capture raw CDC output.
 #
 # The boot-trace firmware writes plain text over CDC, so `cat` is the useful

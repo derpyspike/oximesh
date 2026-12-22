@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Helpers for the module payloads carried in `Data.payload`.
 //!
 //! The radio frame codec only knows about the encrypted `Data` envelope. This

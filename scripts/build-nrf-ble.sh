@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Build an nRF52 firmware with a BLE stack that needs bindgen (libclang and
 # the ARM newlib headers). All arguments are passed to `cargo xtask build`.
 #
@@ -8,9 +10,8 @@
 #     -c scripts/build-nrf-ble.sh --board seeed-wio-tracker-l1 --release \
 #     --features ble-s140,crash-capture,boot-delay,module-position-gps,module-external-notification
 #
-# `ble-s140` uses the S140 SoftDevice the bootloader already installed. The
-# `ble` feature is the nrf-sdc/MPSL (SoftDevice Controller) path; it does not
-# work with the stock S140 bootloader, see docs/nrf52-s140-bringup.md.
+# `ble-s140` uses the S140 SoftDevice the bootloader already installed (the
+# nrf-sdc/MPSL path was removed, see docs/nrf52-s140-bringup.md).
 set -euo pipefail
 
 if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then

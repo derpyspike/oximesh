@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Token-bucket rate limits, as C++ Nexus `checkRateLimit`.
 //!
 //! A limit is in packets per hour, and a bucket holds at most one hour's

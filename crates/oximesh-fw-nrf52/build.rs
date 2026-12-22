@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Board code and linker setup for the nRF52840 firmware binary.
 //!
 //! The host workspace builds this crate as a library, so the script only emits

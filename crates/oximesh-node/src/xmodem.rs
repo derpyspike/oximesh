@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! XModem file transfer with the phone app, as C++ `XModemAdapter`
 //! (`xmodem.cpp`): the app reads a file from the node or writes one to it,
 //! 128 bytes per `XModem` packet, each with its CRC-16. Packet 0 carries
@@ -96,9 +98,14 @@ impl Transfer {
                 self.receiving = false;
                 Some(control(Control::Ack))
             }
+            // C++ removes the named file on any CAN, also one just read or
+            // already complete; only an unfinished upload goes here.
             Control::Can => {
-                files.remove(&self.filename);
+                if self.receiving {
+                    files.remove(&self.filename);
+                }
                 self.receiving = false;
+                self.transmitting = false;
                 Some(control(Control::Ack))
             }
             Control::Ack if self.transmitting => {
@@ -165,7 +172,13 @@ impl Transfer {
         }
         if self.receiving {
             if packet.seq == self.packetno && crc16_ccitt(&packet.buffer) == packet.crc16 {
-                files.append(&self.filename, &packet.buffer, false);
+                // C++ ACKs a failed write and the file ends up cut short;
+                // here the partial file goes and the app is told (CAN).
+                if !files.append(&self.filename, &packet.buffer, false) {
+                    files.remove(&self.filename);
+                    self.receiving = false;
+                    return Some(control(Control::Can));
+                }
                 self.accepted_wrapped_seq0 = packet.seq == 0;
                 self.packetno = self.packetno.wrapping_add(1);
                 return Some(control(Control::Ack));
@@ -201,7 +214,7 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct MemFiles(BTreeMap<String, Vec<u8>>);
+    struct MemFiles(BTreeMap<String, Vec<u8>>, bool);
 
     impl Files for MemFiles {
         fn visit(&mut self, visit: &mut dyn FnMut(&str, u32)) {
@@ -235,6 +248,10 @@ mod tests {
             Some(len)
         }
         fn append(&mut self, path: &str, data: &[u8], create: bool) -> bool {
+            // `.1`: the flash is full.
+            if self.1 && !data.is_empty() {
+                return false;
+            }
             let file = self.0.entry(path.into()).or_default();
             if create {
                 file.clear();
@@ -319,5 +336,24 @@ mod tests {
         transfer.handle(&packet(Control::Soh, 0, b"/part"), &mut files);
         transfer.handle(&packet(Control::Can, 0, &[]), &mut files);
         assert!(!files.0.contains_key("/part"));
+    }
+
+    #[test]
+    fn can_keeps_finished_and_read_files_and_a_failed_write_is_refused() {
+        let mut files = MemFiles::default();
+        files.0.insert("/keep".into(), b"precious".to_vec());
+        let mut transfer = Transfer::default();
+        // A CAN after reading a file, and a stray one, delete nothing.
+        transfer.handle(&packet(Control::Stx, 0, b"/keep"), &mut files);
+        transfer.handle(&packet(Control::Can, 0, &[]), &mut files);
+        transfer.handle(&packet(Control::Can, 0, &[]), &mut files);
+        assert_eq!(files.0["/keep"], b"precious");
+        // A full flash: the block is refused with CAN, the stub goes.
+        files.1 = true;
+        let start = transfer.handle(&packet(Control::Soh, 0, b"/big"), &mut files);
+        assert_eq!(start.unwrap().control, Control::Ack);
+        let block = transfer.handle(&packet(Control::Soh, 1, &[7; 128]), &mut files);
+        assert_eq!(block.unwrap().control, Control::Can);
+        assert!(!files.0.contains_key("/big"));
     }
 }

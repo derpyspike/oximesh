@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Board code generation, shared by the firmware build scripts.
 //!
 //! `boards/<family>/<name>/board.toml` is the single source for a board's
@@ -559,6 +561,12 @@ pub fn generate(boards_dir: &Path, family: Family, board: &str, out: &Path) {
     fs::write(out.join("board.rs"), code).expect("write board.rs");
 
     let mut numbers: Vec<u8> = pins.iter().filter_map(|pin| pin.number).collect();
+    // Octal PSRAM also takes GPIO 33-37 on the ESP32-S3 (review H-25):
+    // driving one from Nexus GPIO would break the PSRAM the node table
+    // lives in.
+    if manifest.get("psram_mode").and_then(Value::as_str) == Some("octal") {
+        numbers.extend(33..=37);
+    }
     numbers.sort_unstable();
     numbers.dedup();
     fs::write(

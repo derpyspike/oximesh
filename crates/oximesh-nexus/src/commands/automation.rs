@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Automation with the C++ texts: `ALIAS`, `MACRO`/`MR`, `GROUP` and
 //! `CRON`, kept in the vault (RAM until `SAVE`).
 //!
@@ -216,6 +218,18 @@ fn macro_entry(vault: &NexusVault, slot: usize) -> (String<12>, String<128>) {
     )
 }
 
+/// The stored text of macro `name`, if there is one.
+pub(crate) fn macro_text(context: &mut dyn NexusContext, name: &str) -> Option<String<128>> {
+    let mut text = None;
+    context.with_vault(&mut |vault| {
+        text = (0..4)
+            .map(|slot| macro_entry(vault, slot))
+            .find(|(stored, _)| !stored.is_empty() && stored.eq_ignore_ascii_case(name))
+            .map(|(_, command)| command);
+    });
+    text
+}
+
 fn set_macro_name(vault: &mut NexusVault, slot: usize, name: &str, command: Option<&str>) {
     let mut all = [0u8; 560];
     all.copy_from_slice(vault.bytes(fields::MACROS));
@@ -244,6 +258,14 @@ fn macro_command(
         let command = rest[name.len()..].trim_start_matches(' ');
         if name.is_empty() || name.len() > 11 || command.is_empty() || command.len() > 127 {
             write!(out, "OM: Usage: MACRO SET <name> <cmd>")?;
+            return Ok(());
+        }
+        // A CRON job or VOLT rule may run the macro later as the node
+        // itself: the same check as for a stored job (review C-02).
+        if let Some(reason) =
+            CommandTable::new(crate::commands::COMMANDS).refuse_stored(command, invocation, context)
+        {
+            write!(out, "OM MACRO: {reason}")?;
             return Ok(());
         }
         let mut stored = false;
@@ -371,12 +393,15 @@ fn group(
             write!(out, "OM: Usage GROUP ADD <name>")?;
             return Ok(());
         }
+        // Compared as stored (8 bytes), so a longer name is not added twice
+        // (review M-15).
+        let stored = &name[..floor_char_boundary(name, 8)];
         let mut existing = None;
         let mut added = None;
         context.with_vault(&mut |vault| {
             existing = (0..4).find(|&slot| {
                 let group = group_name(vault, slot);
-                !group.is_empty() && group.len() == name.len() && group.eq_ignore_ascii_case(name)
+                !group.is_empty() && group.eq_ignore_ascii_case(stored)
             });
             if existing.is_none() {
                 added = (0..4).find(|&slot| group_name(vault, slot).is_empty());
@@ -388,16 +413,20 @@ fn group(
         if let Some(slot) = existing {
             write!(out, "OM: Group '{name}' already in slot {slot}")?;
         } else if let Some(slot) = added {
-            let stored = &name[..floor_char_boundary(name, 8)];
             write!(out, "OM: Group '{stored}' ADDED to slot {slot}")?;
         } else {
             write!(out, "OM: Group slots full (max 4)")?;
         }
     } else if starts("REM ") {
         let name = p[4..].trim_start_matches(' ');
+        // Never an empty slot, and a long name as ADD stored it (review M-15).
+        let stored = &name[..floor_char_boundary(name, 8)];
         let mut found = None;
         context.with_vault(&mut |vault| {
-            found = (0..4).find(|&slot| group_name(vault, slot).eq_ignore_ascii_case(name));
+            found = (0..4).find(|&slot| {
+                let group = group_name(vault, slot);
+                !group.is_empty() && group.eq_ignore_ascii_case(stored)
+            });
             if let Some(slot) = found {
                 set_group_name(vault, slot, "");
             }
@@ -563,7 +592,13 @@ fn cron(
                     active: true,
                     mode,
                     value,
-                    last_run: if mode == 0 { uptime } else { wall },
+                    // SCH: a time still ahead today runs today; C++ set
+                    // the last run to now, which skipped it (review H-21.3).
+                    last_run: match mode {
+                        0 => uptime,
+                        1 if wall % 86_400 < value => 0,
+                        _ => wall,
+                    },
                     command: String::try_from(command).unwrap_or_default(),
                 };
                 set_cron_job(vault, slot, &job);
@@ -735,6 +770,15 @@ mod tests {
             run(&mut context, "/nexus-local GROUP").0,
             "OM Groups: [roofnode] [] [] []"
         );
+        // A name longer than 8 bytes, as stored (M-15).
+        assert_eq!(
+            run(&mut context, "/nexus-local GROUP ADD roofnodes").0,
+            "OM: Group 'roofnodes' already in slot 0"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local GROUP REM roofnodes").0,
+            "OM: Group slot 0 REMOVED"
+        );
         assert_eq!(
             run(&mut context, "/nexus-local GROUP CLEAR").0,
             "OM: All groups CLEARED"
@@ -778,5 +822,18 @@ mod tests {
             run(&mut context, "/nexus-local CRON ADD PER 10 X").0,
             "OM: CRON expects PER >=60, SCH HH:MM UTC, or future AT timestamp; command 1-63 bytes"
         );
+        // The test clock is 22:13:20 UTC: 23:00 still runs today, 07:30
+        // tomorrow (H-21.3).
+        run(&mut context, "/nexus-local CRON ADD SCH 23:00 UPTIME");
+        run(&mut context, "/nexus-local CRON ADD SCH 07:30 UPTIME");
+        let (late, early) = (cron_job(&context.vault, 0), cron_job(&context.vault, 1));
+        assert_eq!((late.value, late.last_run), (82_800, 0));
+        assert_eq!(early.last_run, 1_700_000_000);
+        assert!(daily_due(1_699_920_000 + 83_000, late.value, late.last_run));
+        assert!(!daily_due(
+            1_699_920_000 + 83_000,
+            early.value,
+            early.last_run
+        ));
     }
 }

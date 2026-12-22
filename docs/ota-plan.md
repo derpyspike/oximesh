@@ -154,8 +154,9 @@ Compression would shorten this; how much is not measured.
   (Semtech datasheet rev. 2.2, 18.4.2 `SetFlrcPacketParams`); above 256
   bytes the driver has to feed and drain the FIFO during the packet (FIFOs
   are 256 bytes by default). The mesh's FLRC frames went from the
-  SX1280's 127 bytes to 255 on 2026-12-19 (lora-phy passes lengths as a
-  byte); more needs FIFO streaming.
+  SX1280's 127 bytes to 255 and then to 511 on 2026-12-19, with FIFO
+  streaming in the LR2021 driver: every packet goes whole, so a chunk of
+  up to 510 bytes fits one frame.
 - The command for the manual fast setting, and where it is stored.
 - Whether a node may refuse to serve updates (airtime of a relay is its
   owner's).

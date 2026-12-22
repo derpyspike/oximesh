@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Messages, acknowledgements and rejections (APRS101 ch. 14), and status
 //! reports (ch. 16).
 //!

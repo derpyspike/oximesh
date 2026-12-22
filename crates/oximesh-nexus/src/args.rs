@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Small, allocation-free argument reader for command handlers.
 //!
 //! Commands are whitespace separated. The reader hands out borrowed tokens so

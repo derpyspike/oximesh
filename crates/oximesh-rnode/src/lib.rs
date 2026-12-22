@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! OxiRNode: an RNode (Reticulum LoRa modem) built into OxiMesh.
 //!
 //! Follows Mark Qvist's RNode_Firmware 1.85 as RNS 1.6.0 `RNodeInterface`

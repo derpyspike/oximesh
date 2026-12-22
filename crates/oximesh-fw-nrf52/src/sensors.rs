@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The sensor I2C bus of boards whose manifest has `[[i2c]] name =
 //! "sensors"` (the Mesh-Tracker X1): the DRV2605 vibration motor driver and
 //! the SPA06 temperature and barometric pressure sensor, as C++ Nexus runs

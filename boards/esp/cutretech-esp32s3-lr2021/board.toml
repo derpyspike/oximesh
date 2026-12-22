@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # CutreTech ESP32-S3 LR2021: the CutreTech board (XIAO ESP32-S3, 8 MB,
 # octal PSRAM) with a NiceRF LR2021 module instead of the E22.
 #

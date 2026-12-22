@@ -1,21 +1,23 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The command registry.
 //!
 //! Add a command by defining a [`CommandSpec`] in the matching domain module
 //! and adding one line here. This table is the only place that needs to know
 //! the complete command surface; it contains data, not dispatch logic.
 
-/// A command's `summary`, which only `HELP` prints: empty in an image
-/// without it.
+/// A command's `usage` or `summary`, which only `HELP` prints: nothing in an
+/// image without it.
 #[cfg(not(feature = "no-cmd-help"))]
 macro_rules! help_text {
-    ($text:literal) => {
+    ($text:expr) => {
         $text
     };
 }
 #[cfg(feature = "no-cmd-help")]
 macro_rules! help_text {
-    ($text:literal) => {
-        ""
+    ($text:expr) => {
+        ()
     };
 }
 
@@ -26,7 +28,7 @@ macro_rules! command {
         #[doc = concat!("`", $usage, "`.")]
         pub const $name: $crate::command::CommandSpec = $crate::command::CommandSpec {
             names: &[$($alias),+],
-            usage: $usage,
+            usage: help_text!($usage),
             summary: help_text!($summary),
             category: $crate::command::Category::$category,
             scope: $crate::command::Scope::Any,
@@ -37,7 +39,7 @@ macro_rules! command {
         #[doc = concat!("`", $usage, "`.")]
         pub const $name: $crate::command::CommandSpec = $crate::command::CommandSpec {
             names: &[$($alias),+],
-            usage: $usage,
+            usage: help_text!($usage),
             summary: help_text!($summary),
             category: $crate::command::Category::$category,
             scope: $crate::command::Scope::$scope,
@@ -63,6 +65,7 @@ pub mod g3;
 #[cfg(not(feature = "no-gpio"))]
 pub mod gpio;
 pub mod hardware;
+#[cfg(not(feature = "no-cmd-help"))]
 pub mod help;
 pub mod hop_masks;
 pub mod hopscale;
@@ -256,7 +259,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     radio::setters::SETLORA,
     radio::setters::PRESET,
     radio::setters::LORA_STATUS,
+    #[cfg(not(feature = "no-cmd-lna"))]
     radio::setters::LNA,
+    #[cfg(not(feature = "no-cmd-lna"))]
     radio::setters::SETLNA,
     channel_edit::ADDCH,
     channel_edit::DELCH,
@@ -423,20 +428,73 @@ mod tests {
     }
 
     fn mesh(line: &str, to_us: bool) -> std::string::String {
-        extern crate std;
-        let invocation = parse(line).unwrap();
         let mut context = TestContext {
             to_us,
             ..TestContext::default()
         };
+        run_as(&mut context, crate::command::Origin::Mesh, line)
+    }
+
+    fn run_as(
+        context: &mut TestContext,
+        origin: crate::command::Origin,
+        line: &str,
+    ) -> std::string::String {
+        extern crate std;
+        let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = CommandTable::new(COMMANDS).dispatch(
-            &invocation,
-            crate::command::Origin::Mesh,
-            &mut context,
-            &mut response,
-        );
+        let _ = CommandTable::new(COMMANDS).dispatch(&invocation, origin, context, &mut response);
         std::string::String::from(response.reply())
+    }
+
+    /// Review C-02: a broadcast `R DM` is still a broadcast.
+    #[test]
+    fn a_broadcast_redirect_does_not_make_a_targeted_request() {
+        let refused = mesh("/nexus R DM Uxie REBOOT", false);
+        assert!(refused.contains("not as a broadcast"), "{refused}");
+        let allowed = mesh("/nexus R DM Uxie REBOOT", true);
+        assert!(!allowed.contains("broadcast"), "{allowed}");
+    }
+
+    /// Review C-02: what a stored job wraps is checked too.
+    #[test]
+    fn stored_jobs_are_checked_through_tabs_wrappers_and_macros() {
+        for line in [
+            "/nexus CRON ADD PER 60 SETADSB\tON",
+            "/nexus CRON ADD PER 60 R CH 0 SETADSB ON",
+            "/nexus CRON ADD PER 60 UPTIME;SETADSB ON",
+            "/nexus MACRO SET x SETADSB ON",
+        ] {
+            let refused = mesh(line, false);
+            assert!(refused.contains("local only"), "{line}: {refused}");
+        }
+        let refused = mesh("/nexus CRON ADD PER 60 NOSUCHTHING", false);
+        assert!(refused.contains("unknown command"), "{refused}");
+        let refused = mesh("/nexus CRON ADD PER 60 CRON ADD PER 60 SETADSB ON", false);
+        assert!(refused.contains("cannot make jobs"), "{refused}");
+        let refused = mesh("/nexus CRON ADD PER 60 R CH 0 REBOOT", false);
+        assert!(refused.contains("targeted"), "{refused}");
+
+        // A macro the phone stored may hold anything; a mesh job may not run it.
+        let mut context = TestContext::default();
+        let local = run_as(
+            &mut context,
+            crate::command::Origin::Local,
+            "/nexus-local MACRO SET adsb SETADSB ON",
+        );
+        assert!(local.contains("stored"), "{local}");
+        let refused = run_as(
+            &mut context,
+            crate::command::Origin::Mesh,
+            "/nexus CRON ADD PER 60 MR adsb",
+        );
+        assert!(refused.contains("local only"), "{refused}");
+        let fine = run_as(
+            &mut context,
+            crate::command::Origin::Mesh,
+            "/nexus CRON ADD PER 60 UPTIME",
+        );
+        assert!(fine.contains("ADDED"), "{fine}");
     }
 
     /// Jenny 2026-12-05: REBOOT, SDS and FSFORMAT never run from a plain

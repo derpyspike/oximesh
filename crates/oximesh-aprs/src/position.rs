@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Position reports: uncompressed (APRS101 ch. 8) and compressed base91
 //! (ch. 9), decoding and building.
 //!

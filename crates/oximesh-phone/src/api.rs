@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The phone-side protobuf flow.
 //!
 //! `PhoneAPI` in the C++ firmware is a resumable state machine: after a
@@ -169,7 +171,7 @@ pub trait PhoneDataSource {
 
     /// Fills the metadata message. The default is a minimal V3 identity.
     fn fill_metadata(&mut self, out: &mut DeviceMetadata) {
-        out.set_firmware_version(heapless::String::try_from("2.8.2-Oxi").expect("version fits"));
+        out.set_firmware_version(heapless::String::try_from("2.8.3-Oxi").expect("version fits"));
         out.set_hw_model(oximesh_proto::meshtastic::HardwareModel::HeltecV3);
         out.set_role(Config_::DeviceConfig_::Role::Client);
     }
@@ -800,7 +802,7 @@ mod tests {
         }
 
         fn fill_metadata(&mut self, out: &mut DeviceMetadata) {
-            out.set_firmware_version(String::try_from("2.8.2-Oxi").unwrap())
+            out.set_firmware_version(String::try_from("2.8.3-Oxi").unwrap())
                 .set_hw_model(HardwareModel::HeltecV3)
                 .set_hasBluetooth(false);
         }

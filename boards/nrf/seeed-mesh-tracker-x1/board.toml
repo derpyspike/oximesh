@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Seeed SenseCAP Mesh-Tracker X1: nRF52840 + LR2021 (TCXO 1.6 V, IRQ on
 # DIO8, no DIO RF switch) + GPS + haptic driver, no screen.
 #
@@ -126,14 +128,18 @@ features = ["ble-s140", "crash-capture", "module-position-gps", "module-external
 # this node,
 [[release.variant]]
 suffix = "oxicore"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
+# Without the Nexus `HELP` command and its texts (3,136 B over with it at
+# 4ed6208; Jenny, 2026-12-22).
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "no-cmd-help"]
 
 # and everything that fits, OxiRNode included. Without the Nexus `HELP`
 # command and its texts: flash (320 B over with it at 3d42775; Jenny,
-# 2026-12-17).
+# 2026-12-17). Nor `LNA`/`SETLNA`: the X1 has no front-end module
+# (Jenny, 2026-12-20). Nor `ZH`: the review fixes took the last of the
+# flash (Jenny, 2026-12-20).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help"]
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help", "no-cmd-lna", "no-cmd-zerohop"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

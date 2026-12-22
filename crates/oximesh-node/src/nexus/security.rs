@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Who may run Nexus commands over the air, as C++: trusted signatures
 //! (admin keys, `SKEY` slots, build-time master keys), DM commands from
 //! trusted keys, the replay ring and the auto-favourites.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus `SETADSB`: the LR2021 as an ADS-B receiver on 1090 MHz, with the
 //! aircraft frames to the phone over the raw tunnel (JRAW type 3).
 //!

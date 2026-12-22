@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! SPA06-003 temperature and barometric pressure sensor (Goertek), as C++
 //! Nexus reads it on the Mesh-Tracker X1: Adafruit's `Adafruit_SPA06_003`
 //! driver configured by `SPA06Sensor::initDevice` (8x oversampling and one

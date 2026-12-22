@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The MeshCore app on the node: the MeshCore companion protocol
 //! (`oximesh-meshcore-companion`) answered from OxiCore. Not in C++ Nexus;
 //! designed with Jenny (2026-12-01):
@@ -107,6 +109,10 @@ impl Settings {
 /// Channel slots carry this bit in the key list handed to OxiCore's
 /// decoder, so their texts are told from `JC:` channel slots.
 pub const APP_CHANNEL: u8 = 0x80;
+
+/// A MeshCore app can connect to this image (every ESP32-S3 image with
+/// OxiCore; on nRF the `meshcore-app` images).
+pub const APP_BUILT: bool = cfg!(feature = "meshcore-app");
 
 const PUSHES: usize = 8;
 /// BLE frames written and not answered yet, as upstream's 16. Apps send a
@@ -632,8 +638,15 @@ impl UartLink {
             session_started();
             state::log(format_args!("ble: MeshCore app"));
         }
-        let mut frame = Frame::new();
-        let _ = frame.extend_from_slice(&data[..data.len().min(frame.capacity())]);
+        // Too long: dropped, as upstream's onWrite, not cut into a different
+        // command (review H-17b).
+        let Ok(frame) = Frame::from_slice(data) else {
+            state::log(format_args!(
+                "ble: MeshCore app frame too big, len={}",
+                data.len()
+            ));
+            return;
+        };
         let queued = with(|live| {
             if live.incoming.len() >= INCOMING || live.incoming.try_reserve(1).is_err() {
                 return false;
@@ -1083,7 +1096,7 @@ pub fn handle(frame: &[u8]) -> Reply {
         Command::SetTime(seconds) => {
             // Upstream: only forward.
             if seconds >= state::epoch_now().unwrap_or(0) {
-                state::set_epoch_seconds(seconds);
+                state::set_wall_clock(state::ClockQuality::Ntp, seconds, true);
                 reply::ok().into()
             } else {
                 reply::err(code::ERR_CODE_ILLEGAL_ARG).into()
@@ -1812,7 +1825,7 @@ fn send_text(txt_type: u8, attempt: u8, timestamp: u32, prefix: &[u8; 6], text: 
         // 2026-12-11: learned paths for requests only).
         #[cfg(feature = "mcapp-full")]
         servers::TXT_TYPE_CLI_DATA | servers::TXT_TYPE_CLI_COMMAND => {
-            return servers::send_command_data(txt_type, attempt, timestamp, prefix, text);
+            return servers::send_command_data(txt_type, attempt, prefix, text);
         }
         _ => return reply::err(code::ERR_CODE_UNSUPPORTED_CMD),
     }
@@ -1834,9 +1847,12 @@ fn send_text(txt_type: u8, attempt: u8, timestamp: u32, prefix: &[u8; 6], text: 
     let path_len =
         state::with_nexus_vault(|vault| oximesh_nexus::jencore::config(vault).own_path_len_byte());
     let mut out = [0u8; repeater::MAX_FRAME_LEN];
-    let built = crate::jc_companion::with_companion(|companion| {
-        companion.app_direct_text(prefix, timestamp, attempt, text, now, path_len, &mut out)
-    });
+    let built = crate::jc_companion::with_secret_for(
+        |contact| contact.public_key.starts_with(prefix),
+        |companion| {
+            companion.app_direct_text(prefix, timestamp, attempt, text, now, path_len, &mut out)
+        },
+    );
     let Some((len, ack, _, given_up)) = built else {
         return reply::err(code::ERR_CODE_NOT_FOUND);
     };
@@ -1994,7 +2010,10 @@ fn send_channel_data(args: &[u8]) -> Frame {
 fn run_cli(line: &[u8]) -> Frame {
     let line = utf8_prefix(line).trim_matches(|c: char| c == ' ' || c == '\r' || c == '\n');
     let (prefix, command) = reply::cli_prefix(line);
-    state::log(format_args!("meshcore app: CLI {command}"));
+    // A password, PSK or key never goes to the log.
+    let (shown, cut) = crate::nexus::loggable(command);
+    let more = if cut { " ..." } else { "" };
+    state::log(format_args!("meshcore app: CLI {shown}{more}"));
     if let Some(text) = meshcore_cli(command) {
         return reply::cli_reply(prefix, &text);
     }
@@ -2400,6 +2419,7 @@ mod tests {
                 data,
                 route: Some((1, heapless::Vec::from_slice(&[0x55]).unwrap())),
                 came_along: (2, heapless::Vec::from_slice(&[9, 8]).unwrap()),
+                flooded: false,
             }),
         );
         let push = take_push().unwrap();
@@ -2407,6 +2427,18 @@ mod tests {
         assert_eq!(&push[2..8], &key[..6]);
         assert_eq!(&push[8..], &[1, 0x55, 2, 9, 8]);
         assert_eq!(handle(&get).frame[35], OUT_PATH_UNKNOWN);
+
+        // A flooded answer: without a path to the server nothing goes back,
+        // with one it is told its path to us (and answers direct after).
+        let queued = || crate::jencore::peek(|r| r.map_or(0, |r| r.queued()));
+        let before = queued();
+        answer(&mut theirs, 0x01, &stats);
+        assert_eq!(queued(), before);
+        set_route(&key, 1, &[0x55]);
+        stats[4..].copy_from_slice(b"MORE");
+        answer(&mut theirs, 0x01, &stats);
+        assert_eq!(queued(), before + 1);
+        forget_route(&key);
 
         // Silent for 2.5 keep-alives: the session is gone.
         tick(state::now_ms().wrapping_add(81_000));

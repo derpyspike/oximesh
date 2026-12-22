@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The radio's SPI device: every transaction runs whole.
 //!
 //! A transaction (CS low, its transfers, CS high) has no `.await` inside: the

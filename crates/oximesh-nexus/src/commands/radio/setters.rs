@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Radio setters with the C++ texts: `SETROLE`, `SETPOWER`/`SETPWR`/
 //! `SETTXPOWER`, `GETTXPOWER`, `IGNOREMQTT`/`IGNORMQTT`,
 //! `SETPREAMBLE`/`SETPRE`, `SETSYNCWORD`/`SETSW`, `SETLORA`,
@@ -11,6 +13,8 @@ use core::fmt::Write as _;
 use oximesh_store::nexus_vault::fields;
 
 use crate::args::{atof, atoi, skip_token};
+#[cfg(not(feature = "no-cmd-lna"))]
+use crate::context::LnaControl;
 use crate::context::{LoraStage, NexusContext};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -80,7 +84,9 @@ command!(
     "Nexus LoRa presets (LF, MADRID24, MINI-1, ...)",
     preset
 );
+#[cfg(not(feature = "no-cmd-lna"))]
 command!(LNA, ["LNA"], Radio, "LNA", "Front-end LNA state", lna);
+#[cfg(not(feature = "no-cmd-lna"))]
 command!(
     SETLNA,
     ["SETLNA"],
@@ -789,30 +795,64 @@ fn preset(
     Ok(())
 }
 
-/// Boards without a LoRa front-end module (C++ `HAS_LORA_FEM` off) answer
-/// `NO_FEM`; OxiMesh drives no FEM LNA yet (the Heltec V4's comes with its
-/// bring-up).
+/// The front end's LNA, as C++: a switchable one (Heltec V4.3 KCT8103L)
+/// shows ENABLED or BYPASS, a fixed one (V4 GC1109) says so, and boards
+/// without a front-end module (C++ `HAS_LORA_FEM` off) answer `NO_FEM`.
+#[cfg(not(feature = "no-cmd-lna"))]
 fn lna(
     invocation: &Invocation<'_>,
-    _context: &mut dyn NexusContext,
+    context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !args(invocation).is_empty() {
         return unknown(invocation, out);
     }
-    write!(out, "OM LNA: NO_FEM")?;
+    match context.lna_control() {
+        LnaControl::Switchable { enabled } => write!(
+            out,
+            "OM LNA: {}",
+            if enabled { "ENABLED" } else { "BYPASS" }
+        )?,
+        LnaControl::Fixed => write!(out, "OM LNA: Hardware does not support LNA control")?,
+        LnaControl::NoFem => write!(out, "OM LNA: NO_FEM")?,
+    }
     Ok(())
 }
 
+/// `SETLNA ON|ENABLED|1` or `OFF|BYPASS|0` sets and saves
+/// `lora.fem_lna_mode` on a switchable LNA (C++).
+#[cfg(not(feature = "no-cmd-lna"))]
 fn set_lna(
     invocation: &Invocation<'_>,
-    _context: &mut dyn NexusContext,
+    context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if args(invocation).is_empty() {
+    let value = args(invocation);
+    if value.is_empty() {
         return unknown(invocation, out);
     }
-    write!(out, "OM LNA: NO_FEM")?;
+    match context.lna_control() {
+        LnaControl::Switchable { .. } => {
+            let on = ["ON", "ENABLED", "1"]
+                .iter()
+                .any(|v| value.eq_ignore_ascii_case(v));
+            let off = ["OFF", "BYPASS", "0"]
+                .iter()
+                .any(|v| value.eq_ignore_ascii_case(v));
+            if on || off {
+                context.set_lna(on);
+                write!(
+                    out,
+                    "OM: LNA set to {}",
+                    if on { "ENABLED" } else { "BYPASS" }
+                )?;
+            } else {
+                write!(out, "OM: Invalid LNA param (ON|OFF|BYPASS)")?;
+            }
+        }
+        LnaControl::Fixed => write!(out, "OM LNA: Hardware does not support LNA control")?,
+        LnaControl::NoFem => write!(out, "OM LNA: NO_FEM")?,
+    }
     Ok(())
 }
 
@@ -1026,6 +1066,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "no-cmd-lna"))]
     fn lna_without_fem() {
         let mut context = TestContext::default();
         assert_eq!(
@@ -1040,6 +1081,49 @@ mod tests {
             run(&mut context, &SETLNA, "/nexus-local SETLNA"),
             "OM: Unknown command 'SETLNA'"
         );
+    }
+
+    #[test]
+    #[cfg(not(feature = "no-cmd-lna"))]
+    fn lna_on_a_fixed_front_end() {
+        let mut context = TestContext {
+            lna: LnaControl::Fixed,
+            ..Default::default()
+        };
+        let fixed = "OM LNA: Hardware does not support LNA control";
+        assert_eq!(run(&mut context, &LNA, "/nexus-local LNA"), fixed);
+        assert_eq!(run(&mut context, &SETLNA, "/nexus-local SETLNA OFF"), fixed);
+    }
+
+    #[test]
+    #[cfg(not(feature = "no-cmd-lna"))]
+    fn lna_switches_on_a_kct8103l() {
+        let mut context = TestContext {
+            lna: LnaControl::Switchable { enabled: true },
+            ..Default::default()
+        };
+        assert_eq!(
+            run(&mut context, &LNA, "/nexus-local LNA"),
+            "OM LNA: ENABLED"
+        );
+        assert_eq!(
+            run(&mut context, &SETLNA, "/nexus-local SETLNA bypass"),
+            "OM: LNA set to BYPASS"
+        );
+        assert_eq!(
+            run(&mut context, &LNA, "/nexus-local LNA"),
+            "OM LNA: BYPASS"
+        );
+        assert_eq!(
+            run(&mut context, &SETLNA, "/nexus-local SETLNA 1"),
+            "OM: LNA set to ENABLED"
+        );
+        assert_eq!(context.lna, LnaControl::Switchable { enabled: true });
+        assert_eq!(
+            run(&mut context, &SETLNA, "/nexus-local SETLNA maybe"),
+            "OM: Invalid LNA param (ON|OFF|BYPASS)"
+        );
+        assert_eq!(context.lna, LnaControl::Switchable { enabled: true });
     }
 
     #[test]

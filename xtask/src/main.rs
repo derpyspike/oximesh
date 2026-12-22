@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Repository tasks.
 //!
 //! Run through the Cargo alias:
@@ -190,8 +192,8 @@ fn run_release(args: &[String]) -> ExitCode {
 /// Static worst-case stack depth of the board's last build against its
 /// stack (scripts/stack-depth.py; ESP32-S3 and nRF52840, the nRF one less
 /// its MPU guard). Fails when the margin is under `--min-margin` (default
-/// 4096 B: interrupt frames and calls through trait objects are not in the
-/// analysis).
+/// 4096 B: calls through trait objects, nested interrupts and register
+/// values across branches are not in the analysis).
 fn run_stack(args: &[String]) -> ExitCode {
     const DEFAULT_MIN_MARGIN: u32 = 4096;
     let Some(board) = flag_value(args, "--board") else {

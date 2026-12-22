@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 [package]
 name = "oximesh-policy"
 version.workspace = true
@@ -6,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 publish.workspace = true
-description = "Protocol-neutral packet firewall policy"
+description = "The protocol a radio frame belongs to, for OxiMesh"
 
 [dependencies]
 

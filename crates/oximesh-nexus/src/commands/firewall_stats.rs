@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `FIREWALLSTATS` / `FWS`: the firewall counters since boot, laid out as
 //! C++ Nexus.
 //!
@@ -17,7 +19,7 @@ use crate::response::Response;
 /// `FIREWALLSTATS` / `FWS`.
 pub const FIREWALLSTATS: CommandSpec = CommandSpec {
     names: &["FIREWALLSTATS", "FWS"],
-    usage: "FWS",
+    usage: help_text!("FWS"),
     summary: help_text!("Firewall counters since boot"),
     category: Category::Firewall,
     scope: Scope::Any,

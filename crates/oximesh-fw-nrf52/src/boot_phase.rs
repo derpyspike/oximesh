@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Remembers, across a reset, which risky boot step was running. If the
 //! node resets in the middle of one (watchdog, panic, lockup, or the reset
 //! button pressed on a hung node), the next boot skips that step and runs

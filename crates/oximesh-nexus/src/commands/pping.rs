@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `PPING`: the public ping responder's switches, with the C++ texts. The
 //! responder itself (`/ping`, `/test`, `/prueba`) runs in the node.
 //!
@@ -22,7 +24,7 @@ use crate::response::{floor_char_boundary, Response};
 /// `PPING ...` (C++ matches any command starting with PPING).
 pub const PPING: CommandSpec = CommandSpec {
     names: &["PPING*"],
-    usage: "PPING [ON|OFF|RSSI|SNR|FREQERR|FLAGS|CHAN|EMOJI|HEADER|SETHEX|GETHEX ...]",
+    usage: help_text!("PPING [ON|OFF|RSSI|SNR|FREQERR|FLAGS|CHAN|EMOJI|HEADER|SETHEX|GETHEX ...]"),
     summary: help_text!("Public ping responder (/ping, /test, /prueba)"),
     category: Category::Text,
     scope: Scope::Any,

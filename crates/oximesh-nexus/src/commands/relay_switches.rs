@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `CLIENTALWAYS` and `BASETEXTS`: Nexus switches that keep a queued relay
 //! from being cancelled when another node relays first.
 //!
@@ -17,7 +19,7 @@ use crate::response::Response;
 /// `CLIENTALWAYS [ON|OFF]`.
 pub const CLIENTALWAYS: CommandSpec = CommandSpec {
     names: &["CLIENTALWAYS"],
-    usage: "CLIENTALWAYS [ON|OFF]",
+    usage: help_text!("CLIENTALWAYS [ON|OFF]"),
     summary: help_text!("Never cancel a relay when another node relays first (router behaviour)"),
     category: Category::Routing,
     scope: Scope::Any,
@@ -27,7 +29,7 @@ pub const CLIENTALWAYS: CommandSpec = CommandSpec {
 /// `BASETEXTS [ON|OFF]`.
 pub const BASETEXTS: CommandSpec = CommandSpec {
     names: &["BASETEXTS"],
-    usage: "BASETEXTS [ON|OFF]",
+    usage: help_text!("BASETEXTS [ON|OFF]"),
     summary: help_text!("Never cancel the relay of a text message"),
     category: Category::Routing,
     scope: Scope::Any,
@@ -37,7 +39,7 @@ pub const BASETEXTS: CommandSpec = CommandSpec {
 /// `SETREBROADCAST <mode>` / `REBROADCAST` (status).
 pub const SETREBROADCAST: CommandSpec = CommandSpec {
     names: &["SETREBROADCAST", "REBROADCAST"],
-    usage: "SETREBROADCAST <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|0-5>",
+    usage: help_text!("SETREBROADCAST <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|0-5>"),
     summary: help_text!("Show or set the rebroadcast mode"),
     category: Category::Routing,
     scope: Scope::Any,

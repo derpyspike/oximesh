@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Radio traits and shared configuration.
 //!
 //! This crate deliberately knows nothing about SX126x registers, Meshtastic or
@@ -60,6 +62,13 @@ impl Default for RadioConfig {
         }
     }
 }
+
+/// Set while `lora.fem_lna_mode` is DISABLED: a front end with a switchable
+/// LNA (Heltec V4.3 KCT8103L) then receives through its bypass (C++
+/// `LoRaFEMInterface::setLNAEnable(false)`). The node keeps it in step with
+/// the config; the board's front-end driver reads it on every switch to RX.
+pub static FEM_LNA_BYPASS: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 /// Board-specific RF front-end control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +288,16 @@ impl LinkConfig {
     }
 }
 
+/// Largest frame the radio path carries: 511 bytes, an LR2021's FLRC packet
+/// (FIFO streaming), in builds that can have an LR2021 (`long-frames`); 255
+/// otherwise, every other modem's limit. Only frames over 255 bytes use it:
+/// IP frames on FLRC (Jenny, 2026-12-19).
+pub const MAX_FRAME: usize = if cfg!(feature = "long-frames") {
+    511
+} else {
+    255
+};
+
 /// A transmit request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TxRequest {
@@ -312,6 +331,9 @@ pub struct RxInfo {
     /// The detector that caught it: 0 the main one, 1..=3 an LR2021 side
     /// detector (then `spreading_factor` and `sync_word` are the side's).
     pub detector: u8,
+    /// The LoRa header said that the payload has no CRC, so nothing checked
+    /// it. False when the chip does not tell.
+    pub no_crc: bool,
 }
 
 /// Modems a driver supports.

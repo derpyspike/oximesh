@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus invocation parsing.
 //!
 //! The C++ firmware accepts several roots and target suffixes. OxiMesh keeps

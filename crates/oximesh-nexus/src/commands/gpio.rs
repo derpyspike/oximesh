@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `GPIO`: read, write and re-mode pins, and watch up to 64 of them, with
 //! the C++ texts. Pin numbers are the board's (on nRF52 the C++ variant's
 //! digital pin numbers).
@@ -10,7 +12,7 @@ use core::fmt::Write as _;
 
 use oximesh_store::nexus_vault::fields;
 
-use crate::args::{atoi, skip_token};
+use crate::args::{atoi, skip_token, strtol};
 use crate::context::{GpioError, GpioMode, NexusContext};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -68,7 +70,8 @@ fn gpio(
             write!(out, "OM: GPIO Watching DISABLED")?;
             return Ok(());
         }
-        let pin = atoi(sub);
+        // Not a number is no pin, not pin 0 as C++ `atoi` (review M-15).
+        let pin = number(sub);
         if !(0..=63).contains(&pin) {
             write!(out, "OM: Invalid Pin (0-63)")?;
             return Ok(());
@@ -98,7 +101,7 @@ fn gpio(
         write!(out, "OM: GPIO <W|R|M|WATCH> <pin>")?;
         return Ok(());
     }
-    let pin = atoi(p);
+    let pin = number(p);
     if !(0..=128).contains(&pin) {
         write!(out, "OM: Invalid Pin (0-128)")?;
         return Ok(());
@@ -154,6 +157,13 @@ fn gpio(
         _ => write!(out, "OM: GPIO [W|R|M|WATCH]")?,
     }
     Ok(())
+}
+
+/// The leading number, or -1 when there is none.
+fn number(text: &str) -> i32 {
+    strtol(text)
+        .0
+        .map_or(-1, |value| value.clamp(-1, 1_000) as i32)
 }
 
 #[cfg(test)]
@@ -212,6 +222,15 @@ mod tests {
         assert_eq!(
             run(&mut context, "/nexus-local GPIO R 200"),
             "OM: Invalid Pin (0-128)"
+        );
+        // Not a number is no pin, not pin 0 (M-15).
+        assert_eq!(
+            run(&mut context, "/nexus-local GPIO W led H"),
+            "OM: Invalid Pin (0-128)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local GPIO WATCH led"),
+            "OM: Invalid Pin (0-63)"
         );
         // The test board uses pin 8 for its radio.
         assert_eq!(

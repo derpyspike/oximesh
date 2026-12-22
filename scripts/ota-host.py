@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 """Serves a firmware image to a node over the phone API with the OxiMesh block
 protocol (docs/ota-protocol.md): offers it, then answers the node's requests.
 
   ota_host.py --port /dev/ttyUSB0 --image firmware-app.bin --board heltec-v3 \
-              --version 2.8.2-Oxi_abc1234 --build 1797170000 [--signature HEX]
+              --version 2.8.3-Oxi_abc1234 --build 1797170000 [--signature HEX]
 
 The manifest is unsigned unless --signature gives the 64-byte XEdDSA signature
 over its first 128 bytes (--print-signed prints those bytes as hex and exits).
@@ -40,7 +42,14 @@ def main():
     args = ap.parse_args()
 
     image = open(args.image, "rb").read()
-    signature = bytes.fromhex(args.signature) if args.signature else None
+    signature = None
+    if args.signature:
+        try:
+            signature = bytes.fromhex(args.signature)
+        except ValueError:
+            sys.exit("--signature is not hex")
+        if len(signature) != 64:
+            sys.exit(f"--signature is {len(signature)} bytes, not 64")
     manifest, table = describe(image, args.board, args.version, args.build, args.downgrade, signature)
     if args.print_signed:
         print(manifest[:128].hex()); return
@@ -64,8 +73,12 @@ def main():
             inbox.put(bytes(raw.decoded.payload))
 
     def answer(msg, interface):
+        # Anything on the port that is not a well-formed message for this
+        # transfer is ignored.
+        if not msg:
+            return
         kind = msg[0]
-        if kind == 2 and msg[1:5] == ident and len(msg) == 12:
+        if kind == 2 and msg[1:5] == ident and len(msg) == 12 and msg[5] in streams:
             stream, block, chunks = msg[5], struct.unpack("<H", msg[6:8])[0], struct.unpack("<I", msg[8:12])[0]
             state["last"] = time.time(); state["gets"] += 1
             data = streams[stream][block * BLOCK:(block + 1) * BLOCK]
@@ -79,7 +92,7 @@ def main():
                 if block % 25 == 0:
                     took = time.time() - state["start"]
                     print(f"  block {block}/{blocks} after {took:.0f} s, {state['sent']} chunks sent, {state['gets']} requests", flush=True)
-        elif kind == 4 and msg[1:5] == ident:
+        elif kind == 4 and msg[1:5] == ident and len(msg) >= 6:
             state["result"] = msg[5]
 
     pub.subscribe(on_rx, "meshtastic.receive")

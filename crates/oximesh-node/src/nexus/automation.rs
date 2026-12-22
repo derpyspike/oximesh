@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Macro sequences and cron jobs, run from the radio loop's tick as in C++
 //! `NexusModule::runOnce`.
 //!
@@ -241,6 +243,7 @@ fn own_request() -> Request {
         from: ours,
         channel: 0,
         to_us: true,
+        redirected_to_us: None,
         origin: Origin::Local,
         route: Route::Phone(PhoneRoute::of(&packet)),
         signature: Default::default(),

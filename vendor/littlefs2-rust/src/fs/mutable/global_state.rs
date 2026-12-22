@@ -50,9 +50,12 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
     fn repair_global_move_state(&mut self, move_delta: GlobalState) -> Result<bool> {
         let move_tag = Tag(move_delta.tag);
         let pair = self.fs.read_pair(move_delta.pair)?;
-        // OxiMesh: clear the move with this pair's replacement delta (total
-        // zero), not by re-writing the raw move state into it.
-        let cleared = self.global_state_replacement_for_pair(&pair, GlobalState::default())?;
+        // OxiMesh: clear the move with this pair's replacement delta, not by
+        // re-writing the raw move state into it. The total keeps a pending
+        // orphan count, as C's lfs_fs_demove, so the orphan is still dropped.
+        let mut desired = self.fs.global_state();
+        desired.xor(move_delta);
+        let cleared = self.global_state_replacement_for_pair(&pair, desired)?;
         let entries = [
             CommitEntry::new(Tag::new(LFS_TYPE_DELETE, move_tag.id(), 0), &[]),
             self.move_state_entry(cleared),

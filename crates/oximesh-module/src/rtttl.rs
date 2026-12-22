@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! RTTTL melodies, read as the C++ NonBlockingRtttl library reads them
 //! (the PWM buzzer path of ExternalNotificationModule), and the one-melody
 //! slot a board's buzzer task plays from.

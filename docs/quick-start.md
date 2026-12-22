@@ -161,12 +161,15 @@ It is in every image and **off by default**.
 ```text
 /nexus-local JC ON              turn it on (JC = JENCORE)
 /nexus-local JC CHANNELS        add JC:Public, JC:#test and JC:#bot
+/nexus-local JC BRIDGE ON       only to see them in the Meshtastic app
 /nexus-local JC ADVERT          send an advert now
 /nexus-local SAVE               keep it after a reboot
 ```
 
-- **In the Meshtastic app.** A Meshtastic channel whose name starts with
-  `JC:` (and has a 16- or 32-byte key) is bridged both ways: its texts go
+- **In the Meshtastic app** (`JC BRIDGE ON`; off by default, as the
+  MeshCore app and JRAW are the better ways, see
+  [`oxicore.md`](oxicore.md#which-app-to-use)). A Meshtastic channel whose
+  name starts with `JC:` (and has a 16- or 32-byte key) is bridged both ways: its texts go
   out as MeshCore group texts and MeshCore texts on it come in.
   `JC CHANNELS ADD <name> [base64-key]` adds one; a `#name` channel takes
   its key from the name, as MeshCore's hashtag channels. MeshCore senders
@@ -180,7 +183,8 @@ It is in every image and **off by default**.
   OxiCore and which version, in two bytes taken from the name),
   `JC ADVERT INTERVAL <local-min> <flood-min>` (automatic adverts, off by
   default), `JC CONTACTS`, `JC DISCOVER`, `JC PING`, `JC TRACE`,
-  `JC REGION ...`. `HELP JC` lists them all.
+  `JC REGION ...`. `HELP JC` lists them all; every subcommand is in
+  [`oxicore.md`](oxicore.md).
 - **A repeater that shows up as one.** By default the adverts carry the
   type of the Meshtastic role (ROUTER, ROUTER_LATE and REPEATER advertise
   as repeaters, every other role as a companion). To force it:
@@ -204,7 +208,8 @@ It is in every image and **off by default**.
   /nexus-local JC ADMIN ON              refused while there is no password
   /nexus-local JC GUEST PW [<password>] empty: anyone may log in as a guest
   /nexus-local JC GUEST ON
-  /nexus-local JC ADMIN                 shows both, never the passwords
+  /nexus-local JC READONLY PW <password> read-only logins; on while it is set
+  /nexus-local JC ADMIN                 shows all three, never the passwords
   ```
 
   An admin password gives as much power as a trusted Nexus admin. All
@@ -214,7 +219,9 @@ It is in every image and **off by default**.
 
 MeshCore phone apps (meshcore-open and other meshcore.js clients) can use
 the node directly, as a MeshCore companion, next to the Meshtastic
-app. Details: [`meshcore-app.md`](meshcore-app.md).
+app. This is the preferred way to use OxiCore from a phone (the others:
+[`oxicore.md`](oxicore.md#which-app-to-use)). Details:
+[`meshcore-app.md`](meshcore-app.md).
 
 1. **An image with it.** Every ESP32-S3 image. On nRF52 only the
    `-oxicore…` images (or a build with `meshcore-app`); a plain nRF
@@ -236,8 +243,10 @@ app. Details: [`meshcore-app.md`](meshcore-app.md).
   slots, Public first), separate from the `JC:` channels. Changing the
   radio in the app changes the node's LoRa settings (5 s later); with TIER
   on, only the SF, as a choice among the MeshCore tiers.
-- **Not there yet**: logins and requests to repeaters and rooms,
-  telemetry requests, path discovery, private-key import, factory reset.
+- **Logins and requests to repeaters and room servers**, telemetry
+  requests and path discovery need `mcapp-full`: every ESP32-S3 image and
+  the nRF `-oxicore…` images. Private-key import works everywhere.
+- **Not there yet**: the app's factory reset and custom variables.
 
 ## 7. OxiRNode: Reticulum
 
@@ -303,7 +312,10 @@ phone link, inside packets the stock app ignores: MeshCore frames (type 1),
 Reticulum packets while OxiRNode runs (type 2) and ADS-B batches (type 3,
 node to phone). Frames the phone sends back go out on the air as MeshCore
 or RNode. It is for custom apps, and off by default:
-`/nexus-local FEATURES RAW_TUNNEL ON`, then `SAVE`.
+`/nexus-local FEATURES RAW_TUNNEL ON`, then `SAVE`. Jentastic (the
+nexus-android app) uses it for its JenCore tab: raw packets, MeshCore
+contacts, trace, repeater admin and a MeshCore companion of its own (see
+[`oxicore.md`](oxicore.md#which-app-to-use)).
 
 ## 10. Oxi Backup
 

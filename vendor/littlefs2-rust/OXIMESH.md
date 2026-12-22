@@ -79,6 +79,46 @@ over the old file) on both board geometries.
    - Heap of a 230-byte save on those images: 26,272 -> 26,112 B and
      23,050 -> 22,890 B (host, counting allocator).
 
+## Fixes, again
+
+9. **Move repair kept the orphan count** (2026-12-20, review H-18): the
+   mount-time move repair (global_state.rs) cleared the whole global
+   state, so after a power cut with a pending move and an orphaned
+   directory pair the orphan was never dropped. It now clears only the
+   move, as C's `lfs_fs_demove`. Test:
+   `mount_repairs_a_move_and_keeps_the_orphan_to_drop`.
+
+10. **Splits with pair-wide tags** (2026-12-20, review C-05): a split
+    read every commit entry as a file, so a MOVESTATE or SOFTTAIL in the
+    triggering commit failed it with Corrupt: a rename into a full
+    directory on 128-byte blocks (the Wio's geometry, second rename) and
+    a mkdir that splits its parent. And a mkdir that split its parent
+    left the new directory off the metadata thread, where C littlefs'
+    traverse would treat its blocks as free. Splits now skip id-0x3ff
+    tags, mkdir always threads the new pair, and the split tail takes
+    that softtail (layout.rs, dir_ops.rs). Tests:
+    `small_blocks_mkdir_splits_keep_every_directory_threaded`,
+    `small_blocks_cross_directory_renames_split_the_destination`.
+
+11. **`as_filesystem` borrows** (2026-12-20, review C-04): it returned
+    `&Filesystem<'static>`, which safe code could clone and keep after
+    the `FilesystemMut` (and its device) was dropped. It now returns a
+    view tied to the borrow. The internal `'static` view itself stays.
+
+12. **Appends copy the partial tail block** (2026-12-20, review H-19): an
+    append re-programmed the file's last block in place (from offset 0,
+    old bytes as 0xff), past the nRF52 NVMC's two writes per word and
+    before the metadata commit. It now copies the partial block to a
+    fresh one, as C's `lfs_ctz_extend`; the file's own blocks are never
+    written again. Test: `appends_leave_the_file_blocks_untouched`.
+
+13. **Format programs only the commit** (2026-12-21): format programmed
+    the whole first block, its 0xff tail too, and the first mkdir then
+    wrote those words again (two writes, the nRF52's limit). Format now
+    programs only the commit, as C's `lfs_format`; over 2,000 saves every
+    word is written once per erase. Test:
+    `saves_write_each_flash_word_once_per_erase`.
+
 ## Tests (src/fs/mutable/tests.rs)
 
 - `small_blocks_rewrite_the_same_file_many_times`

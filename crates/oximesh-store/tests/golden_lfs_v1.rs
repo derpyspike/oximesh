@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The littlefs v1 reader on a filesystem image captured from a C++ Nexus
 //! nRF52 board (with the `fs-dump` build).
 //!

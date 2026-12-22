@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `ZH`: Nexus Zero-Hop, with the C++ texts (`NexusCommands.cpp`).
 //!
 //! The switches and the manual mask change the vault in RAM (`SAVE` writes
@@ -24,7 +26,7 @@ use crate::zero_hop::{self, config, AutoMasks, Mask};
 #[cfg(not(feature = "no-cmd-zerohop"))]
 pub const ZH: CommandSpec = CommandSpec {
     names: &["ZH"],
-    usage: "ZH [ON|OFF|POS ON|OFF|TELE ON|OFF|RT ON|OFF|CB ON|OFF|ADD <hex>|DEL <hex>|SYNC|CLEAR [ROUTER|CLIENT]|EXPORT|IMPORT <b64>|LIST|SHORT|PAGED [MANUAL|ROUTER|CLIENT|ALL]|LISTS]",
+    usage: help_text!("ZH [ON|OFF|POS ON|OFF|TELE ON|OFF|RT ON|OFF|CB ON|OFF|ADD <hex>|DEL <hex>|SYNC|CLEAR [ROUTER|CLIENT]|EXPORT|IMPORT <b64>|LIST|SHORT|PAGED [MANUAL|ROUTER|CLIENT|ALL]|LISTS]"),
     summary: help_text!("Zero-Hop: relays whose packets keep their hop limit"),
     category: Category::Routing,
     scope: Scope::Any,

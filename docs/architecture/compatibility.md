@@ -64,8 +64,8 @@ LogRadio  5a3d6e49-06e6-4423-9944-e9de8cdf9547
 
 As of 2026-11-28 neither firmware implements the LogRadio characteristic; the
 UUID is listed for completeness. The service, ToRadio, FromRadio and FromNum
-UUIDs are served by every BLE stack (ESP32-S3 `trouble-host`, nRF52
-`trouble-host`/nrf-sdc and nRF52 S140).
+UUIDs are served by both BLE stacks (ESP32-S3 `trouble-host` and nRF52
+S140).
 
 Both Jentastic and the upstream Meshtastic app must be tested. Jentastic may
 use Nexus extensions, but the base configuration and text paths must remain

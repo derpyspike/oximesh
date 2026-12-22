@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Heltec V3 battery voltage monitor.
 //!
 //! GPIO1 is divided down from the battery and enabled by the `ADC_CTRL`

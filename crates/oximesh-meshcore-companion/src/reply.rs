@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Frames the node sends: answers and pushes, laid out as upstream
 //! `MyMesh.cpp` writes them. Numbers are little-endian; strings sit in
 //! fixed, NUL-padded fields unless they end the frame.
@@ -587,7 +589,7 @@ mod tests {
             ble_pin: 123_456,
             build_date: "1 Dec 2026",
             manufacturer: "Heltec V3",
-            version: "2.8.2-Oxi_abcdef0",
+            version: "2.8.3-Oxi_abcdef0",
             repeat: true,
             path_hash_mode: 0,
         });
@@ -597,7 +599,7 @@ mod tests {
         assert_eq!(&frame[8..19], b"1 Dec 2026\0");
         assert_eq!(&frame[20..29], b"Heltec V3");
         assert_eq!(frame[29], 0);
-        assert_eq!(&frame[60..77], b"2.8.2-Oxi_abcdef0");
+        assert_eq!(&frame[60..77], b"2.8.3-Oxi_abcdef0");
         assert_eq!(&frame[80..], &[1, 0]);
     }
 

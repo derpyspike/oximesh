@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Status-screen task for the board's 128x64 OLED (SSD1306, SH1106 or a
 //! 128x64 SH1107, from the manifest).
 

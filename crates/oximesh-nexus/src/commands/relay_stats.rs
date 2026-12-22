@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `RELAYS`/`RY`, `SORTEDRELAYSTATS`/`SRY`, `HOPSTATS`/`HS` and
 //! `HOPMATRIX`/`HM` over the [`crate::traffic`] counters, with the C++
 //! texts.
@@ -21,7 +23,7 @@ use crate::traffic::RelayCounter;
 #[cfg(not(feature = "no-cmd-relaystats"))]
 pub const RELAYS: CommandSpec = CommandSpec {
     names: &["RELAYS", "RY"],
-    usage: "RELAYS [<relay byte>]",
+    usage: help_text!("RELAYS [<relay byte>]"),
     summary: help_text!("Packets heard per relay byte (direct and relayed)"),
     category: Category::Stats,
     scope: Scope::Any,
@@ -32,7 +34,7 @@ pub const RELAYS: CommandSpec = CommandSpec {
 #[cfg(not(feature = "no-cmd-relaystats"))]
 pub const SRY: CommandSpec = CommandSpec {
     names: &["SORTEDRELAYSTATS", "SRY"],
-    usage: "SRY [<top N>]",
+    usage: help_text!("SRY [<top N>]"),
     summary: help_text!("Relay stats sorted by total, busiest first"),
     category: Category::Stats,
     scope: Scope::Any,
@@ -43,7 +45,7 @@ pub const SRY: CommandSpec = CommandSpec {
 #[cfg(not(feature = "no-cmd-packetstats"))]
 pub const HOPSTATS: CommandSpec = CommandSpec {
     names: &["HOPSTATS", "HS"],
-    usage: "HOPSTATS",
+    usage: help_text!("HOPSTATS"),
     summary: help_text!("Received packets by hops used"),
     category: Category::Stats,
     scope: Scope::Any,
@@ -54,7 +56,7 @@ pub const HOPSTATS: CommandSpec = CommandSpec {
 #[cfg(not(feature = "no-cmd-packetstats"))]
 pub const HOPMATRIX: CommandSpec = CommandSpec {
     names: &["HOPMATRIX", "HM"],
-    usage: "HOPMATRIX",
+    usage: help_text!("HOPMATRIX"),
     summary: help_text!("Received packets by hop start and hops used"),
     category: Category::Stats,
     scope: Scope::Any,

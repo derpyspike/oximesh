@@ -18,6 +18,13 @@ pub trait InterfaceVariant {
     async fn enable_rf_switch_tx(&mut self) -> Result<(), RadioError>;
     /// Disable all antennas
     async fn disable_rf_switch(&mut self) -> Result<(), RadioError>;
+    /// OxiMesh: waits `ms` milliseconds, for a driver step that RadioLib
+    /// paces with `hal->delay` (LR2021 front-end calibration retries). The
+    /// default does not wait: an interface without a timer keeps the old
+    /// back-to-back behaviour. OxiMesh boards use `BoundedBusy`, which waits.
+    async fn delay_ms(&mut self, ms: u32) {
+        let _ = ms;
+    }
 }
 
 /// Specifies an IRQ processing state to run the loop to
@@ -90,7 +97,7 @@ pub trait RadioKind {
         &self,
         preamble_length: u16,
         implicit_header: bool,
-        payload_length: u8,
+        payload_length: u16,
         crc_on: bool,
         iq_inverted: bool,
         modulation_params: &ModulationParams,
@@ -127,6 +134,20 @@ pub trait RadioKind {
     /// Set a payload for a subsequent send operation
     async fn set_payload(&mut self, payload: &[u8]) -> Result<(), RadioError>;
     /// Perform a transmit operation
+    /// After `do_tx`: write what [`RadioKind::set_payload`] could not fit in
+    /// the chip's buffer while the frame goes out (FIFO streaming). Nothing
+    /// for chips whose buffer takes every frame they send.
+    async fn feed_tx(&mut self, _payload: &[u8]) -> Result<(), RadioError> {
+        Ok(())
+    }
+    /// During a receive, before the frame has ended: read what has arrived
+    /// into `receiving_buffer` when the chip's buffer is too small for the
+    /// whole frame (FIFO streaming); [`RadioKind::get_rx_payload`] reads the
+    /// rest. Nothing for other chips.
+    async fn drain_rx(&mut self, _receiving_buffer: &mut [u8]) -> Result<(), RadioError> {
+        Ok(())
+    }
+    /// Start the transmit set up by `set_payload`
     async fn do_tx(&mut self) -> Result<(), RadioError>;
     /// Set up to perform a receive operation (single-shot, continuous, or duty cycle)
     async fn do_rx(&mut self, rx_mode: RxMode) -> Result<(), RadioError>;
@@ -135,7 +156,7 @@ pub trait RadioKind {
         &mut self,
         rx_pkt_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<u8, RadioError>;
+    ) -> Result<u16, RadioError>;
     /// Get the RSSI and SNR for the packet made available as the result of a receive operation
     async fn get_rx_packet_status(&mut self) -> Result<PacketStatus, RadioError>;
     /// Get the current RSSI
@@ -167,6 +188,13 @@ pub trait RadioKind {
     /// 1..=3 a side detector.
     fn rx_detector(&self) -> u8 {
         0
+    }
+    /// Whether the last packet's LoRa header said it has no payload CRC, as
+    /// RadioLib's `getLoRaRxHeaderInfo`. Read with the packet status, the
+    /// frequency error (SX126x) or the coding rate (LR1110), so ask after
+    /// those. False when the chip does not tell.
+    fn rx_no_crc(&self) -> bool {
+        false
     }
     /// Switch the chip to FLRC (`Some`) or back to LoRa (`None`). Call it in
     /// standby, after `init_lora`; the next modulation and packet parameter

@@ -21,8 +21,8 @@
   <img alt="Embassy" src="https://img.shields.io/badge/async-Embassy-blue">
   <img alt="MCUs" src="https://img.shields.io/badge/MCU-ESP32--S3%20%7C%20nRF52840-blue">
   <img alt="Licence" src="https://img.shields.io/badge/licence-AGPL--3.0-red">
-  <img alt="MT Protocol" src="https://img.shields.io/badge/MT_Protocol-2.8.2-green?logo=rust">
-  <img alt="MC Protocol" src="https://img.shields.io/badge/MC_Protocol-1.18-white?logo=rust">
+  <img alt="MT Protocol" src="https://img.shields.io/badge/MT_Protocol-2.8.3-green?logo=rust">
+  <img alt="MC Protocol" src="https://img.shields.io/badge/MC_Protocol-1.19-white?logo=rust">
 </p>
 
 
@@ -203,6 +203,8 @@ docs/                           plans, architecture, ADRs, bring-up notes
 - [`docs/ota-plan.md`](docs/ota-plan.md) and
   [`docs/ota-protocol.md`](docs/ota-protocol.md): A/B updates and signed
   updates over the radio.
+- [`docs/oxicore.md`](docs/oxicore.md): OxiCore, the MeshCore/JenCore
+  persona, and every `JC` command.
 - [`docs/oxicore-room-server.md`](docs/oxicore-room-server.md): a MeshCore
   room hosted on the node, with an identity of its own (boards with PSRAM).
 - [`docs/oxicore-repeater-admin.md`](docs/oxicore-repeater-admin.md): logging
@@ -234,6 +236,7 @@ keep their licence files under [`vendor/`](vendor/).
 | Embassy | <https://github.com/embassy-rs/embassy> | Embassy project and contributors | MIT OR Apache-2.0 | Async runtime, nRF52 HAL, sync and time |
 | esp-hal, esp-radio, esp-storage | <https://github.com/esp-rs/esp-hal> | esp-rs and contributors | MIT OR Apache-2.0 | ESP32-S3 HAL, Wi-Fi and BLE radio (with Espressif's precompiled radio libraries), flash; esp-storage vendored |
 | TrouBLE (`trouble-host`) | <https://github.com/embassy-rs/trouble> | Embassy project and contributors | Apache-2.0 OR MIT | BLE host on ESP32-S3 (vendored) |
+| esp32-unified-ota | <https://github.com/derpyspike/esp32-unified-ota> | Jenny (`derpyspike`) and contributors | GPL-3.0 | The Wi-Fi/BLE OTA loader (MeshtasticOTA) in the second app slot; the Heltec V3 boot image includes the pinned release binary (`scripts/fetch-ota-loader.py`), not compiled from source |
 | nrf-softdevice | <https://github.com/embassy-rs/nrf-softdevice> | Embassy project and contributors | MIT OR Apache-2.0 (S140 bindings: Nordic licence) | The S140 SoftDevice BLE stack on nRF52 (vendored) |
 | lora-phy | <https://github.com/embassy-rs/lora-phy> | Embassy project and contributors | MIT OR Apache-2.0 | SX126x / LR11x0 radio driver, with OxiMesh's LR2021 driver added (vendored) |
 | RadioLib | <https://github.com/jgromes/RadioLib> | Jan Gromeš (`jgromes`) and contributors | MIT | LR2021 opcodes, constants and sequences (7.7.1) |
@@ -247,5 +250,22 @@ keep their licence files under [`vendor/`](vendor/).
 
 AGPL-3.0-or-later. OxiMesh is a derivative work of the AGPL-licensed Nexus
 and Meshtastic firmware. See [`LICENSE`](LICENSE).
+
+### Additional permission (AGPL §7)
+
+As an additional permission under section 7 of the GNU Affero General Public
+License version 3, the copyright holders of OxiMesh give you permission to
+combine OxiMesh with the following and to convey the resulting firmware images:
+
+- Nordic Semiconductor's SoftDevice interface (the `nrf-softdevice-*`
+  bindings under `LICENSE-NORDIC`) and the SoftDevice it calls;
+- Espressif's precompiled radio and PHY libraries (Wi-Fi, BLE, coexistence,
+  linked through `esp-radio` / `esp-wifi-sys`).
+
+The terms of the AGPL do not apply to those parts: you need not provide their
+source code, and their own licence terms (such as Nordic's restriction to
+Nordic chips) continue to apply to them. Everything else in the image stays
+under the AGPL. If you modify OxiMesh, you may extend this permission to your
+version, but you are not obliged to do so.
 
 <p align="center"><sub>With ♥ by <a href="https://github.com/derpyspike">@derpyspike</a></sub></p>

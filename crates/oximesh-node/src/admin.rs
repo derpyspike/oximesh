@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Local AdminMessage handling.
 //!
 //! This is the phone-facing admin path: a `ToRadio.Packet` with
@@ -78,7 +80,11 @@ fn merge_security(
     mut incoming: Config_::SecurityConfig,
     current: &Config_::SecurityConfig,
 ) -> Config_::SecurityConfig {
-    if incoming.private_key.len() != 32 && current.private_key.len() == 32 {
+    // An all-zero key counts as omitted (review H-05): it would clamp to a
+    // fixed, well-known identity.
+    let omitted = |key: &[u8]| key.len() != 32 || key.iter().all(|&byte| byte == 0);
+    let kept = omitted(&incoming.private_key) && !omitted(&current.private_key);
+    if kept {
         state::log(format_args!(
             "admin: security set omitted the private key; keeping the identity keypair"
         ));
@@ -94,9 +100,10 @@ fn merge_security(
         rotated.private_key = incoming.private_key.clone();
         incoming = rotated;
     }
-    // First provisioning generates a key; a private key supplied without its
-    // public key derives it, and so does one whose public key is on the
-    // low-entropy list. A private key that derives a listed key is replaced
+    // First provisioning (or an all-zero private key) generates a key; a
+    // supplied private key always derives its public key, so a pair that
+    // does not match, or a listed key behind a decoy public key, cannot be
+    // stored (review H-05). A private key that derives a listed key is replaced
     // by a new pair, and the app told why (C++ handleSetConfig,
     // LOW_ENTROPY_KEY_RESTORE_REJECTED).
     let generate = || {
@@ -104,11 +111,12 @@ fn merge_security(
         state::random_bytes(&mut seed);
         oximesh_crypto::PkiIdentity::generate(|private| *private = seed)
     };
-    let identity = if incoming.private_key.len() != 32 {
+    // The node's own stored pair, kept, is not derived again.
+    let identity = if kept {
+        None
+    } else if omitted(&incoming.private_key) {
         Some(generate())
-    } else if incoming.public_key.len() != 32
-        || oximesh_crypto::is_low_entropy_public_key(&incoming.public_key)
-    {
+    } else {
         let mut private = [0u8; 32];
         private.copy_from_slice(&incoming.private_key);
         let derived = oximesh_crypto::PkiIdentity::from_private(private);
@@ -123,8 +131,6 @@ fn merge_security(
         } else {
             Some(derived)
         }
-    } else {
-        None
     };
     if let Some(identity) = identity {
         incoming.private_key =
@@ -156,6 +162,13 @@ fn is_response(message: &AdminMessage) -> bool {
                 | P::GetNodeRemoteHardwarePinsResponse(_)
         )
     )
+}
+
+/// Whether an admin packet from the mesh needs an authorised sender: any
+/// readable one that is not itself an answer to a request.
+#[inline(never)]
+pub fn needs_authority(data: &Data) -> bool {
+    decode_admin(data).is_ok_and(|message| !is_response(&message))
 }
 
 /// Handles an admin packet addressed to this node.
@@ -217,7 +230,10 @@ pub fn handle(packet: &MeshPacket) -> Option<MeshPacket> {
                 return None;
             }
             reply_with(packet, || {
-                AdminMessage_::PayloadVariant::GetConfigResponse(config_for(kind.0))
+                AdminMessage_::PayloadVariant::GetConfigResponse(config_for(
+                    kind.0,
+                    packet.from != 0,
+                ))
             })
         }
         Some(AdminMessage_::PayloadVariant::GetChannelRequest(index)) => {
@@ -233,7 +249,10 @@ pub fn handle(packet: &MeshPacket) -> Option<MeshPacket> {
                 return None;
             }
             reply_with(packet, || {
-                AdminMessage_::PayloadVariant::GetModuleConfigResponse(module_config_for(kind.0))
+                AdminMessage_::PayloadVariant::GetModuleConfigResponse(module_config_for(
+                    kind.0,
+                    packet.from != 0,
+                ))
             })
         }
         Some(AdminMessage_::PayloadVariant::GetDeviceMetadataRequest(_)) => {
@@ -630,7 +649,7 @@ pub fn handle(packet: &MeshPacket) -> Option<MeshPacket> {
         | Some(AdminMessage_::PayloadVariant::GetNodeRemoteHardwarePinsResponse(_)) => None,
         Some(AdminMessage_::PayloadVariant::SetTimeOnly(seconds)) => {
             if seconds > 0 {
-                state::set_epoch_seconds(seconds);
+                state::set_wall_clock(state::ClockQuality::Ntp, seconds, false);
                 crate::state::log(core::format_args!("admin: time set to {seconds}"));
             }
             Some(response(packet, ack_data(packet.id)))
@@ -792,7 +811,27 @@ fn next_id() -> u32 {
     }
 }
 
-fn config_for(kind: i32) -> Config {
+/// C++ `secretReserved`: sent instead of a secret to a remote admin, and a
+/// set carrying it keeps the stored value (C++ `writeSecret`).
+const SECRET_RESERVED: &str = "sekrit";
+
+/// Keeps `current` when an admin set sends back the placeholder.
+fn keep_secret<const N: usize>(incoming: &mut heapless::String<N>, current: &heapless::String<N>) {
+    if incoming.as_str() == SECRET_RESERVED {
+        incoming.clone_from(current);
+    }
+}
+
+/// The placeholder in place of a secret.
+fn reserved<const N: usize>() -> heapless::String<N> {
+    heapless::String::try_from(SECRET_RESERVED).unwrap_or_default()
+}
+
+/// A config section for `GetConfigRequest`. A `remote` requester (over
+/// the mesh, `from != 0`) never gets the private key or the Wi-Fi PSK,
+/// even an authorised admin: they would travel over the air (C++,
+/// review C-01).
+fn config_for(kind: i32, remote: bool) -> Config {
     let config = state::config();
     let variant = if kind == AdminMessage_::ConfigType::DeviceConfig.0 {
         Config_::PayloadVariant::Device(config.device().cloned().unwrap_or_default())
@@ -801,7 +840,11 @@ fn config_for(kind: i32) -> Config {
     } else if kind == AdminMessage_::ConfigType::PowerConfig.0 {
         Config_::PayloadVariant::Power(config.power().cloned().unwrap_or_default())
     } else if kind == AdminMessage_::ConfigType::NetworkConfig.0 {
-        Config_::PayloadVariant::Network(config.network().cloned().unwrap_or_default())
+        let mut network = config.network().cloned().unwrap_or_default();
+        if remote {
+            network.wifi_psk = reserved();
+        }
+        Config_::PayloadVariant::Network(network)
     } else if kind == AdminMessage_::ConfigType::DisplayConfig.0 {
         Config_::PayloadVariant::Display(config.display().cloned().unwrap_or_default())
     } else if kind == AdminMessage_::ConfigType::LoraConfig.0 {
@@ -809,7 +852,11 @@ fn config_for(kind: i32) -> Config {
     } else if kind == AdminMessage_::ConfigType::BluetoothConfig.0 {
         Config_::PayloadVariant::Bluetooth(config.bluetooth().cloned().unwrap_or_default())
     } else if kind == AdminMessage_::ConfigType::SecurityConfig.0 {
-        Config_::PayloadVariant::Security(config.security().cloned().unwrap_or_default())
+        let mut security = config.security().cloned().unwrap_or_default();
+        if remote {
+            security.private_key.clear();
+        }
+        Config_::PayloadVariant::Security(security)
     } else if kind == AdminMessage_::ConfigType::SessionkeyConfig.0 {
         Config_::PayloadVariant::Sessionkey(Default::default())
     } else {
@@ -821,10 +868,16 @@ fn config_for(kind: i32) -> Config {
     }
 }
 
-fn module_config_for(kind: i32) -> ModuleConfig {
+/// A module section for `GetModuleConfigRequest`; a `remote` requester
+/// gets the MQTT password as the placeholder (C++, review C-01).
+fn module_config_for(kind: i32, remote: bool) -> ModuleConfig {
     let config = state::module_config();
     let variant = if kind == AdminMessage_::ModuleConfigType::MqttConfig.0 {
-        ModuleConfig_::PayloadVariant::Mqtt(config.mqtt().cloned().unwrap_or_default())
+        let mut mqtt = config.mqtt().cloned().unwrap_or_default();
+        if remote {
+            mqtt.password = reserved();
+        }
+        ModuleConfig_::PayloadVariant::Mqtt(mqtt)
     } else if kind == AdminMessage_::ModuleConfigType::SerialConfig.0 {
         ModuleConfig_::PayloadVariant::Serial(config.serial().cloned().unwrap_or_default())
     } else if kind == AdminMessage_::ModuleConfigType::ExtnotifConfig.0 {
@@ -909,15 +962,16 @@ pub(crate) fn set_channel(channel: oximesh_proto::meshtastic::Channel) -> bool {
     }
 
     let mut channels = state::channels();
-    if let Some(slot) = channels
-        .channels
-        .iter_mut()
-        .find(|slot| slot.index == index)
-    {
-        *slot = channel;
-    } else if channels.channels.push(channel).is_err() {
-        return false;
+    oximesh_mesh::normalize_channels(&mut channels);
+    // A new primary demotes the old one (C++ `Channels::setChannel`).
+    if channel.role == oximesh_proto::meshtastic::Channel_::Role::Primary {
+        for slot in channels.channels.iter_mut() {
+            if slot.role == oximesh_proto::meshtastic::Channel_::Role::Primary {
+                slot.role = oximesh_proto::meshtastic::Channel_::Role::Secondary;
+            }
+        }
     }
+    channels.channels[index as usize] = channel;
 
     state::set_channels(channels)
 }
@@ -997,7 +1051,10 @@ fn set_config(config: Config) -> bool {
         Config_::PayloadVariant::Power(value) => {
             local.set_power(value);
         }
-        Config_::PayloadVariant::Network(value) => {
+        Config_::PayloadVariant::Network(mut value) => {
+            if let Some(current) = local.network() {
+                keep_secret(&mut value.wifi_psk, &current.wifi_psk);
+            }
             // Wi-Fi reads its config only at boot, so a change reboots, as
             // C++ does (C++ reboots on every network set; an unchanged one
             // keeps running here). Not inside an open edit transaction.
@@ -1018,7 +1075,8 @@ fn set_config(config: Config) -> bool {
         Config_::PayloadVariant::Display(value) => {
             local.set_display(value);
         }
-        Config_::PayloadVariant::Lora(value) => {
+        Config_::PayloadVariant::Lora(mut value) => {
+            state::normalize_fem_lna(&mut value);
             local.set_lora(value);
         }
         Config_::PayloadVariant::Bluetooth(value) => {
@@ -1063,7 +1121,10 @@ fn set_module_config(config: ModuleConfig) -> bool {
     let mut local = state::module_config();
 
     match variant {
-        ModuleConfig_::PayloadVariant::Mqtt(value) => {
+        ModuleConfig_::PayloadVariant::Mqtt(mut value) => {
+            if let Some(current) = local.mqtt() {
+                keep_secret(&mut value.password, &current.password);
+            }
             // C++ `isValidConfig`: refused, not saved, and the app is told why.
             if let Err(reason) = crate::mqtt::validate(&value) {
                 state::notify_phone(
@@ -1074,7 +1135,23 @@ fn set_module_config(config: ModuleConfig) -> bool {
                 );
                 return false;
             }
-            local.set_mqtt(value)
+            // The Wi-Fi task reads the broker only when it connects, so a
+            // change reboots, as C++ does after every module config set
+            // (review M-10e); not inside an open edit transaction.
+            let changed = local.mqtt() != Some(&value);
+            local.set_mqtt(value);
+            if changed {
+                if edit_transaction_open() {
+                    EDIT_ACTIVITY_MS.store(state::now_ms(), Ordering::Relaxed);
+                    state::queue_log("MQTT config saved; reboot required");
+                } else {
+                    state::log(format_args!(
+                        "admin: MQTT changed, rebooting in {DEFAULT_REBOOT_SECONDS} s"
+                    ));
+                    state::request_reset(DEFAULT_REBOOT_SECONDS);
+                }
+            }
+            &mut local
         }
         ModuleConfig_::PayloadVariant::Serial(value) => local.set_serial(value),
         ModuleConfig_::PayloadVariant::ExternalNotification(value) => {
@@ -1134,6 +1211,7 @@ mod tests {
 
     #[test]
     fn a_security_set_without_a_private_key_keeps_the_identity() {
+        let _guard = state::node_test_lock();
         let mut current = security(7, 8);
         current.serial_enabled = true;
         let mut incoming = security(0, 0);
@@ -1147,6 +1225,7 @@ mod tests {
 
     #[test]
     fn a_bare_rotation_keeps_the_other_security_settings() {
+        let _guard = state::node_test_lock();
         let mut current = security(7, 8);
         current
             .admin_key
@@ -1161,14 +1240,76 @@ mod tests {
     }
 
     #[test]
-    fn a_restored_keypair_is_taken_as_is_and_managed_needs_an_admin_key() {
+    fn a_restored_keypair_derives_its_public_key_and_managed_needs_an_admin_key() {
+        let _guard = state::node_test_lock();
         let mut incoming = security(9, 4);
         incoming.serial_enabled = true;
         incoming.is_managed = true;
         let merged = super::merge_security(incoming, &security(7, 8));
         assert_eq!(merged.private_key.as_slice(), &[9; 32]);
-        assert_eq!(merged.public_key.as_slice(), &[4; 32]);
+        // The decoy public key is replaced by the derived one (review H-05).
+        let derived = oximesh_crypto::PkiIdentity::from_private([9; 32]);
+        assert_eq!(merged.public_key.as_slice(), derived.public_key());
         assert!(!merged.is_managed);
+    }
+
+    #[test]
+    fn an_all_zero_private_key_keeps_the_identity_or_gets_a_new_pair() {
+        let _guard = state::node_test_lock();
+        let mut incoming = security(0, 4);
+        incoming.private_key = heapless::Vec::from_slice(&[0; 32]).unwrap();
+        let merged = super::merge_security(incoming.clone(), &security(7, 8));
+        assert_eq!(merged.private_key.as_slice(), &[7; 32]);
+        assert_eq!(merged.public_key.as_slice(), &[8; 32]);
+        // Without an identity a pair is generated (from the platform RNG,
+        // unset in host tests); the decoy public key is never stored.
+        let fresh = super::merge_security(incoming, &security(0, 0));
+        assert_eq!(fresh.private_key.len(), 32);
+        assert_ne!(fresh.public_key.as_slice(), &[4; 32]);
+    }
+
+    /// Review C-01: secrets never go to a remote admin, and the
+    /// placeholder coming back keeps them.
+    #[test]
+    fn remote_reads_get_placeholders_and_a_placeholder_set_keeps_the_secret() {
+        let _guard = state::node_test_lock();
+        let mut config = state::config();
+        let mut network = config.network().cloned().unwrap_or_default();
+        network.wifi_psk = heapless::String::try_from("hunter22").unwrap();
+        config.set_network(network);
+        let mut sec = config.security().cloned().unwrap_or_default();
+        sec.private_key = heapless::Vec::from_slice(&[7; 32]).unwrap();
+        config.set_security(sec);
+        state::set_config(config);
+
+        let network = |remote| match config_for(AdminMessage_::ConfigType::NetworkConfig.0, remote)
+            .payload_variant
+        {
+            Some(Config_::PayloadVariant::Network(network)) => network,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(network(true).wifi_psk.as_str(), "sekrit");
+        assert_eq!(network(false).wifi_psk.as_str(), "hunter22");
+        let Some(Config_::PayloadVariant::Security(remote)) =
+            config_for(AdminMessage_::ConfigType::SecurityConfig.0, true).payload_variant
+        else {
+            panic!("security");
+        };
+        assert!(remote.private_key.is_empty());
+        let Some(ModuleConfig_::PayloadVariant::Mqtt(mqtt)) =
+            module_config_for(AdminMessage_::ModuleConfigType::MqttConfig.0, true).payload_variant
+        else {
+            panic!("mqtt");
+        };
+        assert_eq!(mqtt.password.as_str(), "sekrit");
+
+        let mut incoming = network(true);
+        incoming.wifi_ssid = heapless::String::try_from("Other").unwrap();
+        assert!(set_config(Config {
+            payload_variant: Some(Config_::PayloadVariant::Network(incoming)),
+        }));
+        assert_eq!(network(false).wifi_psk.as_str(), "hunter22");
+        assert_eq!(network(false).wifi_ssid.as_str(), "Other");
     }
 
     fn request(message: AdminMessage) -> MeshPacket {
@@ -1187,6 +1328,7 @@ mod tests {
 
     #[test]
     fn owner_response_carries_the_request_id_and_local_destination() {
+        let _guard = state::node_test_lock();
         let reply = handle(&request(AdminMessage {
             r#payload_variant: Some(AdminMessage_::PayloadVariant::GetOwnerRequest(true)),
             ..AdminMessage::default()
@@ -1207,6 +1349,7 @@ mod tests {
 
     #[test]
     fn ui_config_request_returns_a_response() {
+        let _guard = state::node_test_lock();
         let reply = handle(&request(AdminMessage {
             r#payload_variant: Some(AdminMessage_::PayloadVariant::GetUiConfigRequest(true)),
             ..AdminMessage::default()
@@ -1252,6 +1395,7 @@ mod tests {
 
     #[test]
     fn a_contact_becomes_a_favourite_and_keeps_its_stored_key() {
+        let _guard = state::node_test_lock();
         crate::state::attach_internal_slots();
         let num = 0x7e57_c0de;
         add_contact(num, &[5; 32], false);
@@ -1286,6 +1430,7 @@ mod tests {
 
     #[test]
     fn remote_setters_require_the_session_passkey() {
+        let _guard = state::node_test_lock();
         let missing = remote_request(AdminMessage {
             r#payload_variant: Some(AdminMessage_::PayloadVariant::SetTimeOnly(1_800_000_000)),
             ..AdminMessage::default()
@@ -1320,6 +1465,7 @@ mod tests {
 
     #[test]
     fn fixed_position_sets_the_config_flag() {
+        let _guard = state::node_test_lock();
         let mut position = oximesh_proto::meshtastic::Position::default();
         position
             .set_latitude_i(404_160_000)
@@ -1347,6 +1493,7 @@ mod tests {
 
     #[test]
     fn blank_owner_names_are_rejected() {
+        let _guard = state::node_test_lock();
         let reply = handle(&request(AdminMessage {
             r#payload_variant: Some(AdminMessage_::PayloadVariant::SetOwner(
                 oximesh_proto::meshtastic::User {

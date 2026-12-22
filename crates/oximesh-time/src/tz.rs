@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! POSIX `TZ` strings, as Meshtastic's `device.tzdef` holds them
 //! (`CET-1CEST,M3.5.0,M10.5.0/3`): the UTC offset at a given moment,
 //! daylight saving included.

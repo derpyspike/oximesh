@@ -25,7 +25,7 @@ build. `/nexus` and the boot log show which file was built in
 | `[owner]` | `long_name`, `short_name` |
 | `[mqtt]` | `enabled`, `address`, `root`, `map_reporting_enabled` |
 | `[telemetry]` | `device_telemetry_enabled`, `device_update_interval`, `environment_measurement_enabled`, `environment_update_interval` |
-| `[[channel]]` | one per slot, 0 first (0 is primary): `name`, `psk` (base64, `"AQ=="` is the default key), `position_precision` (0 = not shared), `uplink_enabled`, `downlink_enabled`, `is_muted` |
+| `[[channel]]` | one per slot, 0 first (0 is primary): `name`, `psk` (base64, `"AQ=="` is the default key, `""` no encryption; base64 that is not whole bytes, like `"A"`, fails the build), `position_precision` (0 = not shared), `uplink_enabled`, `downlink_enabled`, `is_muted` |
 
 Enum values are written as their protobuf names, as in the app and in
 `USERPREFS` (`EU_868`, `LONG_FAST`, `CLIENT_MUTE`).

@@ -61,19 +61,20 @@ oximesh-proto, oximesh-crypto, oximesh-time, oximesh-radio,
 oximesh-policy, oximesh-meshcore, oximesh-rnode
 ```
 
-- Only the firmware crates use the hardware-side crates: `oximesh-boards`,
+- Only the firmware crates use the hardware-side crates:
   `oximesh-radio-sx126x`, `oximesh-ui` / `oximesh-ui-ssd1306` and
   `oximesh-mqtt` (the MQTT client packets, ESP32 Wi-Fi only). They also use
   lower crates directly (for example `oximesh-mesh` and `oximesh-proto`).
-- `oximesh-sim` is a host tool on top of `oximesh-boards`, `oximesh-crypto`,
-  `oximesh-phone` and `oximesh-time`.
+- `oximesh-sim` is a host tool on top of `oximesh-crypto`, `oximesh-phone`
+  and `oximesh-time`.
 - `oximesh-i2c` has no internal dependencies and no users yet.
 
 - A core crate must never depend on a firmware crate or a HAL.
 - `oximesh-mesh` may depend on `oximesh-proto`, `oximesh-crypto` and `oximesh-time`, but not on
   ESP-IDF, embassy-nrf, or a display driver.
-- Board-specific pin numbers belong in `oximesh-boards` or the firmware crate, not
-  in the mesh layer.
+- Board-specific pin numbers belong in the board manifest
+  (`boards/<family>/<board>/board.toml`) or the firmware crate, not in the
+  mesh layer.
 
 ## Memory and concurrency
 

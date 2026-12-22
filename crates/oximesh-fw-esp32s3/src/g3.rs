@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Station G3 PA (GPIO9, active high) and LNA (GPIO10, active low), as C++
 //! `NexusModule` drives them: detected at boot after the vault loads, then
 //! switched by `/nexus G3`.

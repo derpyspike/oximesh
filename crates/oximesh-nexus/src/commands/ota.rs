@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! ESP32 firmware updates: `WIFIOTA`, `OTAMODE` and `ROLLBACK`.
 //!
 //! `WIFIOTA` reports the `app1` slot as C++ does, plus two OxiMesh lines (the
@@ -15,7 +17,7 @@ use crate::response::Response;
 /// `WIFIOTA` / `OTA` / `OTAINFO`.
 pub const WIFIOTA: CommandSpec = CommandSpec {
     names: &["WIFIOTA", "OTA", "OTAINFO"],
-    usage: "WIFIOTA",
+    usage: help_text!("WIFIOTA"),
     summary: help_text!("ESP32 OTA loader info, update mode and running slot"),
     category: Category::System,
     scope: Scope::Any,
@@ -25,7 +27,7 @@ pub const WIFIOTA: CommandSpec = CommandSpec {
 /// `OTAMODE`.
 pub const OTAMODE: CommandSpec = CommandSpec {
     names: &["OTAMODE"],
-    usage: "OTAMODE [MT|AB]",
+    usage: help_text!("OTAMODE [MT|AB]"),
     summary: help_text!("Show or set how updates are taken: OTA loader (MT) or A/B slots"),
     category: Category::System,
     scope: Scope::Any,
@@ -35,7 +37,7 @@ pub const OTAMODE: CommandSpec = CommandSpec {
 /// `ROLLBACK`.
 pub const ROLLBACK: CommandSpec = CommandSpec {
     names: &["ROLLBACK"],
-    usage: "ROLLBACK",
+    usage: help_text!("ROLLBACK"),
     summary: help_text!("Boot the firmware in the other app slot"),
     category: Category::System,
     scope: Scope::Any,
@@ -46,7 +48,7 @@ pub const ROLLBACK: CommandSpec = CommandSpec {
 #[cfg(feature = "radio-ota")]
 pub const OXIOTA: CommandSpec = CommandSpec {
     names: &["OXIOTA"],
-    usage: "OXIOTA [OFFER [ch]|QUERY [ch]|STOP]",
+    usage: help_text!("OXIOTA [OFFER [ch]|QUERY [ch]|STOP]"),
     summary: help_text!(
         "Updates in checked blocks: status, offer to or ask radio neighbours, stop"
     ),

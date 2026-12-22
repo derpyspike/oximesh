@@ -315,6 +315,16 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
         Ok((target, split_now, id))
     }
 
+    /// Whether a pair after `pair` in its directory holds `name`.
+    fn name_in_later_pairs(&self, pair: &MetadataPair, name: &str) -> Result<bool> {
+        for later in self.metadata_pair_chain(pair)?.iter().skip(1) {
+            if later.files()?.iter().any(|file| file.name == name) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn create_target_in_chain(
         &self,
         pair: &MetadataPair,
@@ -337,6 +347,13 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
             let hardtail = current.hardtail()?;
             let belongs_here =
                 files.last().is_none_or(|last| name <= last.name.as_str()) || hardtail.is_none();
+            // OxiMesh: read the rest of the chain before deciding the name is
+            // new. An empty pair says nothing about the later ones, and what
+            // was put in one before may be out of order, so a name kept
+            // further on was not seen and got created twice.
+            if belongs_here && self.name_in_later_pairs(&current, name)? {
+                return Err(Error::AlreadyExists);
+            }
             if belongs_here {
                 let split_now = hardtail.is_none()
                     && self.should_split_pair_before_append(&current)?

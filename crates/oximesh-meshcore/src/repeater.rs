@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The JenCore relay (C++ `JenCoreRepeater`): sniffs MeshCore frames,
 //! relays floods and the direct frames whose next hop is us, answers
 //! neighbour discovery and sends our own frames (ADVERTs, discovery replies).
@@ -142,6 +144,11 @@ pub struct Config {
     pub advert_type: u8,
     /// `JC ADVTAG`: our ADVERTs carry the firmware tag.
     pub advert_tag: bool,
+    /// `JC BRIDGE`: MeshCore texts, DMs and nodes become Meshtastic
+    /// packets for the phone, and the phone's `JC:` texts leave as
+    /// MeshCore. Off by default (Jenny, 2026-12-20): the MeshCore app and
+    /// JRAW carry OxiCore to the phone instead.
+    pub bridge: bool,
 }
 
 impl Default for Config {
@@ -157,6 +164,7 @@ impl Default for Config {
             advert_flood_min: 0,
             advert_type: 0,
             advert_tag: true,
+            bridge: false,
         }
     }
 }
@@ -819,6 +827,7 @@ const TEST_CLIENT_PUBLIC: [u8; 32] = [
 /// `AdvertDataBuilder`: latitude and longitude, then FEAT2 (`tag`), before
 /// the name, which gets the rest of the 32 bytes): a flood with
 /// `flood_path_len` as its path length byte, or zero-hop. Its length.
+#[allow(clippy::too_many_arguments)] // the advert's fields, as upstream's builder
 pub fn advert_frame(
     identity: &Identity,
     node_type: u8,

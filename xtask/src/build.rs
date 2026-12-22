@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `xtask build` and `xtask flash`.
 //!
 //! This is the first step toward the full PlatformIO replacement: one board
@@ -226,6 +228,11 @@ fn build_command(board: &BoardManifest, features: &[String], release: bool) -> C
             // names the copy that was kept.
             if !flags.contains("--icf") {
                 flags.push_str(" -Clink-arg=--icf=all");
+            }
+            // The outliner (on at `z`) looks again at what it left, up to
+            // four more times: about 0.7 KB on the ProMicro.
+            if !flags.contains("machine-outliner-reruns") {
+                flags.push_str(" -Cllvm-args=-machine-outliner-reruns=4");
             }
             command.env("CARGO_UNSTABLE_BUILD_STD", "core,alloc");
             // core and alloc in their smaller forms (sorting, integer
@@ -494,7 +501,13 @@ mod tests {
 
         assert_eq!(
             features,
-            vec!["jencore", "nodes-50", "nodes-in-psram", "psram-buffers"]
+            vec![
+                "jencore",
+                "lora-fem",
+                "nodes-50",
+                "nodes-in-psram",
+                "psram-buffers"
+            ]
         );
     }
 }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! APRS on a LoRa tier shared with Meshtastic, MeshCore and RNode: the
 //! content check has to take every APRS frame and nothing else.
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! nRF52840 firmware entry points.
 //!
 //! The first targets are the Seeed Wio Tracker L1 and the DIY ProMicro with an
@@ -14,15 +16,15 @@ extern crate alloc;
 
 /// Critical-section implementation for non-BLE builds.
 ///
-/// BLE builds use MPSL's implementation, which keeps the RADIO/RTC0/TIMER0
-/// interrupts reserved for the controller.
-#[cfg(all(feature = "firmware", not(any(feature = "ble", feature = "ble-s140"))))]
+/// BLE builds use nrf-softdevice's, which keeps the SoftDevice's interrupts
+/// running.
+#[cfg(all(feature = "firmware", not(feature = "ble-s140")))]
 struct CriticalSection;
 
-#[cfg(all(feature = "firmware", not(any(feature = "ble", feature = "ble-s140"))))]
+#[cfg(all(feature = "firmware", not(feature = "ble-s140")))]
 critical_section::set_impl!(CriticalSection);
 
-#[cfg(all(feature = "firmware", not(any(feature = "ble", feature = "ble-s140"))))]
+#[cfg(all(feature = "firmware", not(feature = "ble-s140")))]
 // SAFETY: single-core Cortex-M4: masking interrupts with PRIMASK excludes every
 // other context, and `release` restores exactly the state `acquire` saw.
 unsafe impl critical_section::Impl for CriticalSection {
@@ -39,7 +41,6 @@ unsafe impl critical_section::Impl for CriticalSection {
     }
 }
 
-pub use oximesh_boards as boards;
 #[cfg(feature = "firmware")]
 pub use oximesh_node::state;
 
@@ -50,8 +51,6 @@ pub const PLATFORM: &str = "nrf52840";
 pub mod battery_task;
 #[cfg(all(feature = "firmware", feature = "ble-s140"))]
 pub mod ble_s140;
-#[cfg(all(feature = "firmware", feature = "ble"))]
-pub mod ble_task;
 #[cfg(feature = "firmware")]
 pub mod boot_phase;
 #[cfg(all(feature = "firmware", oximesh_pin = "button"))]
@@ -164,6 +163,9 @@ pub mod usb_log {
 #[cfg(feature = "firmware")]
 pub fn random_bytes(bytes: &mut [u8]) {
     let rng = embassy_nrf::pac::RNG;
+    // Bias correction on: without it the bytes are not uniform, and the
+    // PKI identity and channel keys come from here (review M-03).
+    rng.config().write(|config| config.set_dercen(true));
     rng.tasks_start().write_value(1);
 
     for byte in bytes {
@@ -197,18 +199,18 @@ pub(crate) static S140_ENABLED: core::sync::atomic::AtomicBool =
 /// itself, so earlier output cannot be recovered from a later state. It
 /// replaces a 32-bit xorshift whose whole state could be brute-forced from
 /// one public key (review CR-02).
-#[cfg(any(feature = "ble", feature = "ble-s140"))]
+#[cfg(feature = "ble-s140")]
 static SOFTWARE_RNG: critical_section::Mutex<core::cell::Cell<[u8; 32]>> =
     critical_section::Mutex::new(core::cell::Cell::new([0; 32]));
 
-#[cfg(any(feature = "ble", feature = "ble-s140"))]
+#[cfg(feature = "ble-s140")]
 fn seed_software_rng() {
     let mut seed = [0u8; 32];
     random_bytes(&mut seed);
     critical_section::with(|cs| SOFTWARE_RNG.borrow(cs).set(seed));
 }
 
-#[cfg(any(feature = "ble", feature = "ble-s140"))]
+#[cfg(feature = "ble-s140")]
 fn software_random(bytes: &mut [u8]) {
     use sha2::{Digest, Sha256};
     critical_section::with(|cs| {
@@ -236,13 +238,6 @@ fn software_random(bytes: &mut [u8]) {
 pub fn init_state_platform() {
     state::set_clock(|| embassy_time::Instant::now().as_millis() as u32);
     state::set_logger(log);
-    #[cfg(feature = "ble")]
-    {
-        // Seed (32 hardware bytes) before MPSL takes the hardware RNG, then
-        // keep the radio stack's random source self-contained.
-        seed_software_rng();
-        state::set_random(software_random);
-    }
     #[cfg(feature = "ble-s140")]
     {
         // Seed now (32 bytes), while the hardware RNG is still available. Identity
@@ -251,7 +246,7 @@ pub fn init_state_platform() {
         seed_software_rng();
         state::set_random(random_bytes);
     }
-    #[cfg(not(any(feature = "ble", feature = "ble-s140")))]
+    #[cfg(not(feature = "ble-s140"))]
     state::set_random(random_bytes);
 
     let ficr = embassy_nrf::pac::FICR;
@@ -516,8 +511,8 @@ pub async fn stack_task() {
 
 /// Samples heap usage forever.
 ///
-/// This runs in all builds, including BLE builds where MPSL owns the TEMP
-/// peripheral and the temperature task is not started.
+/// This runs in all builds, including BLE builds where the SoftDevice owns
+/// the TEMP peripheral and the temperature task is not started.
 #[cfg(feature = "firmware")]
 #[embassy_executor::task]
 pub async fn heap_task() {

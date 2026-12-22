@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `FSIG`: the signature firewall. Up to 8 byte strings (16 bytes each);
 //! decoded payloads containing one are dropped. Stored in the vault as C++
 //! `NexusSignature[8]`: 16 bytes, length, display type.
@@ -21,7 +23,7 @@ use crate::response::Response;
 /// `FSIG`.
 pub const FSIG: CommandSpec = CommandSpec {
     names: &["FSIG"],
-    usage: "FSIG [LIST|SET <1-8> <hex|base64|text>|OFF <1-8>]",
+    usage: help_text!("FSIG [LIST|SET <1-8> <hex|base64|text>|OFF <1-8>]"),
     summary: help_text!("Drop payloads containing a byte signature"),
     category: Category::Firewall,
     scope: Scope::Any,

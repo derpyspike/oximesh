@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The buzzer's system sounds: boot, shutdown, GPS on and off. C++ plays
 //! them (`buzz.cpp` `playStartMelody`, `playShutdownMelody`,
 //! `playGPSEnableBeep`, `playGPSDisableBeep`) at the same moments; the

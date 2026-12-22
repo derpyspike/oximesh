@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The digipeater, as CA2RXU's iGate firmware does it.
 //!
 //! Follows `LoRa_APRS_iGate/src/digi_utils.cpp` (`processLoRaPacket`,
@@ -399,12 +401,13 @@ impl<const N: usize> Digipeater<N> {
     }
 }
 
-/// The inner sender and information field of a `}` packet.
+/// The inner sender and information field of a `}` packet. The sender's
+/// `>` must come before the colon that ends the inner header.
 fn third_party(info: &[u8]) -> Option<(&[u8], &[u8])> {
     let inner = info.strip_prefix(b"}")?;
-    let sender_end = inner.iter().position(|&byte| byte == b'>')?;
     let colon = inner.iter().position(|&byte| byte == b':')?;
-    Some((inner.get(..sender_end)?, inner.get(colon + 1..)?))
+    let sender_end = inner[..colon].iter().position(|&byte| byte == b'>')?;
+    Some((&inner[..sender_end], &inner[colon + 1..]))
 }
 
 #[cfg(test)]
@@ -680,6 +683,17 @@ mod tests {
         // The outer sender's shape is not checked for third-party packets.
         let tactical = "MET10>APLRG1,WIDE1-1:}EB1YYY>APRS,TCPIP,MET10*:>x";
         assert!(repeat(&mut digi, tactical, 0).is_ok());
+    }
+
+    /// Review M-14e: a `>` only in the text after the colon is no inner
+    /// header.
+    #[test]
+    fn third_party_header_ends_at_its_colon() {
+        assert_eq!(
+            third_party(b"}EB1ZZZ>APRS,TCPIP*::EA4AAA-7 :a>b"),
+            Some((&b"EB1ZZZ"[..], &b":EA4AAA-7 :a>b"[..]))
+        );
+        assert_eq!(third_party(b"}EB1ZZZ:a>b"), None);
     }
 
     #[test]

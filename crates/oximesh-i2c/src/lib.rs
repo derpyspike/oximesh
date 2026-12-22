@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Modular I2C bus sharing.
 //!
 //! A board can own several independent I2C peripherals, and each peripheral
@@ -12,8 +14,8 @@
 #![no_std]
 
 pub mod drv2605;
-pub mod scan;
 pub mod ina;
+pub mod scan;
 pub mod spa06;
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;

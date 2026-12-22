@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `DROP`, `UNDROP`, `DROPS`, `HEXDROPS` and `SETHEX`: the firewall's
 //! ingress drop mask, with C++ Nexus tag names and replies.
 
@@ -15,7 +17,7 @@ use crate::response::Response;
 /// `DROP`.
 pub const DROP: CommandSpec = CommandSpec {
     names: &["DROP"],
-    usage: "DROP <tag>",
+    usage: help_text!("DROP <tag>"),
     summary: help_text!("Drop received packets of a kind (HELP DROP for tags)"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -25,7 +27,7 @@ pub const DROP: CommandSpec = CommandSpec {
 /// `UNDROP`.
 pub const UNDROP: CommandSpec = CommandSpec {
     names: &["UNDROP"],
-    usage: "UNDROP <tag>",
+    usage: help_text!("UNDROP <tag>"),
     summary: help_text!("Stop dropping received packets of a kind"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -35,7 +37,7 @@ pub const UNDROP: CommandSpec = CommandSpec {
 /// `DROPS`.
 pub const DROPS: CommandSpec = CommandSpec {
     names: &["DROPS"],
-    usage: "DROPS",
+    usage: help_text!("DROPS"),
     summary: help_text!("List the active drop tags"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -45,7 +47,7 @@ pub const DROPS: CommandSpec = CommandSpec {
 /// `HEXDROPS`.
 pub const HEXDROPS: CommandSpec = CommandSpec {
     names: &["HEXDROPS"],
-    usage: "HEXDROPS",
+    usage: help_text!("HEXDROPS"),
     summary: help_text!("Show the drop mask as hex"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -55,7 +57,7 @@ pub const HEXDROPS: CommandSpec = CommandSpec {
 /// `SETHEX`.
 pub const SETHEX: CommandSpec = CommandSpec {
     names: &["SETHEX"],
-    usage: "SETHEX <hex>",
+    usage: help_text!("SETHEX <hex>"),
     summary: help_text!("Set the whole drop mask from hex"),
     category: Category::Firewall,
     scope: Scope::Any,

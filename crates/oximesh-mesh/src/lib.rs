@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Meshtastic packet, routing and NodeDB types.
 //!
 //! Phase 1 fills in the actual codec, router and node table. The newtypes in
@@ -18,7 +20,9 @@ pub mod relay;
 pub mod route_health;
 
 pub use channel::{channel_hash, expand_psk, xor_hash, DEFAULT_PSK};
-pub use channel_table::{ChannelEntry, ChannelTable, ChannelTableError, MAX_CHANNELS};
+pub use channel_table::{
+    normalize as normalize_channels, ChannelEntry, ChannelTable, ChannelTableError, MAX_CHANNELS,
+};
 pub use frame::{decode_frame, encode_frame, replace_header, FrameError};
 pub use node_db::{
     satellite_slots_in, slots_in, NodeRecord, NodeSlot, NodeTable, Protection, Satellite,

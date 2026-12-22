@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Security commands with the C++ texts: `SECURITY`/`SEC`, `SKEY`,
 //! `TRUSTED`, `FEATURES` and `CHECKSIG`. Settings live in the vault (RAM
 //! until `SAVE`).
@@ -7,7 +9,7 @@ use core::fmt::Write as _;
 use heapless::String;
 use oximesh_store::nexus_vault::{fields, NexusVault};
 
-use crate::args::atoi;
+use crate::args::{atoi, strtol};
 use crate::context::NexusContext;
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -299,7 +301,8 @@ fn trusted(
     }
     let (slot_text, rest) = token(p, 7);
     let name = rest.trim_start_matches(' ');
-    let slot = atoi(slot_text);
+    // Not a number is no slot, not slot 0 as C++ `atoi` (review M-15).
+    let slot = strtol(slot_text).0.map_or(-1, |slot| slot.clamp(-1, 2));
     if !(0..2).contains(&slot) {
         write!(out, "OM: Invalid slot (0-1)")?;
         return Ok(());
@@ -339,7 +342,7 @@ fn trusted(
 }
 
 /// FEATURES bits (C++ `FEATURE_*`): bit, reply name, accepted names.
-const FEATURE_BITS: [(u64, &str, &[&str]); 5] = [
+const FEATURE_BITS: [(u64, &str, &[&str]); 7] = [
     (
         1 << 0,
         "FORWARD_OPAQUE_TO_PHONE",
@@ -361,6 +364,8 @@ const FEATURE_BITS: [(u64, &str, &[&str]); 5] = [
         "RAW_TUNNEL_TO_PHONE",
         &["RAW_TUNNEL_TO_PHONE", "RAW_TUNNEL", "RAW"],
     ),
+    (1 << 5, "BASEFILL", &["BASEFILL", "BFILL"]),
+    (1 << 6, "BASEEARLY", &["BASEEARLY", "BEARLY"]),
 ];
 
 fn hex64(mask: u64) -> String<20> {
@@ -392,13 +397,15 @@ fn features(
         let state = |flag: u64| if mask & flag != 0 { "ON" } else { "off" };
         write!(
             out,
-            "OM FEATURES: {}\nFORWARD_OPAQUE_TO_PHONE:      {}\nFORWARD_FOREIGN_PKI_TO_PHONE: {}\nDISABLE_AGC_RESET:            {}\nRAW_TUNNEL_TO_PHONE:          {}\nLATEBASE:                     {}",
+            "OM FEATURES: {}\nOPAQUE:{} PKI:{} DISABLE_AGC_RESET:{} RAW:{}\nLATEBASE:{} BASEFILL:{} BASEEARLY:{}",
             hex64(mask),
             state(1 << 0),
             state(1 << 1),
             state(1 << 2),
             state(1 << 4),
             state(1 << 3),
+            state(1 << 5),
+            state(1 << 6),
         )?;
         return Ok(());
     }
@@ -445,7 +452,7 @@ fn features(
     else {
         write!(
             out,
-            "OM FEATURES: unknown name '{name}' (try FORWARD_OPAQUE_TO_PHONE / FORWARD_FOREIGN_PKI_TO_PHONE / DISABLE_AGC_RESET / RAW_TUNNEL / LATEBASE)"
+            "OM FEATURES: unknown name '{name}' (try OPAQUE / PKI / AGC / RAW / LATEBASE / BASEFILL / BASEEARLY)"
         )?;
         return Ok(());
     };
@@ -601,6 +608,11 @@ mod tests {
             run(&mut context, "/nexus-local TRUSTED 2"),
             "🔴 OM: Invalid slot (0-1)"
         );
+        // Not a number is no slot, not slot 0 (M-15).
+        assert_eq!(
+            run(&mut context, "/nexus-local TRUSTED ops Admins"),
+            "🔴 OM: Invalid slot (0-1)"
+        );
         assert_eq!(
             run(&mut context, "/nexus-local TRUSTED"),
             "🔴 OM TRUSTED Slots:\n[0]  (OFF)\n[1] Ops (OFF)"
@@ -608,6 +620,18 @@ mod tests {
         assert_eq!(
             run(&mut context, "/nexus-local FEATURES agc"),
             "🔴 OM FEATURES: DISABLE_AGC_RESET ON (mask=0x0000000000000004)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local FEATURES bfill"),
+            "🔴 OM FEATURES: BASEFILL ON (mask=0x0000000000000024)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local FEATURES BASEEARLY ON"),
+            "🔴 OM FEATURES: BASEEARLY ON (mask=0x0000000000000064)"
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local FEATURES"),
+            "🔴 OM FEATURES: 0x0000000000000064\nOPAQUE:off PKI:off DISABLE_AGC_RESET:ON RAW:off\nLATEBASE:off BASEFILL:ON BASEEARLY:ON"
         );
         assert_eq!(
             run(&mut context, "/nexus-local FEATURES 0x18"),

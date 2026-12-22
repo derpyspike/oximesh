@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Channel listing commands.
 
 use core::fmt::Write as _;
@@ -58,7 +60,7 @@ pub fn channel_name(context: &dyn NexusContext, index: u8) -> heapless::String<1
 /// `CHASH` / `CH` / `CHANNELS`.
 pub const CHASH: CommandSpec = CommandSpec {
     names: &["CHASH", "CH", "CHANNELS", "CHHASHES"],
-    usage: "CHASH",
+    usage: help_text!("CHASH"),
     summary: help_text!("List channel slots, names, roles and hashes"),
     category: Category::Channels,
     scope: Scope::Any,

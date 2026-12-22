@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Meshtastic module capability registry.
 //!
 //! This is the single place that decides whether a Meshtastic module is built
@@ -9,7 +11,7 @@
 //! hardware-dependent modules are still registered here so the phone gets a
 //! stable exclusion mask and a clear "not supported" path.
 
-use oximesh_proto::meshtastic::{ExcludedModules, LocalConfig, LocalModuleConfig};
+use oximesh_proto::meshtastic::ExcludedModules;
 
 /// A Meshtastic module known to the target matrix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,72 +205,6 @@ impl ModuleKind {
             | Self::HopScaling => return None,
         };
         Some(bit as u32)
-    }
-
-    /// Whether the module is enabled by the persisted configuration.
-    ///
-    /// Core protocol modules are always active. Optional modules follow their
-    /// own config flag and default to off when the config is absent.
-    pub fn runtime_enabled(self, config: &LocalConfig, modules: &LocalModuleConfig) -> bool {
-        match self {
-            Self::Admin
-            | Self::NodeInfo
-            | Self::TextMessage
-            | Self::Routing
-            | Self::Traceroute
-            | Self::Position
-            | Self::DeviceTelemetry => true,
-            Self::EnvironmentTelemetry => modules
-                .telemetry()
-                .is_some_and(|telemetry| telemetry.environment_update_interval != 0),
-            Self::PowerTelemetry => modules
-                .telemetry()
-                .is_some_and(|telemetry| telemetry.device_update_interval != 0),
-            Self::NeighborInfo => modules
-                .neighbor_info()
-                .is_some_and(|neighbor| neighbor.enabled),
-            Self::DetectionSensor => modules
-                .detection_sensor()
-                .is_some_and(|sensor| sensor.enabled),
-            Self::CannedMessage => modules
-                .canned_message()
-                .is_some_and(|canned| canned.enabled),
-            Self::ExternalNotification => modules
-                .external_notification()
-                .is_some_and(|notification| notification.enabled),
-            Self::Serial => modules.serial().is_some_and(|serial| serial.enabled),
-            Self::RemoteHardware => modules
-                .remote_hardware()
-                .is_some_and(|hardware| hardware.enabled),
-            Self::StatusMessage => modules
-                .statusmessage()
-                .is_some_and(|status| !status.node_status.is_empty()),
-            Self::MeshBeacon => modules
-                .mesh_beacon()
-                .is_some_and(|beacon| beacon.flags != 0),
-            Self::KeyVerification => true,
-            Self::Tak => {
-                modules.tak().is_some()
-                    && matches!(
-                        config
-                            .device()
-                            .map(|device| device.role)
-                            .unwrap_or_default(),
-                        oximesh_proto::meshtastic::Config_::DeviceConfig_::Role::Tak
-                            | oximesh_proto::meshtastic::Config_::DeviceConfig_::Role::TakTracker
-                    )
-            }
-            Self::StoreForward => modules.store_forward().is_some_and(|store| store.enabled),
-            Self::TrafficManagement => modules.traffic_management().is_some_and(|traffic| {
-                traffic.rate_limit_window_secs != 0
-                    || traffic.rate_limit_max_packets != 0
-                    || traffic.unknown_packet_threshold != 0
-                    || traffic.position_min_interval_secs != 0
-            }),
-            Self::HopScaling => true,
-            Self::Mqtt => crate::mqtt::enabled(),
-            Self::RangeTest | Self::Audio | Self::Paxcounter | Self::AmbientLighting => false,
-        }
     }
 }
 

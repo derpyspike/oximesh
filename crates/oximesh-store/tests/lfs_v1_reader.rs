@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The littlefs v1 reader against an image made by the C library.
 //!
 //! `tests/vectors/prefs/lfs-v1-synthetic.bin` was written by littlefs v1.7

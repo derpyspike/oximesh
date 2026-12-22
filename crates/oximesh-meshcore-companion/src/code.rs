@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Frame codes, as upstream `MyMesh.cpp` (v1.18.0) defines them.
 
 /// The app's first frame: its protocol version; answered with `DEVICE_INFO`.

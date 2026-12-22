@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! INA219, INA226 and INA3221 power monitors, as C++ Nexus finds and reads
 //! them (`ScanI2CTwoWire` detection, `INA219Sensor`, `INA226Sensor`,
 //! `INA3221Sensor`): bus voltage and current per channel, from the shunt

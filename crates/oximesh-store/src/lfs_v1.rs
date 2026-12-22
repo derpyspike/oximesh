@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Read-only reader for littlefs v1, the format C++ Nexus uses on nRF52.
 //!
 //! The Adafruit nRF52 core ships littlefs v1.7 (disk version 1.1) with
@@ -61,7 +63,10 @@ pub fn read_files(image: &[u8], block_size: usize) -> Result<Vec<StoredFile>, V1
     };
     let root = image.root()?;
     let mut entries = Vec::new();
-    image.collect(root, &mut String::new(), &mut entries)?;
+    // A damaged image can chain directory blocks into a loop: the walk may
+    // visit each block once.
+    let mut steps = image.bytes.len() / image.block_size.max(1);
+    image.collect(root, &mut String::new(), &mut entries, &mut steps)?;
 
     // An entry flagged MOVED whose target also has an unflagged entry is the
     // stale half of an interrupted rename; C++ skips it (`lfs_moved`).
@@ -107,9 +112,13 @@ struct Dir {
 
 impl Image<'_> {
     fn block(&self, block: u32) -> Result<&[u8], V1Error> {
-        let start = block as usize * self.block_size;
+        // A block number from corrupt flash must not wrap around on 32 bits
+        // into a block that exists (review H-20).
+        let start = (block as usize)
+            .checked_mul(self.block_size)
+            .ok_or(V1Error::Corrupt)?;
         self.bytes
-            .get(start..start + self.block_size)
+            .get(start..start.checked_add(self.block_size).ok_or(V1Error::Corrupt)?)
             .ok_or(V1Error::Corrupt)
     }
 
@@ -176,9 +185,11 @@ impl Image<'_> {
         pair: [u32; 2],
         prefix: &mut String<MAX_PATH_LEN>,
         out: &mut Vec<Entry>,
+        steps: &mut usize,
     ) -> Result<(), V1Error> {
         let mut dir = self.fetch(pair)?;
         loop {
+            *steps = steps.checked_sub(1).ok_or(V1Error::Corrupt)?;
             let bytes = self.block(dir.block)?;
             let end = (dir.size & !CONTINUED) as usize - 4;
             let mut offset = DIR_HEADER;
@@ -209,7 +220,7 @@ impl Image<'_> {
                     });
                     if kind == TYPE_DIR && header[0] & MOVED == 0 {
                         let mut child = path;
-                        self.collect([target.0, target.1], &mut child, out)?;
+                        self.collect([target.0, target.1], &mut child, out, steps)?;
                     }
                 }
                 offset += ENTRY_HEADER + elen + alen + nlen;
@@ -223,6 +234,10 @@ impl Image<'_> {
 
     /// Reads a file stored as a CTZ skip-list (`lfs_ctz_find` per block).
     fn read_ctz(&self, head: u32, size: usize) -> Result<Vec<u8>, V1Error> {
+        // The size comes from the disk: no file is larger than the image.
+        if size > self.bytes.len() {
+            return Err(V1Error::Corrupt);
+        }
         let mut data = Vec::with_capacity(size);
         while data.len() < size {
             let (block, offset) = self.ctz_find(head, size, data.len())?;
@@ -271,4 +286,38 @@ fn crc(data: &[u8]) -> u32 {
         }
     }
     crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_looping_directory_or_a_huge_file_is_corrupt_not_a_hang() {
+        const BLOCK: usize = 128;
+        let mut bytes = [0xffu8; 4 * BLOCK];
+        // Block 2: an empty directory block that continues in itself.
+        let dir = &mut bytes[2 * BLOCK..3 * BLOCK];
+        dir[..4].copy_from_slice(&1u32.to_le_bytes());
+        dir[4..8].copy_from_slice(&((DIR_HEADER as u32 + 4) | CONTINUED).to_le_bytes());
+        dir[8..12].copy_from_slice(&2u32.to_le_bytes());
+        dir[12..16].copy_from_slice(&2u32.to_le_bytes());
+        let check = crc(&dir[..16]);
+        dir[16..20].copy_from_slice(&check.to_le_bytes());
+        assert_eq!(crc(&dir[..20]), 0);
+        let image = Image {
+            bytes: &bytes,
+            block_size: BLOCK,
+        };
+        let mut steps = 4;
+        let mut entries = Vec::new();
+        assert_eq!(
+            image.collect([2, 2], &mut String::new(), &mut entries, &mut steps),
+            Err(V1Error::Corrupt)
+        );
+        assert_eq!(
+            image.read_ctz(2, u32::MAX as usize).err(),
+            Some(V1Error::Corrupt)
+        );
+    }
 }

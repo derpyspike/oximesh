@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Seeed XIAO nRF52840 with a NiceRF LR2021 module wired as the CutreTech
 # LR2021 (Jenny, 2026-12-19): the same XIAO pins the XIAO nRF52840 kit's
 # Wio-SX1262 uses for the radio (D1..D4, D8..D10), and the CutreTech's
@@ -86,7 +88,9 @@ features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
 
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode"]
+# Without the Nexus `HELP` command and its texts (1,984 B over with it at
+# 4ed6208; Jenny, 2026-12-22).
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help"]
 
 # As the kit's C++ env: the satellite NodeDBs off.
 [satellites]

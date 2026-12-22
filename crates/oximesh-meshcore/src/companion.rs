@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The JenCore companion (C++ `JenCoreCompanion`): channel texts and direct
 //! messages between the phone and MeshCore.
 //!
@@ -32,6 +34,8 @@ pub const HOP_START: u8 = 7;
 pub const ACK_TIMEOUT_MS: u32 = 30_000;
 /// Contact table size.
 pub const CONTACTS_MAX: usize = 32;
+/// Secrets [`Companion::frame_secrets_needed`] names for one frame.
+pub const FRAME_SECRETS: usize = 4;
 /// Contacts saved to flash.
 pub const SAVED_MAX: usize = 16;
 /// `meshtastic_User.long_name` size: a contact name holds one byte less.
@@ -188,11 +192,15 @@ pub(crate) fn hmac2(secret: &[u8; 32], data: &[u8]) -> [u8; 2] {
 }
 
 /// AES-128-ECB with the first half of `secret`, the last block zero padded.
+/// Returns 0 when the padded text does not fit `out` (review H-17a).
 pub(crate) fn aes_encrypt(secret: &[u8; 32], plain: &[u8], out: &mut [u8]) -> usize {
+    let len = plain.len().div_ceil(16) * 16;
+    if len > out.len() {
+        return 0;
+    }
     let Ok(aes) = Aes128::new_from_slice(&secret[..16]) else {
         return 0;
     };
-    let len = plain.len().div_ceil(16) * 16;
     for (i, chunk) in plain.chunks(16).enumerate() {
         let mut block = [0u8; 16];
         block[..chunk.len()].copy_from_slice(chunk);
@@ -458,6 +466,24 @@ pub fn encode_direct_text(
     seal_datagram(secret, 0x02, dest, src, &plain[..len], path_len_byte, out)
 }
 
+/// Upstream `isValidUtf8TextAndPadding` (v1.19): a decrypted text is UTF-8
+/// without control characters (tab and line ends pass), then zeros; the
+/// byte right after the first zero may be an attempt number (above 3).
+/// Anything else is a forged or garbled frame.
+pub(crate) fn valid_text(data: &[u8]) -> bool {
+    let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+    let (text, padding) = data.split_at(end);
+    let clean = text
+        .iter()
+        .all(|&b| b >= b' ' || matches!(b, b'\t' | b'\n' | b'\r'));
+    clean
+        && core::str::from_utf8(text).is_ok()
+        && padding
+            .iter()
+            .enumerate()
+            .all(|(at, &b)| b == 0 || (at == 1 && b > 3 && b != 0xFF))
+}
+
 /// What [`decode_direct_text`] finds in a direct text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectTextIn {
@@ -494,6 +520,9 @@ pub fn decode_direct_text(
         TXT_FLAGS_SIGNED if len >= 9 => 9,
         _ => return None,
     };
+    if !valid_text(&plain[start..len]) {
+        return None;
+    }
     let timestamp = u32::from_le_bytes([plain[0], plain[1], plain[2], plain[3]]);
     let raw = &plain[start..len];
     let raw = &raw[..raw.iter().position(|&b| b == 0).unwrap_or(raw.len())];
@@ -1068,6 +1097,8 @@ pub struct Response {
     pub route: Option<(u8, heapless::Vec<u8, { crate::MAX_PATH_BYTES }>)>,
     /// The path the packet itself came along (length byte and hashes).
     pub came_along: (u8, heapless::Vec<u8, { crate::MAX_PATH_BYTES }>),
+    /// A RESPONSE that was flooded: the server has no path to us.
+    pub flooded: bool,
 }
 
 /// The path a received frame came along: its length byte and hashes.
@@ -1204,6 +1235,67 @@ impl Companion {
         self.dedup_next = (self.dedup_next + 1) % DEDUP_ENTRIES;
     }
 
+    /// The key of the first contact `which` picks when its secret is not
+    /// made yet: the caller makes it outside its lock and hands it in with
+    /// [`Self::install_secret`] (review H-14b: an X25519 is ~43 ms on the
+    /// ESP32-S3).
+    pub fn secret_needed(&self, which: impl Fn(&Contact) -> bool) -> Option<[u8; 32]> {
+        self.identity?;
+        self.contacts
+            .entries
+            .iter()
+            .find(|contact| which(contact))
+            .filter(|contact| contact.secret.is_none())
+            .map(|contact| contact.public_key)
+    }
+
+    /// The keys whose secrets reading `frame` would make: the contacts
+    /// with its sender's byte, for a DM, PATH or RESPONSE to us (at most
+    /// [`FRAME_SECRETS`]; any further ones are still made when read).
+    pub fn frame_secrets_needed(&self, frame: &[u8]) -> heapless::Vec<[u8; 32], FRAME_SECRETS> {
+        let mut keys = heapless::Vec::new();
+        let (Some((_, our_key)), Some(info)) = (self.identity, FrameInfo::parse(frame)) else {
+            return keys;
+        };
+        let payload = &frame[info.header_len..];
+        if !matches!(
+            info.payload_type,
+            PayloadType::TextMessage | PayloadType::Path | PayloadType::Response
+        ) || payload.len() < 2
+            || payload[0] != our_key[0]
+        {
+            return keys;
+        }
+        for contact in &self.contacts.entries {
+            if contact.public_key[0] == payload[1]
+                && contact.secret.is_none()
+                && keys.push(contact.public_key).is_err()
+            {
+                break;
+            }
+        }
+        keys
+    }
+
+    /// The secret we share with `key`: one X25519 (~43 ms on the ESP32-S3),
+    /// so never under a lock that masks interrupts (review H-14b).
+    pub fn make_secret(&self, key: &[u8; 32]) -> Option<[u8; 32]> {
+        let (private, _) = self.identity?;
+        shared_secret(&private, key)
+    }
+
+    /// A secret made outside the lock, for the contact with `key`.
+    pub fn install_secret(&mut self, key: &[u8; 32], secret: [u8; 32]) {
+        if let Some(contact) = self
+            .contacts
+            .entries
+            .iter_mut()
+            .find(|contact| &contact.public_key == key)
+        {
+            contact.secret.get_or_insert(secret);
+        }
+    }
+
     fn secret(&mut self, index: usize) -> Option<[u8; 32]> {
         let (private, _) = self.identity?;
         let contact = &mut self.contacts.entries[index];
@@ -1213,24 +1305,19 @@ impl Companion {
         contact.secret
     }
 
-    /// A DM or PATH frame to us opens (its MAC checks) with the secret we
-    /// share with `peer`. Used before a contact comes back from flash, so a
-    /// forged frame cannot shuffle contacts.
-    pub fn opens_from(&self, peer: &[u8; 32], frame: &[u8]) -> bool {
-        let Some((private, _)) = self.identity else {
-            return false;
-        };
+    /// A DM, PATH or RESPONSE frame to us opens (its MAC checks) with the secret we
+    /// share with the peer (`secret`, made by the caller outside any lock).
+    /// Used before a contact comes back from flash, so a forged frame cannot
+    /// shuffle contacts.
+    pub fn opens_with(secret: &[u8; 32], frame: &[u8]) -> bool {
         let Some(info) = FrameInfo::parse(frame) else {
-            return false;
-        };
-        let Some(secret) = shared_secret(&private, peer) else {
             return false;
         };
         let mut plain = [0u8; MAX_CIPHER_LEN];
         matches!(
             info.payload_type,
-            PayloadType::TextMessage | PayloadType::Path
-        ) && open_datagram(&secret, info.payload_type, frame, &info, &mut plain).is_some()
+            PayloadType::TextMessage | PayloadType::Path | PayloadType::Response
+        ) && open_datagram(secret, info.payload_type, frame, &info, &mut plain).is_some()
     }
 
     /// C++ `noteRecentText`: who wrote the text the phone sees as `packet_id`.
@@ -1343,6 +1430,17 @@ impl Companion {
             .pending
             .iter_mut()
             .find(|p| p.used && !p.group && p.ack_hash == ack_hash)
+        {
+            p.used = false;
+        }
+    }
+
+    /// [`Self::cancel_pending`] for a phone packet's direct text.
+    pub fn cancel_pending_packet(&mut self, packet_id: u32) {
+        if let Some(p) = self
+            .pending
+            .iter_mut()
+            .find(|p| p.used && !p.group && p.packet_id == packet_id)
         {
             p.used = false;
         }
@@ -1893,6 +1991,7 @@ impl Companion {
                     data: heapless::Vec::from_slice(&extra[1..]).unwrap_or_default(),
                     route,
                     came_along: path_of(frame, info),
+                    flooded: false,
                 });
             }
             return None;
@@ -1949,6 +2048,7 @@ impl Companion {
                 data: heapless::Vec::from_slice(&plain[..len]).unwrap_or_default(),
                 route: None,
                 came_along: path_of(frame, info),
+                flooded: crate::admin::is_flood(info),
             });
             return None;
         }
@@ -2016,27 +2116,28 @@ impl Companion {
     }
 
     /// Upstream `createAnonDatagram` (`ANON_REQ`: a login, an anonymous
-    /// request): our key in clear, `plain` sealed with the secret we share
-    /// with `key`, along `route` or flooded.
+    /// request): our key in clear, `plain` sealed with `secret`, the one we
+    /// share with `key` (made by the caller outside any lock, review H-14b),
+    /// along `route` or flooded.
     pub fn anon_datagram(
         &self,
         key: &[u8; 32],
+        secret: &[u8; 32],
         plain: &[u8],
         route: Option<(u8, &[u8])>,
         flood_path_len: u8,
         out: &mut [u8; repeater::MAX_FRAME_LEN],
     ) -> Option<usize> {
-        let (private, our_key) = self.identity?;
-        let secret = shared_secret(&private, key)?;
+        let (_, our_key) = self.identity?;
         let mut cipher = [0u8; MAX_CIPHER_LEN];
-        let cipher_len = aes_encrypt(&secret, plain, &mut cipher);
+        let cipher_len = aes_encrypt(secret, plain, &mut cipher);
         if cipher_len == 0 || 1 + 32 + 2 + cipher_len > MAX_PAYLOAD {
             return None;
         }
         let mut payload = [0u8; MAX_PAYLOAD];
         payload[0] = key[0];
         payload[1..33].copy_from_slice(&our_key);
-        payload[33..35].copy_from_slice(&hmac2(&secret, &cipher[..cipher_len]));
+        payload[33..35].copy_from_slice(&hmac2(secret, &cipher[..cipher_len]));
         payload[35..35 + cipher_len].copy_from_slice(&cipher[..cipher_len]);
         routed(
             0x07,
@@ -2334,6 +2435,62 @@ mod tests {
     }
 
     #[test]
+    fn secrets_are_made_before_the_frame_is_read() {
+        // Review H-14b: the node makes the X25519 outside its lock and hands
+        // it in; reading the frame then needs no further secret.
+        let (alice, bob) = (identity(1), identity(90));
+        let mut a = Companion::new();
+        a.set_identity(alice.private_key(), alice.public_key);
+        let mut b = Companion::new();
+        b.set_identity(bob.private_key(), bob.public_key);
+        let advert = |id: &Identity, name: &str| {
+            let mut r = Repeater::new();
+            r.identity = Some(id.clone());
+            r.node_type = ADV_TYPE_CHAT;
+            let mut frame = [0u8; repeater::MAX_FRAME_LEN];
+            let len = r.build_advert(&mut frame, name, 1000, false).unwrap();
+            heapless::Vec::<u8, 255>::from_slice(&frame[..len]).unwrap()
+        };
+        let Some(Event::Node { num: bob_num, .. }) =
+            a.handle_frame(&advert(&bob, "Bob"), core::iter::empty(), 0)
+        else {
+            panic!("contact");
+        };
+        b.handle_frame(&advert(&alice, "Alice"), core::iter::empty(), 0);
+
+        // Sending: the contact's secret is named, made and installed first.
+        let to_bob = |c: &Contact| c.node_num == bob_num;
+        assert_eq!(a.secret_needed(to_bob), Some(bob.public_key));
+        let secret = a.make_secret(&bob.public_key).unwrap();
+        a.install_secret(&bob.public_key, secret);
+        assert_eq!(a.secret_needed(to_bob), None);
+        let mut frame = [0u8; repeater::MAX_FRAME_LEN];
+        let (len, _) = a
+            .direct_text(bob_num, 7, "hola", 1_700_000_000, 0, 0, &mut frame)
+            .unwrap();
+
+        // Receiving: the frame names the sender's key; once its secret is
+        // in, the DM reads and nothing more is wanted.
+        let wanted = b.frame_secrets_needed(&frame[..len]);
+        assert_eq!(wanted.as_slice(), &[alice.public_key]);
+        for key in &wanted {
+            let secret = b.make_secret(key).unwrap();
+            b.install_secret(key, secret);
+        }
+        assert!(b.frame_secrets_needed(&frame[..len]).is_empty());
+        assert!(matches!(
+            b.handle_frame(&frame[..len], core::iter::empty(), 0),
+            Some(Event::DirectText { .. })
+        ));
+        // A flooded channel text or an advert wants none.
+        assert!(b.frame_secrets_needed(&advert(&alice, "Alice")).is_empty());
+
+        // A spilled contact is checked with a secret made by the caller.
+        assert!(Companion::opens_with(&secret, &frame[..len]));
+        assert!(!Companion::opens_with(&[7; 32], &frame[..len]));
+    }
+
+    #[test]
     fn both_sides_derive_the_same_secret_and_dms_get_acked() {
         let (alice, bob) = (identity(1), identity(90));
         let ab = shared_secret(&alice.private_key(), &bob.public_key).unwrap();
@@ -2400,6 +2557,13 @@ mod tests {
                 ok: false
             }
         );
+        // One that never went out is forgotten, not timed out (M-13c).
+        a.direct_text(bob_num, 79, "!", 1_700_000_002, 0, 0, &mut frame)
+            .unwrap();
+        a.cancel_pending_packet(79);
+        let mut late = 0;
+        a.service(ACK_TIMEOUT_MS, |_| late += 1);
+        assert_eq!(late, 0);
 
         // From the MeshCore app: Bob by key prefix, the app's timestamp and
         // attempt. Bob's ACK settles it under the ACK the app was told.
@@ -2723,13 +2887,25 @@ mod tests {
         // A login (ANON_REQ): our key in clear, sealed with the shared secret.
         let login = [9, 9, 9, 9, b'p', b'w'];
         let len = c
-            .anon_datagram(&room.public_key, &login, None, 0, &mut out)
+            .anon_datagram(
+                &room.public_key,
+                &c.make_secret(&room.public_key).unwrap(),
+                &login,
+                None,
+                0,
+                &mut out,
+            )
             .unwrap();
         assert_eq!(out[0], (0x07 << 2) | 0x01);
         assert_eq!(out[2], room.public_key[0]);
         assert_eq!(&out[3..35], &me.public_key);
         let mac = hmac2(&secret, &out[37..len]);
         assert_eq!(&out[35..37], &mac);
+        // Review H-17a: a request too long for one frame is refused, not a
+        // panic.
+        assert!(c
+            .anon_datagram(&room.public_key, &secret, &[0; 177], None, 0, &mut out)
+            .is_none());
 
         // A room server's signed post: its author, an ACK hashed with our key,
         // and the contact's sync point moves.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Minimal ESP32-S3 boot/link diagnostic.
 //!
 //! This intentionally avoids the radio, embassy and esp-rtos. If this does

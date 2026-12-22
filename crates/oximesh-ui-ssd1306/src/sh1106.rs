@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Minimal SH1106 128x64 graphics driver.
 //!
 //! The Wio Tracker L1 panel is an SH1106 at I2C address 0x3D, not an SSD1306

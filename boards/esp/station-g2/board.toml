@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # B&Q Consulting Station G2: ESP32-S3 (16 MB, octal PSRAM) + SX1262 behind
 # an external PA + 128x64 SH1107.
 #

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The Nexus packet firewall.
 //!
 //! A firewall is a set of **drop masks**: 64-bit words where each bit is one

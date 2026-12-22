@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Super deep sleep (OxiMesh only): `SDS`, `BATSLEEP` and `WINTER`.
 //!
 //! C++ Nexus sleeps only on a flat battery or a shutdown (`doDeepSleep`);

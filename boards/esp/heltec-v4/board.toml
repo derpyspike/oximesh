@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Heltec WiFi LoRa 32 V4 (OLED): ESP32-S3 (16 MB flash, PSRAM) + SX1262
 # behind a GC1109 or KCT8103L front end (told apart at boot), SSD1315 OLED
 # (SSD1306-compatible), L76K GPS.
@@ -30,7 +32,9 @@ psram = true
 external_flash = false
 # The node table lives in PSRAM: 250 nodes as C++ on a 16 MB ESP32-S3
 # (internal RAM keeps a 16-peer fallback and the per-node tables of 50).
-features = ["nodes-50", "nodes-in-psram", "psram-buffers"]
+# lora-fem: the front end (C++ HAS_LORA_FEM), so new configs start with the
+# LNA ENABLED.
+features = ["nodes-50", "nodes-in-psram", "psram-buffers", "lora-fem"]
 psram_nodes = 250
 
 # C++ ADC_MULTIPLIER 4.9 * 1.045.

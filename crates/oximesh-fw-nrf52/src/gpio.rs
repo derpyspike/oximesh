@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus `GPIO` on the nRF52840. Pin numbers are the C++ variant's digital
 //! pins (`g_ADigitalPinMap`, from the board manifest) where the variant has
-//! one, and port * 32 + pin on boards without such a map. Pins the board manifest assigns are refused.
+//! one, and port * 32 + pin on boards without such a map. Pins the board
+//! manifest assigns and the LFXO crystal pins are refused.
 
 use embassy_nrf::gpio::{AnyPin, Flex, OutputDrive, Pull};
 use oximesh_nexus::context::{GpioError, GpioMode};
@@ -19,7 +22,12 @@ fn port_pin(number: u8) -> Option<u8> {
 
 fn pin(number: u8) -> Result<Flex<'static>, GpioError> {
     let port_pin = port_pin(number).ok_or(GpioError::Unavailable)?;
-    if BOARD_PINS.contains(&port_pin) {
+    // P0.00/P0.01 carry the 32.768 kHz crystal (LFXO), which every S140
+    // build runs (bin/firmware.rs, ble_s140::enable): driving one would
+    // stop the clock S140 and embassy run on (review H-25.2, Jenny,
+    // 2026-12-22).
+    let lfxo = cfg!(feature = "ble-s140") && port_pin <= 1;
+    if lfxo || BOARD_PINS.contains(&port_pin) {
         return Err(GpioError::Reserved);
     }
     // SAFETY: the pin is none of the ones the firmware drives (checked

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `CHUTIL` (also `TIER CHUTIL`, `MSF CHUTIL`; Nexus 2.8.301): channel and
 //! TX use per spreading factor, in the totals' windows (ChU 60 s, TxU 1 h).
 //! Lists every SF heard or sent on in those windows plus the TIER SFs;
@@ -18,7 +20,7 @@ use crate::sf_airtime::{slot_for_sf, SF_MIN, SLOTS, UNKNOWN};
 /// `CHUTIL`.
 pub const CHUTIL: CommandSpec = CommandSpec {
     names: &["CHUTIL"],
-    usage: "CHUTIL",
+    usage: help_text!("CHUTIL"),
     summary: help_text!("Channel and TX use per SF (* = TX SF, ? = SF unknown)"),
     category: Category::Radio,
     scope: Scope::Any,
@@ -29,7 +31,7 @@ pub const CHUTIL: CommandSpec = CommandSpec {
 /// its LR2021 `MSF` command, which OxiMesh does not port).
 pub const MSF: CommandSpec = CommandSpec {
     names: &["MSF"],
-    usage: "MSF CHUTIL",
+    usage: help_text!("MSF CHUTIL"),
     summary: help_text!("Same as CHUTIL"),
     category: Category::Radio,
     scope: Scope::Any,

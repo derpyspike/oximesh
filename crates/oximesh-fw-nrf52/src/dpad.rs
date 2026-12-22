@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Wio L1 five-way D-pad.
 //!
 //! The five switches are active-low with internal pull-ups. The pure state

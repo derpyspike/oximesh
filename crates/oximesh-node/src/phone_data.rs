@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Platform-neutral phone API data source.
 
 use heapless::{String, Vec};
@@ -196,6 +198,7 @@ impl PhoneDataSource for FirmwareData {
             return self.own_node_info(out);
         }
 
+        let slot = state::lora_slot();
         critical_section::with(|cs| {
             let nodes = state::NODES.borrow(cs).borrow();
             let Some(record) = nodes.iter().nth(index - 1) else {
@@ -214,7 +217,8 @@ impl PhoneDataSource for FirmwareData {
                 .set_is_ignored(record.is_ignored)
                 .set_is_muted(record.is_muted)
                 .set_is_key_manually_verified(record.is_key_manually_verified)
-                .set_has_xeddsa_signed(record.has_xeddsa_signed);
+                .set_has_xeddsa_signed(record.has_xeddsa_signed)
+                .set_heard_on_current_lora(record.heard_slot == Some(slot));
             if let Some(position) = nodes.position(record.num) {
                 out.set_position(position_from_lite(position));
             }
@@ -284,10 +288,12 @@ fn position_from_lite(lite: &PositionLite) -> Position {
     position
         .set_latitude_i(lite.latitude_i)
         .set_longitude_i(lite.longitude_i)
-        .set_altitude(lite.altitude)
         .set_time(lite.time)
         .set_location_source(lite.location_source)
         .set_precision_bits(lite.precision_bits);
+    if lite.altitude != 0 {
+        position.set_altitude(lite.altitude);
+    }
     position
 }
 

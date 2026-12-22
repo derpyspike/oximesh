@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The INVALID filters (C++ `shouldInvalidatePacket`): packets whose
 //! content is implausible. Each filter is a bit in the vault `invalid_mask`.
 

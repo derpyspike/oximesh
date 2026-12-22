@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Does the nRF preference store survive an interrupted flash operation?
 //!
 //! The nRF52's flash erases 4 KiB pages, but the store (C++'s geometry) uses

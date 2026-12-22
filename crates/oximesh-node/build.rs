@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The commit, and a release's version number, for the firmware version
 //! (`FIRMWARE_VERSION`, `MESHCORE_VERSION`).
 
@@ -15,7 +17,7 @@ fn main() {
     {
         println!("cargo:rerun-if-changed={}", abs(&path).display());
     }
-    // Seven characters, as C++ (`bin/readprops.py`): `2.8.2-Oxi_` plus the
+    // Seven characters, as C++ (`bin/readprops.py`): `2.8.3-Oxi_` plus the
     // hash is 17, the most `DeviceMetadata.firmware_version` (nanopb
     // max_size 18, with the NUL) holds. No `-dirty` there either, as C++.
     let hash: String = git(&["rev-parse", "--short=7", "HEAD"])
@@ -26,11 +28,17 @@ fn main() {
     println!("cargo:rustc-env=OT_GIT_HASH={hash}");
     // The build number of `ota_update`: the commit time, so a later commit
     // is a higher build whoever builds it.
-    let build = git(&["log", "-1", "--format=%ct"]).unwrap_or_default();
+    // Without git (a source tarball) `SOURCE_DATE_EPOCH` stands in (review
+    // M-07.4, Jenny 2026-12-22); 0 only when neither is there.
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    let build = git(&["log", "-1", "--format=%ct"])
+        .or_else(|| std::env::var("SOURCE_DATE_EPOCH").ok())
+        .unwrap_or_default();
     let build: u32 = build.trim().parse().unwrap_or(0);
     println!("cargo:rustc-env=OT_BUILD_NUMBER={build}");
     // A release names itself by its version number instead: the release
     // workflow sets `OXIMESH_VERSION` to the tag (`v0.2.0` or `0.2.0`).
+    master_keys_parse();
     println!("cargo:rerun-if-env-changed=OXIMESH_VERSION");
     let version = std::env::var("OXIMESH_VERSION").unwrap_or_default();
     let version = version.trim().trim_start_matches('v');
@@ -365,12 +373,20 @@ mod hardcoded_defaults {
         }
     }
 
+    /// Strict base64 (review M-20.6): a value that is not whole bytes is
+    /// refused. Before, `"A"` decoded to no bytes, a PSK meaning "no
+    /// encryption", without a word; only `""` means that now.
     fn base64(text: &str) -> Option<Vec<u8>> {
         const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let data = text.trim_end_matches('=');
+        let padding = text.len() - data.len();
+        if padding > 2 || (padding > 0 && !text.len().is_multiple_of(4)) || data.len() % 4 == 1 {
+            return None;
+        }
         let mut bits = 0u32;
         let mut count = 0;
         let mut out = Vec::new();
-        for byte in text.trim_end_matches('=').bytes() {
+        for byte in data.bytes() {
             let value = ALPHABET.iter().position(|&c| c == byte)? as u32;
             bits = (bits << 6) | value;
             count += 6;
@@ -379,12 +395,52 @@ mod hardcoded_defaults {
                 out.push((bits >> count) as u8);
             }
         }
-        Some(out)
+        // Bits left over must be zero, or the text was cut or mistyped.
+        (bits & ((1 << count) - 1) == 0).then_some(out)
     }
 
     fn fail(message: &str) -> ! {
         panic!("OXIMESH_DEFAULTS: {message}");
     }
+}
+
+/// Review H-26.1b: a master key the firmware cannot parse used to be left
+/// out without a word (`nexus::security::master_keys`). The build now
+/// refuses it, naming the variable, never the value. Same formats as
+/// `oximesh_nexus::security::parse_master_key`: 64 hex digits, or 32
+/// `0x..` bytes (C++ `{0x.., ...}`). Unset or empty: no key in that slot.
+fn master_keys_parse() {
+    for slot in 1..=4 {
+        let name = format!("OXIMESH_NEXUS_MASTER_KEY_{slot}");
+        println!("cargo:rerun-if-env-changed={name}");
+        let Ok(text) = std::env::var(&name) else {
+            continue;
+        };
+        let text = text.trim();
+        if !text.is_empty() && !master_key_ok(text) {
+            panic!("{name} is not a 32-byte key (64 hex digits, or 32 0x.. bytes)");
+        }
+    }
+}
+
+fn master_key_ok(text: &str) -> bool {
+    let hex_byte = |digits: &str| u8::from_str_radix(digits, 16).is_ok();
+    if text.contains("0x") || text.contains("0X") {
+        let items: Vec<&str> = text
+            .trim_start_matches('{')
+            .trim_end_matches('}')
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .collect();
+        return items.len() == 32
+            && items.iter().all(|item| {
+                item.strip_prefix("0x")
+                    .or_else(|| item.strip_prefix("0X"))
+                    .is_some_and(hex_byte)
+            });
+    }
+    text.len() == 64 && (0..32).all(|i| text.get(i * 2..i * 2 + 2).is_some_and(hex_byte))
 }
 
 /// `git rev-parse --git-path` answers relative to the crate directory.

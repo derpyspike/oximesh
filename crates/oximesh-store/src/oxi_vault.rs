@@ -1,21 +1,31 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `/oximesh.bin`: settings only OxiMesh has, next to the C++ `/nexus.bin`.
 //!
 //! Laid out like the Nexus vault: a magic, a version, then fixed fields at
 //! fixed offsets. New fields go at the end and bump [`VERSION`]; an older,
 //! shorter file reads its fields and leaves the new ones at their defaults.
+//! From v4 the file ends in a CRC-32 over everything before it; a file whose
+//! CRC does not match is not loaded (v1-v3 files have none and still load).
 //! The C++ firmware ignores this file, so it survives a trip to C++ and back.
 
 /// File path.
 pub const PATH: &str = "/oximesh.bin";
 /// Current layout version.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// The oldest layout read.
 pub const MIN_VERSION: u16 = 1;
 /// The newest layout read. A newer file may not be compatible, so it is
 /// ignored, never guessed at.
 pub const MAX_VERSION: u16 = VERSION;
-/// Bytes of the current layout.
-pub const LEN: usize = 15;
+/// Bytes of the current layout's fields (everything before the CRC).
+pub const BODY_LEN: usize = 15;
+/// Bytes of the current file: the fields, then the CRC.
+pub const LEN: usize = BODY_LEN + CRC_LEN;
+/// The trailing CRC-32 (IEEE, little endian) over all bytes before it (v4).
+pub const CRC_LEN: usize = 4;
+/// The first layout ending in a CRC.
+pub const FIRST_CRC_VERSION: u16 = 4;
 
 const MAGIC: &[u8; 4] = b"OXIV";
 
@@ -61,17 +71,19 @@ pub enum Error {
     OlderVersion(u16),
     /// A layout newer than [`MAX_VERSION`] (ignored, not read).
     NewerVersion(u16),
+    /// The trailing CRC does not match: the file is damaged.
+    BadCrc,
 }
 
 /// The vault in RAM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OxiVault {
-    bytes: [u8; LEN],
+    bytes: [u8; BODY_LEN],
 }
 
 impl Default for OxiVault {
     fn default() -> Self {
-        let mut bytes = [0u8; LEN];
+        let mut bytes = [0u8; BODY_LEN];
         bytes[..4].copy_from_slice(MAGIC);
         bytes[fields::VERSION..fields::VERSION + 2].copy_from_slice(&VERSION.to_le_bytes());
         Self { bytes }
@@ -94,15 +106,31 @@ impl OxiVault {
         if version < MIN_VERSION {
             return Err(Error::OlderVersion(version));
         }
+        let body = if version >= FIRST_CRC_VERSION {
+            let Some(body_len) = file.len().checked_sub(CRC_LEN).filter(|&len| len >= 6) else {
+                return Err(Error::TooShort);
+            };
+            let (body, crc) = file.split_at(body_len);
+            if crate::nexus_vault::crc32_ieee(body).to_le_bytes() != crc {
+                return Err(Error::BadCrc);
+            }
+            body
+        } else {
+            file
+        };
         let mut vault = Self::default();
-        let known = file.len().min(LEN);
-        vault.bytes[6..known].copy_from_slice(&file[6..known]);
+        let known = body.len().min(BODY_LEN);
+        vault.bytes[6..known].copy_from_slice(&body[6..known]);
         Ok(vault)
     }
 
-    /// The file for SAVE, in the current layout.
+    /// The file for SAVE, in the current layout: the fields, then the CRC.
     pub fn encode(&self) -> [u8; LEN] {
-        self.bytes
+        let mut file = [0u8; LEN];
+        file[..BODY_LEN].copy_from_slice(&self.bytes);
+        file[BODY_LEN..]
+            .copy_from_slice(&crate::nexus_vault::crc32_ieee(&self.bytes).to_le_bytes());
+        file
     }
 
     /// One byte field.
@@ -130,6 +158,14 @@ impl OxiVault {
 mod tests {
     use super::*;
 
+    /// `vault` as an older, CRC-less file: its first `len` bytes with the
+    /// version set to `version`.
+    fn old_file(vault: &OxiVault, version: u16, len: usize) -> alloc::vec::Vec<u8> {
+        let mut file = vault.encode()[..len].to_vec();
+        file[fields::VERSION..fields::VERSION + 2].copy_from_slice(&version.to_le_bytes());
+        file
+    }
+
     #[test]
     fn round_trips_and_reads_older_shorter_files() {
         let mut vault = OxiVault::default();
@@ -139,11 +175,14 @@ mod tests {
         assert_eq!(&file[..4], b"OXIV");
         assert_eq!(OxiVault::decode(&file).unwrap(), vault);
         // A header-only file (an older layout) keeps the defaults.
-        assert_eq!(OxiVault::decode(&file[..6]).unwrap(), OxiVault::default());
+        assert_eq!(
+            OxiVault::decode(&old_file(&vault, 1, 6)).unwrap(),
+            OxiVault::default()
+        );
         // A v1 file (8 bytes) reads with the v2 CPU field at its default.
         let mut v1 = vault.clone();
         v1.set_u8(fields::CPU_MHZ, 80);
-        let v1_file = &v1.encode()[..8];
+        let v1_file = &old_file(&v1, 1, 8);
         assert_eq!(OxiVault::decode(v1_file).unwrap().u8(fields::CPU_MHZ), 0);
         assert_eq!(
             OxiVault::decode(v1_file).unwrap().u8(fields::MQTT_RAW_MODE),
@@ -157,7 +196,7 @@ mod tests {
         let decoded = OxiVault::decode(&v3.encode()).unwrap();
         assert_eq!(decoded.u16(fields::WINTER_START), 1320);
         assert_eq!(decoded.u16(fields::WINTER_END), 420);
-        let v2_file = &v3.encode()[..9];
+        let v2_file = &old_file(&v3, 2, 9);
         assert_eq!(OxiVault::decode(v2_file).unwrap().u8(fields::WINTER_ON), 0);
         assert_eq!(OxiVault::decode(b"JenT00"), Err(Error::BadMagic));
         assert_eq!(OxiVault::decode(b"OX"), Err(Error::TooShort));
@@ -170,7 +209,7 @@ mod tests {
         let mut vault = OxiVault::default();
         assert!(autoformat_on(Some(&vault.encode())));
         // A header-only (older) file keeps the default.
-        assert!(autoformat_on(Some(&vault.encode()[..6])));
+        assert!(autoformat_on(Some(&old_file(&vault, 1, 6))));
         vault.set_u8(fields::AUTOFORMAT_OFF, 1);
         assert!(!autoformat_on(Some(&vault.encode())));
     }
@@ -190,5 +229,61 @@ mod tests {
         let mut older = current;
         older[fields::VERSION..fields::VERSION + 2].copy_from_slice(&0u16.to_le_bytes());
         assert_eq!(OxiVault::decode(&older), Err(Error::OlderVersion(0)));
+    }
+}
+
+#[cfg(test)]
+mod crc_tests {
+    use super::*;
+
+    #[test]
+    fn a_v4_file_ends_in_a_crc_and_a_damaged_one_is_not_loaded() {
+        let mut vault = OxiVault::default();
+        vault.set_u8(fields::BAT_SLEEP, 1);
+        let file = vault.encode();
+        assert_eq!(file.len(), 19);
+        assert_eq!(u16::from_le_bytes([file[4], file[5]]), 4);
+        assert_eq!(
+            file[BODY_LEN..],
+            crate::nexus_vault::crc32_ieee(&file[..BODY_LEN]).to_le_bytes()
+        );
+        assert_eq!(OxiVault::decode(&file).unwrap(), vault);
+        // Any flipped bit, in a field or in the CRC, is caught.
+        for at in 6..LEN {
+            let mut bad = file;
+            bad[at] ^= 0x10;
+            assert_eq!(OxiVault::decode(&bad), Err(Error::BadCrc), "byte {at}");
+            assert!(autoformat_on(Some(&bad)));
+        }
+        // Cut short: the last 4 bytes are no longer the CRC.
+        assert_eq!(OxiVault::decode(&file[..LEN - 1]), Err(Error::BadCrc));
+        assert_eq!(OxiVault::decode(&file[..9]), Err(Error::TooShort));
+    }
+
+    #[test]
+    fn a_v3_file_without_a_crc_still_loads() {
+        let mut v3 = [0u8; 15];
+        v3[..4].copy_from_slice(b"OXIV");
+        v3[4..6].copy_from_slice(&3u16.to_le_bytes());
+        v3[fields::CPU_MHZ] = 80;
+        v3[fields::WINTER_ON] = 1;
+        v3[fields::WINTER_START..fields::WINTER_START + 2].copy_from_slice(&1320u16.to_le_bytes());
+        let vault = OxiVault::decode(&v3).unwrap();
+        assert_eq!(vault.u8(fields::CPU_MHZ), 80);
+        assert_eq!(vault.u16(fields::WINTER_START), 1320);
+        // SAVE writes it back as v4 with the CRC.
+        let saved = vault.encode();
+        assert_eq!(u16::from_le_bytes([saved[4], saved[5]]), 4);
+        assert_eq!(saved[6..BODY_LEN], v3[6..]);
+        assert_eq!(OxiVault::decode(&saved).unwrap(), vault);
+    }
+
+    #[test]
+    fn a_later_longer_layout_reads_a_v4_body_without_its_crc() {
+        // What a v5 reader does with a v4 file: the body is all but the last
+        // four bytes, so the old CRC never lands in a new field.
+        let file = OxiVault::default().encode();
+        let body = &file[..file.len() - CRC_LEN];
+        assert_eq!(body.len(), BODY_LEN);
     }
 }

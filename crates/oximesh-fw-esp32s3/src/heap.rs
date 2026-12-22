@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The heap: internal RAM first, a PSRAM spill region after it.
 //!
 //! esp-alloc hands a block out from the first region that has one, so the

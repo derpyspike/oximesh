@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Firmware implementation of the command context.
 //!
 //! The command engine sees snapshots and small mutations. This file is the only
@@ -271,7 +273,8 @@ impl NexusContext for NodeContext {
     }
 
     fn set_epoch_seconds(&mut self, epoch: u32) {
-        state::set_epoch_seconds(epoch);
+        // C++ SETTIME: `perhapsSetRTC(RTCQualityNTP, &tv, true)`.
+        state::set_wall_clock(state::ClockQuality::Ntp, epoch, true);
     }
 
     fn device_id(&self) -> Vec<u8, 16> {
@@ -288,6 +291,10 @@ impl NexusContext for NodeContext {
 
     fn request_to_us(&self) -> bool {
         super::request().2
+    }
+
+    fn request_dm(&self) -> bool {
+        super::request_dm()
     }
 
     fn request_from_us(&self) -> bool {
@@ -1097,6 +1104,28 @@ impl NexusContext for NodeContext {
         config.set_lora(lora);
         state::set_config(config);
         state::request_save(state::SaveRequest::Config);
+    }
+
+    #[cfg(not(feature = "no-cmd-lna"))]
+    fn lna_control(&self) -> oximesh_nexus::context::LnaControl {
+        state::lna_control()
+    }
+
+    #[cfg(not(feature = "no-cmd-lna"))]
+    fn set_lna(&mut self, enabled: bool) {
+        use oximesh_proto::meshtastic::Config_::LoRaConfig_::FEM_LNA_Mode;
+        let mut config = state::config();
+        let mut lora = config.lora().cloned().unwrap_or_default();
+        lora.set_fem_lna_mode(if enabled {
+            FEM_LNA_Mode::Enabled
+        } else {
+            FEM_LNA_Mode::Disabled
+        });
+        config.set_lora(lora);
+        // set_config switches the LNA for the next receive.
+        state::set_config(config);
+        state::request_save(state::SaveRequest::Config);
+        let _ = state::RADIO_COMMANDS.try_send(state::RadioCommand::ReloadLink);
     }
 
     fn stage_lora(&mut self, change: oximesh_nexus::context::LoraStage) {

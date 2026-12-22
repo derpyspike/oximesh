@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Remote administration of this node over MeshCore, the server side of
 //! upstream's repeater (`examples/simple_repeater/MyMesh.cpp`, `ClientACL`):
-//! a login with the admin or guest password (`ANON_REQ`), then requests
+//! a login with the admin, read-only or guest password (`ANON_REQ`), then requests
 //! (`REQ`), command lines (`TXT_MSG`) and the path back (`PATH`) from the
 //! clients that logged in.
 //!
@@ -20,6 +22,8 @@ use crate::{FrameInfo, PayloadType, RouteType, MAX_PATH_BYTES};
 pub const ROLE_MASK: u8 = 3;
 /// Upstream `PERM_ACL_GUEST`.
 pub const ROLE_GUEST: u8 = 0;
+/// Upstream `PERM_ACL_READ_ONLY`.
+pub const ROLE_READ_ONLY: u8 = 1;
 /// Upstream `PERM_ACL_ADMIN`.
 pub const ROLE_ADMIN: u8 = 3;
 /// Upstream `NodePrefs::password` holds 15 characters.
@@ -55,12 +59,17 @@ pub const MAX_ANSWER: usize = 160;
 pub const MAX_TEXT: usize = companion::MAX_TEXT_LEN;
 
 const FILE_MAGIC: &[u8; 4] = b"JCA\x01";
-/// The access file: magic, the enable bits, both passwords NUL padded.
-pub const FILE_LEN: usize = 4 + 1 + 2 * (PASSWORD_LEN + 1);
+const FILE_MAGIC_V2: &[u8; 4] = b"JCA\x02";
+/// The access file: magic, the enable bits, the admin and guest passwords
+/// NUL padded. Version 2 adds the read-only one; without it the file stays
+/// version 1, which older firmware reads.
+const FILE_LEN_V1: usize = 4 + 1 + 2 * (PASSWORD_LEN + 1);
+/// The longest access file (version 2).
+pub const FILE_LEN: usize = FILE_LEN_V1 + PASSWORD_LEN + 1;
 const BIT_ADMIN: u8 = 0x01;
 const BIT_GUEST: u8 = 0x02;
 
-/// Who may log in: the two passwords and their enable bits.
+/// Who may log in: the passwords and their enable bits.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Access {
     /// Admin logins are answered (needs a password).
@@ -72,12 +81,15 @@ pub struct Access {
     pub admin_password: String<PASSWORD_LEN>,
     /// The guest password.
     pub guest_password: String<PASSWORD_LEN>,
+    /// Upstream `ro.password` (v1.19): opens the read-only role; empty
+    /// means no read-only logins.
+    pub ro_password: String<PASSWORD_LEN>,
 }
 
 impl Access {
     /// Nobody can log in.
     pub fn is_off(&self) -> bool {
-        !self.admin_on() && !self.guest_enabled
+        !self.admin_on() && !self.guest_enabled && self.ro_password.is_empty()
     }
 
     /// Admin logins work: enabled, and there is a password.
@@ -90,6 +102,8 @@ impl Access {
     pub fn role_for(&self, password: &str) -> Option<u8> {
         if self.admin_on() && password == self.admin_password.as_str() {
             Some(ROLE_ADMIN)
+        } else if !password.is_empty() && password == self.ro_password.as_str() {
+            Some(ROLE_READ_ONLY)
         } else if self.guest_enabled && password == self.guest_password.as_str() {
             Some(ROLE_GUEST)
         } else {
@@ -97,19 +111,30 @@ impl Access {
         }
     }
 
-    /// `client`'s role is still switched on (the roles between guest and
-    /// admin, which only `setperm` gives, have no switch).
+    /// Upstream (v1.19): the passwords that are set must all differ, or one
+    /// would open the wrong role.
+    pub fn passwords_differ(&self) -> bool {
+        let clash = |a: &str, b: &str| !a.is_empty() && a == b;
+        !clash(&self.admin_password, &self.guest_password)
+            && !clash(&self.admin_password, &self.ro_password)
+            && !clash(&self.guest_password, &self.ro_password)
+    }
+
+    /// `client`'s role is still switched on (a role given with `setperm`
+    /// between guest and admin has no switch).
     fn allows(&self, client: &Client) -> bool {
         match client.permissions & ROLE_MASK {
             ROLE_ADMIN => self.admin_on(),
             ROLE_GUEST => self.guest_enabled,
+            ROLE_READ_ONLY if client.shared_login => !self.ro_password.is_empty(),
             _ => true,
         }
     }
 
     /// The access file.
-    pub fn encode(&self) -> [u8; FILE_LEN] {
-        let mut out = [0u8; FILE_LEN];
+    pub fn encode(&self) -> Vec<u8, FILE_LEN> {
+        let mut out = Vec::new();
+        let _ = out.resize_default(FILE_LEN);
         out[..4].copy_from_slice(FILE_MAGIC);
         out[4] =
             u8::from(self.admin_enabled) * BIT_ADMIN + u8::from(self.guest_enabled) * BIT_GUEST;
@@ -117,20 +142,32 @@ impl Access {
         let guest = 5 + PASSWORD_LEN + 1;
         out[guest..guest + self.guest_password.len()]
             .copy_from_slice(self.guest_password.as_bytes());
+        if self.ro_password.is_empty() {
+            out.truncate(FILE_LEN_V1);
+        } else {
+            out[..4].copy_from_slice(FILE_MAGIC_V2);
+            out[FILE_LEN_V1..FILE_LEN_V1 + self.ro_password.len()]
+                .copy_from_slice(self.ro_password.as_bytes());
+        }
         out
     }
 
     /// Reads [`Self::encode`]'s file.
     pub fn decode(file: &[u8]) -> Option<Self> {
-        if file.len() != FILE_LEN || &file[..4] != FILE_MAGIC {
-            return None;
-        }
+        let ro_password = match (file.len(), file.get(..4)?) {
+            (FILE_LEN_V1, magic) if magic == FILE_MAGIC => String::new(),
+            (FILE_LEN, magic) if magic == FILE_MAGIC_V2 => {
+                password(text_of(&file[FILE_LEN_V1..FILE_LEN_V1 + PASSWORD_LEN]))?
+            }
+            _ => return None,
+        };
         let guest = 5 + PASSWORD_LEN + 1;
         Some(Self {
             admin_enabled: file[4] & BIT_ADMIN != 0,
             guest_enabled: file[4] & BIT_GUEST != 0,
             admin_password: password(text_of(&file[5..5 + PASSWORD_LEN]))?,
             guest_password: password(text_of(&file[guest..guest + PASSWORD_LEN]))?,
+            ro_password,
         })
     }
 }
@@ -164,8 +201,14 @@ pub struct Client {
     /// The path back to them ([`NO_PATH`]: flood).
     pub out_path_len: u8,
     out_path: [u8; MAX_PATH_BYTES],
-    /// Their clock at their last accepted frame (replay guard).
+    /// Logged in with the guest or read-only password (upstream
+    /// `shared_login`), so not somebody an admin let in.
+    shared_login: bool,
+    /// Their clock at their last accepted login or command (replay guard).
     last_timestamp: u32,
+    /// Their clock at their last accepted request: its own counter, so a
+    /// request in the same second as a command still counts.
+    last_request: u32,
     /// Our uptime at it, in seconds.
     last_activity: u32,
 }
@@ -183,6 +226,47 @@ impl Client {
                 &self.out_path[..companion::path_bytes(self.out_path_len)],
             )
         })
+    }
+}
+
+/// Upstream `ReplyEchoGuard` (v1.19): the last texts we sealed for someone
+/// who may send us commands, as hashes. Both directions share one secret,
+/// so anybody could send such a text back with the two hash bytes swapped
+/// and have it run as a command.
+struct EchoGuard {
+    hashes: [u32; 16],
+    next: usize,
+}
+
+impl EchoGuard {
+    const fn new() -> Self {
+        Self {
+            hashes: [0; 16],
+            next: 0,
+        }
+    }
+
+    /// FNV-1a of the timestamp, the flags and the text up to its first
+    /// NUL; never 0, which marks a free place.
+    fn hash(plain: &[u8]) -> u32 {
+        let head = plain.len().min(5);
+        let text = &plain[head..];
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        plain[..head + end]
+            .iter()
+            .fold(0x811C_9DC5_u32, |hash, &byte| {
+                (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+            })
+            .max(1)
+    }
+
+    fn note(&mut self, plain: &[u8]) {
+        self.hashes[self.next] = Self::hash(plain);
+        self.next = (self.next + 1) % self.hashes.len();
+    }
+
+    fn matches(&self, plain: &[u8]) -> bool {
+        self.hashes.contains(&Self::hash(plain))
     }
 }
 
@@ -216,6 +300,52 @@ impl RateLimiter {
             self.count = 1;
             true
         }
+    }
+
+    /// The window at `now` already holds `max`: the next would be refused.
+    pub fn exhausted(&self, now: u32) -> bool {
+        self.count >= self.max && now.wrapping_sub(self.start) < self.secs
+    }
+}
+
+/// OxiMesh, not upstream (Jenny, 2026-12-21): after 4 wrong passwords in
+/// 180 s, every login (a right one too) is ignored until the window ends.
+/// One per server: a sender can make a new key for every try.
+#[derive(Clone, Copy, Debug)]
+pub struct LoginLimit {
+    fails: RateLimiter,
+    tripped: bool,
+}
+
+impl Default for LoginLimit {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LoginLimit {
+    /// No failures yet.
+    pub const fn new() -> Self {
+        Self {
+            fails: RateLimiter::new(4, 180),
+            tripped: false,
+        }
+    }
+
+    /// Logins are ignored at `now` (seconds).
+    pub fn blocked(&self, now: u32) -> bool {
+        self.fails.exhausted(now)
+    }
+
+    /// A wrong password at `now`.
+    pub fn failed(&mut self, now: u32) {
+        self.fails.allow(now);
+        self.tripped |= self.fails.exhausted(now);
+    }
+
+    /// True once when the limit was reached, for one log line.
+    pub fn take_tripped(&mut self) -> bool {
+        core::mem::take(&mut self.tripped)
     }
 }
 
@@ -386,6 +516,9 @@ pub enum Incoming {
 pub struct Server {
     clients: Vec<Client, CLIENTS>,
     anon: RateLimiter,
+    sent: EchoGuard,
+    /// Wrong passwords (see [`LoginLimit`]).
+    pub logins: LoginLimit,
 }
 
 impl Default for Server {
@@ -401,6 +534,8 @@ impl Server {
             clients: Vec::new(),
             // Upstream `anon_limiter(4, 180)`.
             anon: RateLimiter::new(4, 180),
+            sent: EchoGuard::new(),
+            logins: LoginLimit::new(),
         }
     }
 
@@ -420,10 +555,17 @@ impl Server {
             .position(|client| client.key.starts_with(key))
     }
 
-    /// Upstream `putClient`: the client with `key`, taking the place of
-    /// the least active one that is not an admin when the list is full.
-    /// `None` when every place is an admin's.
-    fn put(&mut self, key: &[u8; 32], secret: &[u8; 32]) -> Option<usize> {
+    /// Remembers a command line we sent somebody (`plain`: timestamp, flags,
+    /// text), so it is refused when it comes back as one for us.
+    pub fn note_sent(&mut self, plain: &[u8]) {
+        self.sent.note(plain);
+    }
+
+    /// Upstream `putClient`: the client with `key`. In a full list it takes
+    /// the place of the least active shared login; without one, somebody
+    /// with the admin password or `setperm` takes that of the least active
+    /// client who is not an admin. `None` when there is no such place.
+    fn put(&mut self, key: &[u8; 32], secret: &[u8; 32], shared_login: bool) -> Option<usize> {
         if let Some(index) = self.index_of(key) {
             return Some(index);
         }
@@ -433,7 +575,9 @@ impl Server {
             permissions: 0,
             out_path_len: NO_PATH,
             out_path: [0; MAX_PATH_BYTES],
+            shared_login,
             last_timestamp: 0,
+            last_request: 0,
             last_activity: 0,
         };
         if self.clients.push(fresh.clone()).is_ok() {
@@ -443,8 +587,8 @@ impl Server {
             .clients
             .iter()
             .enumerate()
-            .filter(|(_, client)| !client.is_admin())
-            .min_by_key(|(_, client)| client.last_activity)
+            .filter(|(_, client)| !client.is_admin() && (!shared_login || client.shared_login))
+            .min_by_key(|(_, client)| (!client.shared_login, client.last_activity))
             .map(|(index, _)| index)?;
         self.clients[oldest] = fresh;
         Some(oldest)
@@ -474,9 +618,10 @@ impl Server {
         let Some(secret) = secret else {
             return false;
         };
-        match self.put(&key, &secret) {
+        match self.put(&key, &secret, false) {
             Some(index) => {
                 self.clients[index].permissions = permissions;
+                self.clients[index].shared_login = false;
                 true
             }
             None => false,
@@ -542,12 +687,20 @@ impl Server {
         let flood = is_flood(info);
         let hash_size_bits = (info.path_hash_size.saturating_sub(1)) << 6;
         if plain[4] == 0 || plain[4] >= b' ' {
-            let Some(index) = self.login(access, &key, &secret, text_of(&plain[4..len]), timestamp)
-            else {
+            let Some(index) = self.login(
+                access,
+                &key,
+                &secret,
+                text_of(&plain[4..len]),
+                timestamp,
+                now_s,
+            ) else {
                 return Some(Incoming::Nothing);
             };
             let client = &mut self.clients[index];
             client.last_timestamp = timestamp;
+            // A request older than the login is a replay.
+            client.last_request = client.last_request.max(timestamp - 1);
             client.last_activity = now_s;
             if flood {
                 // Upstream: the path back is found again.
@@ -610,7 +763,11 @@ impl Server {
         secret: &[u8; 32],
         password: &str,
         timestamp: u32,
+        now_s: u32,
     ) -> Option<usize> {
+        if self.logins.blocked(now_s) {
+            return None;
+        }
         let fresh = |client: &Client| timestamp > client.last_timestamp;
         if password.is_empty() {
             if let Some(index) = self.index_of(key) {
@@ -618,13 +775,27 @@ impl Server {
                 return (fresh(client) && access.allows(client)).then_some(index);
             }
         }
-        let role = access.role_for(password)?;
-        let index = self.put(key, secret)?;
+        let Some(role) = access.role_for(password) else {
+            self.logins.failed(now_s);
+            return None;
+        };
+        // As in the room: a timestamp-0 login would fail the replay check
+        // only after taking (or evicting) a slot.
+        if timestamp == 0 {
+            return None;
+        }
+        let shared = role != ROLE_ADMIN;
+        let index = self.put(key, secret, shared)?;
         let client = &mut self.clients[index];
         if !fresh(client) {
             return None;
         }
-        client.permissions = (client.permissions & !ROLE_MASK) | role;
+        // Upstream (v1.19): the guest or read-only password does not take
+        // away a role that somebody has as an admin or through `setperm`.
+        if !shared || client.shared_login || !access.allows(client) {
+            client.permissions = (client.permissions & !ROLE_MASK) | role;
+            client.shared_login = shared;
+        }
         client.secret = *secret;
         Some(index)
     }
@@ -667,10 +838,10 @@ impl Server {
             }
             PayloadType::Request if len >= 5 && allowed => {
                 let timestamp = u32::from_le_bytes([plain[0], plain[1], plain[2], plain[3]]);
-                if timestamp <= client.last_timestamp {
+                if timestamp <= client.last_request {
                     return Some(Incoming::Nothing);
                 }
-                client.last_timestamp = timestamp;
+                client.last_request = timestamp;
                 client.last_activity = now_s;
                 let route = if flood {
                     let (path_len, path) = companion::path_of(frame, info);
@@ -702,6 +873,10 @@ impl Server {
                 let txt_type = plain[4] >> 2;
                 if txt_type != companion::TXT_FLAGS_CLI_DATA && txt_type != TXT_CLI_COMMAND {
                     return None;
+                }
+                // Garbage, or our own text sent back to us.
+                if !companion::valid_text(&plain[5..len]) || self.sent.matches(&plain[..len]) {
+                    return Some(Incoming::Nothing);
                 }
                 let timestamp = u32::from_le_bytes([plain[0], plain[1], plain[2], plain[3]]);
                 if timestamp <= client.last_timestamp {
@@ -750,7 +925,7 @@ impl Server {
     /// DIRECT along the stored path, else a flood). `None` when they are
     /// gone or it does not fit; the bool says it floods.
     pub fn text(
-        &self,
+        &mut self,
         key: &[u8; 32],
         our_hash: u8,
         timestamp: u32,
@@ -764,6 +939,7 @@ impl Server {
         plain[..4].copy_from_slice(&timestamp.to_le_bytes());
         plain[4] = companion::TXT_FLAGS_CLI_DATA << 2;
         plain[5..5 + text.len()].copy_from_slice(text.as_bytes());
+        self.sent.note(&plain[..5 + text.len()]);
         let route = client.route();
         let len = sealed(
             &client.secret,
@@ -820,6 +996,8 @@ pub fn floor_char_boundary(text: &str, max: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
     use crate::companion::Companion;
     use crate::repeater::Identity;
@@ -844,6 +1022,7 @@ mod tests {
             guest_enabled: true,
             admin_password: password("secreto").unwrap(),
             guest_password: password("hola").unwrap(),
+            ro_password: String::new(),
         }
     }
 
@@ -859,7 +1038,14 @@ mod tests {
         plain[4..4 + password.len()].copy_from_slice(password.as_bytes());
         let mut out = [0u8; MAX_FRAME_LEN];
         let len = client
-            .anon_datagram(server_key, &plain[..4 + password.len()], route, 0, &mut out)
+            .anon_datagram(
+                server_key,
+                &client.make_secret(server_key).unwrap(),
+                &plain[..4 + password.len()],
+                route,
+                0,
+                &mut out,
+            )
             .unwrap();
         (out, len)
     }
@@ -884,6 +1070,14 @@ mod tests {
             Some(Access::default())
         );
         assert!(Access::decode(&[0; FILE_LEN]).is_none());
+        // Without a read-only password the file is the one of 0.2.
+        assert_eq!(self::access().encode().len(), FILE_LEN_V1);
+        let read_only = Access {
+            ro_password: password("mirar").unwrap(),
+            ..self::access()
+        };
+        assert_eq!(read_only.encode().len(), FILE_LEN);
+        assert_eq!(Access::decode(&read_only.encode()), Some(read_only));
         assert!(password("0123456789abcdef").is_none());
         assert!(password("a\tb").is_none());
     }
@@ -1208,7 +1402,14 @@ mod tests {
             plain[7] = 0x88;
             let mut out = [0u8; MAX_FRAME_LEN];
             let len = client
-                .anon_datagram(&us.public_key, &plain, route, 0, &mut out)
+                .anon_datagram(
+                    &us.public_key,
+                    &client.make_secret(&us.public_key).unwrap(),
+                    &plain,
+                    route,
+                    0,
+                    &mut out,
+                )
                 .unwrap();
             (out, len)
         };
@@ -1245,6 +1446,45 @@ mod tests {
         assert!(server.clients().is_empty());
     }
 
+    /// Jenny, 2026-12-21: 4 wrong passwords in 180 s, then every login is
+    /// ignored, the right one too, until the window ends.
+    #[test]
+    fn wrong_passwords_stop_logins_for_the_window() {
+        let us = identity(1);
+        let them = identity(40);
+        let mut client = client_of(&them);
+        client.contacts.upsert(&us.public_key, "node");
+        let mut server = Server::new();
+        let login = |server: &mut Server, at: u32, password: &str, now: u32| {
+            let (frame, len) = login_frame(&client, &us.public_key, at, password, None);
+            let info = FrameInfo::parse(&frame[..len]).unwrap();
+            let secret = anon_secret(&us.private_key(), &us.public_key, &frame[..len], &info);
+            matches!(
+                server.receive(
+                    secret.as_ref(),
+                    &us.public_key,
+                    &access(),
+                    &frame[..len],
+                    &info,
+                    now
+                ),
+                Some(Incoming::Login { .. })
+            )
+        };
+        for (try_, now) in (1..=3u32).zip([10, 20, 30]) {
+            assert!(!login(&mut server, 1000 + try_, "nope", now));
+            assert!(!server.logins.take_tripped());
+        }
+        assert!(!login(&mut server, 1004, "nope", 40));
+        assert!(server.logins.take_tripped());
+        assert!(
+            !login(&mut server, 1005, "secreto", 50),
+            "right one ignored too"
+        );
+        assert!(!server.logins.take_tripped(), "logged once");
+        assert!(login(&mut server, 1006, "secreto", 10 + 180));
+    }
+
     #[test]
     fn the_rate_limiter_is_upstreams() {
         let mut limiter = RateLimiter::new(2, 10);
@@ -1252,5 +1492,192 @@ mod tests {
         assert!(limiter.allow(1));
         assert!(!limiter.allow(2));
         assert!(limiter.allow(10));
+    }
+
+    /// An admin who logged in at their clock's 1000.
+    fn admin_session() -> (Identity, Identity, Companion, Server) {
+        let us = identity(1);
+        let them = identity(40);
+        let mut client = client_of(&them);
+        client.contacts.upsert(&us.public_key, "node");
+        let mut server = Server::new();
+        let (frame, len) = login_frame(&client, &us.public_key, 1000, "secreto", None);
+        assert!(receive(&mut server, &us, &access(), &frame[..len]).is_some());
+        (us, them, client, server)
+    }
+
+    fn command_plain(timestamp: u32, text: &[u8]) -> std::vec::Vec<u8> {
+        let mut plain = timestamp.to_le_bytes().to_vec();
+        plain.push(companion::TXT_FLAGS_CLI_DATA << 2);
+        plain.extend_from_slice(text);
+        plain
+    }
+
+    /// Both directions share one secret: a text of ours sent back with the
+    /// hash bytes swapped opens as one from the admin.
+    #[test]
+    fn our_own_texts_sent_back_do_not_run() {
+        let (us, them, mut client, mut server) = admin_session();
+        let mut out = [0u8; MAX_FRAME_LEN];
+        let (len, _) = server
+            .text(
+                &them.public_key,
+                us.public_key[0],
+                7000,
+                "reboot",
+                0,
+                &mut out,
+            )
+            .unwrap();
+        let info = FrameInfo::parse(&out[..len]).unwrap();
+        out.swap(info.header_len, info.header_len + 1);
+        assert!(matches!(
+            receive(&mut server, &us, &access(), &out[..len]),
+            Some(Incoming::Nothing)
+        ));
+        // A command our app sent them, reflected: the same bytes.
+        let plain = command_plain(7001, b"reboot");
+        server.note_sent(&plain);
+        let len = client
+            .contact_datagram(&us.public_key, 0x02, &plain, None, 0, &mut out)
+            .unwrap();
+        assert!(matches!(
+            receive(&mut server, &us, &access(), &out[..len]),
+            Some(Incoming::Nothing)
+        ));
+        // Their clock did not move: their own next command still runs.
+        let len = client
+            .contact_datagram(
+                &us.public_key,
+                0x02,
+                &command_plain(1001, b"reboot"),
+                None,
+                0,
+                &mut out,
+            )
+            .unwrap();
+        assert!(matches!(
+            receive(&mut server, &us, &access(), &out[..len]),
+            Some(Incoming::Command { .. })
+        ));
+    }
+
+    #[test]
+    fn a_garbled_command_does_not_run() {
+        let (us, _, mut client, mut server) = admin_session();
+        let mut out = [0u8; MAX_FRAME_LEN];
+        let lines: [(&[u8], bool); 6] = [
+            (b"reboot\xff\xfejunk", false),
+            (b"reboot\0\x91\x92", false),
+            (b"re\x01boot", false),
+            ("ver \u{1F49C}".as_bytes(), true),
+            // Upstream's attempt number behind the text.
+            (b"ver\0\x05", true),
+            (b"ver", true),
+        ];
+        for (index, (line, runs)) in lines.into_iter().enumerate() {
+            let plain = command_plain(2000 + index as u32, line);
+            let len = client
+                .contact_datagram(&us.public_key, 0x02, &plain, None, 0, &mut out)
+                .unwrap();
+            let got = receive(&mut server, &us, &access(), &out[..len]);
+            assert_eq!(
+                matches!(got, Some(Incoming::Command { .. })),
+                runs,
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_passwords_take_nothing_from_admins_and_setperm() {
+        let (us, them, client, mut server) = admin_session();
+        let access = Access {
+            ro_password: password("mirar").unwrap(),
+            ..access()
+        };
+        // The admin types the guest password: still an admin.
+        let (frame, len) = login_frame(&client, &us.public_key, 1001, "hola", None);
+        assert!(matches!(
+            receive(&mut server, &us, &access, &frame[..len]),
+            Some(Incoming::Login {
+                permissions: ROLE_ADMIN,
+                ..
+            })
+        ));
+        // With admin logins off, that login is a guest's.
+        let off = Access {
+            admin_enabled: false,
+            ..access.clone()
+        };
+        let (frame, len) = login_frame(&client, &us.public_key, 1002, "hola", None);
+        assert!(matches!(
+            receive(&mut server, &us, &off, &frame[..len]),
+            Some(Incoming::Login { permissions: 0, .. })
+        ));
+        assert_eq!(server.clients()[0].key, them.public_key);
+
+        // Every place is somebody's from `setperm`: a guest gets none, an
+        // admin takes the oldest.
+        let mut server = Server::new();
+        for n in 0..CLIENTS as u8 {
+            assert!(server.set_permissions(&[n + 1; 32], Some([9; 32]), 2));
+        }
+        let (frame, len) = login_frame(&client, &us.public_key, 1003, "mirar", None);
+        assert!(matches!(
+            receive(&mut server, &us, &access, &frame[..len]),
+            Some(Incoming::Nothing)
+        ));
+        let (frame, len) = login_frame(&client, &us.public_key, 1004, "secreto", None);
+        assert!(matches!(
+            receive(&mut server, &us, &access, &frame[..len]),
+            Some(Incoming::Login { .. })
+        ));
+        assert_eq!(server.clients().len(), CLIENTS);
+
+        // Read-only: its own role, gone with its password.
+        let mut server = Server::new();
+        let (frame, len) = login_frame(&client, &us.public_key, 1005, "mirar", None);
+        assert!(matches!(
+            receive(&mut server, &us, &access, &frame[..len]),
+            Some(Incoming::Login {
+                permissions: ROLE_READ_ONLY,
+                ..
+            })
+        ));
+        assert!(access.allows(&server.clients()[0]));
+        assert!(!self::access().allows(&server.clients()[0]));
+    }
+
+    #[test]
+    fn a_request_in_the_second_of_a_command_is_answered() {
+        let (us, _, mut client, mut server) = admin_session();
+        let mut out = [0u8; MAX_FRAME_LEN];
+        let mut send = |server: &mut Server, payload_type: u8, plain: &[u8]| {
+            let len = client
+                .contact_datagram(&us.public_key, payload_type, plain, None, 0, &mut out)
+                .unwrap();
+            receive(server, &us, &access(), &out[..len])
+        };
+        let status = |timestamp: u32| {
+            let mut plain = timestamp.to_le_bytes().to_vec();
+            plain.extend_from_slice(&[REQ_GET_STATUS, 0, 0, 0, 0]);
+            plain
+        };
+        assert!(matches!(
+            send(&mut server, 0x02, &command_plain(1010, b"ver")),
+            Some(Incoming::Command { .. })
+        ));
+        assert!(matches!(
+            send(&mut server, 0x00, &status(1010)),
+            Some(Incoming::Request { .. })
+        ));
+        // The same again, and one from before the login, are replays.
+        for timestamp in [1010, 999] {
+            assert!(matches!(
+                send(&mut server, 0x00, &status(timestamp)),
+                Some(Incoming::Nothing)
+            ));
+        }
     }
 }

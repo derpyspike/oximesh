@@ -92,9 +92,9 @@ nix shell nixpkgs#rustup nixpkgs#clang nixpkgs#gcc-arm-embedded \
   --features ble-s140,crash-capture,boot-delay,module-position-gps,module-external-notification
 ```
 
-On the nRF52 boards use `ble-s140`, not `ble`. The `ble` feature is the
-nrf-sdc/MPSL stack, which is a dead end with the stock S140 bootloader; see
-"Why not nrf-sdc" in [`nrf52-s140-bringup.md`](nrf52-s140-bringup.md).
+On the nRF52 boards BLE is `ble-s140`. The nrf-sdc/MPSL stack was a dead
+end with the stock S140 bootloader and has been removed; see "Why not
+nrf-sdc" in [`nrf52-s140-bringup.md`](nrf52-s140-bringup.md).
 
 Wio Tracker L1 uses the normal Rust target:
 
@@ -339,7 +339,7 @@ discarded stage 1 and never connected. It now echoes both special nonces.
   The mask is derived from the compiled `module-*` features
   (`modules::excluded_module_bits`); Bluetooth and Network config are also
   excluded when the build has no `ble` or `wifi` feature.
-- `firmware_version` is `2.8.2-Oxi_<commit>` (e.g. `2.8.2-Oxi_7bddacf`), 17
+- `firmware_version` is `2.8.3-Oxi_<commit>` (e.g. `2.8.3-Oxi_7bddacf`), 17
   characters: the oracle's nanopb `max_size:18` (17 and the NUL) is kept, since
   C++ nodes decode the field with nanopb (remote `get_device_metadata`) and a
   longer string fails there. The commit has 7 characters and no `-dirty`, as in
@@ -347,7 +347,7 @@ discarded stage 1 and never connected. It now echoes both special nonces.
   (Until 2026-12-01 it was `2.8.2-OxiMesh_0.1.0`, 19 characters, with the Rust
   field widened to 32: over the upstream limit.)
   A release built by the GitHub workflow carries its version number in
-  place of the commit (`2.8.2-Oxi_0.2.0`; `OXIMESH_VERSION`, at most 7
+  place of the commit (`2.8.3-Oxi_0.2.0`; `OXIMESH_VERSION`, at most 7
   characters after the `v`), and Nexus `COMPILATION` then adds a `Commit:`
   line. The MeshCore app sees the same without the Meshtastic prefix:
   `Oxi_<commit>` or `Oxi_0.2.0`.

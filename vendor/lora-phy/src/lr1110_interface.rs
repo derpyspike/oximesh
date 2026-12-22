@@ -51,6 +51,9 @@ where
         payload: &[u8],
         is_sleep_command: bool,
     ) -> Result<(), RadioError> {
+        // Guard: BUSY low before asserting NSS, as write() and read() do
+        // (review H-23).
+        self.iv.wait_on_busy().await?;
         let mut ops = [Operation::Write(write_buffer), Operation::Write(payload)];
         self.spi.transaction(&mut ops).await.map_err(|_| SPI)?;
         trace!("write_buf: {=[u8]:02x} -> {=[u8]:02x}", write_buffer, payload);
@@ -113,8 +116,10 @@ where
     // Request a read with status, filling the provided buffer and returning the status.
     // For LR11xx: Same two-step protocol as read(), but returns the Stat1 byte.
     pub async fn read_with_status(&mut self, write_buffer: &[u8], read_buffer: &mut [u8]) -> Result<u8, RadioError> {
-        // Step 1: Write command in separate transaction
+        // Step 1: Write command in separate transaction, BUSY low first as
+        // in read() (review H-23)
         if !write_buffer.is_empty() {
+            self.iv.wait_on_busy().await?;
             self.spi.write(write_buffer).await.map_err(|_| SPI)?;
         }
 

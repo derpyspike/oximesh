@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 [package]
 name = "oximesh-sim"
 version.workspace = true
@@ -9,7 +11,6 @@ publish.workspace = true
 description = "Host simulator and protocol playground for OxiMesh"
 
 [dependencies]
-oximesh-boards.workspace = true
 oximesh-crypto.workspace = true
 oximesh-phone.workspace = true
 oximesh-time.workspace = true

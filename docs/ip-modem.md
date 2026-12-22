@@ -17,8 +17,11 @@ On each computer, once as root (the interface then belongs to the user):
 ```sh
 ip tuntap add dev oxitun0 mode tun user $USER
 ip addr add 10.44.0.1/24 dev oxitun0     # 10.44.0.2 on the other side
-ip link set oxitun0 mtu 249 up
+ip link set oxitun0 mtu 505 up           # FLRC; 250 on LoRa
 ```
+
+The MTU follows the node's link (see [Limits](#limits)): **505** on FLRC
+(an LR2021 node), **250** on LoRa. A node without an LR2021 takes 249.
 
 Then, as the user:
 
@@ -33,18 +36,26 @@ client; a new one replaces the old.
 ## The protocol
 
 **Computer ↔ node (TCP port 4430).** Both ways the same: a 2-byte big-endian
-length, then one IP packet. Packets over 249 bytes are dropped (and counted).
+length, then one IP packet. Packets over the node's MTU (505 with an
+LR2021, 249 without) are dropped, and so are frames its link can't carry
+(over 255 bytes on LoRa); both are counted.
 
 **On air.** One radio frame per IP packet:
 
 ```
 +------+-----------------+---------------------------+
-| 0x40 | CRC-32, 4 bytes | IP packet (20..249 bytes) |
+| 0x40 | CRC-32, 4 bytes | IP packet (20..505 bytes) |
 +------+-----------------+---------------------------+
 ```
 
-So at most 254 bytes, one FLRC frame (on FLRC the frame layer adds its
-own header byte in front, and the radio its CRC-16 behind). The CRC-32 is
+So at most 510 bytes. On FLRC the frame layer adds its own header byte in
+front (`0x00`, a whole packet) and the radio its CRC-16 behind: up to 511
+bytes, the LR2021's FLRC maximum. Frames over its 256-byte FIFO are written
+and read while they are on air (FIFO streaming). Every FLRC packet goes
+whole in one frame like this, Meshtastic and MeshCore ones too; Nexus
+takes 511-byte frames as OxiMesh does, and nodes that take less are not
+served (Jenny, 2026-12-19). On LoRa a
+frame is at most 255 bytes: IP packets up to 250. The CRC-32 is
 CRC-32/ISO-HDLC (as Ethernet and zlib) over the IP packet, big-endian. It
 backs up the radio's CRC-16, which lets about 1 in 65,536 damaged frames
 through, as Ethernet's 32-bit CRC backs up IP's weak checksums.
@@ -65,12 +76,18 @@ link. Duty cycle counts these frames like every other one: a frame over the
 region's limit is dropped.
 
 **No client, no delivery.** IP frames heard while no client is connected
-are dropped. The node keeps up to 4 received packets for a slow client.
+are dropped. For a slow client the node keeps up to 16 received packets in
+PSRAM (boards without PSRAM: 4).
 
 ## Limits
 
-- **MTU 249, so IPv4 only.** Linux removes IPv6 from an interface whose MTU
-  is below 1280, the IPv6 minimum.
+- **MTU 505 on FLRC, 250 on LoRa, so IPv4 only.** Linux removes IPv6 from
+  an interface whose MTU is below 1280, the IPv6 minimum. Set the TUN MTU
+  for the link the node is on: a packet over what the link carries is
+  dropped, not split.
+- **FIFO streaming needs the node to keep up.** At 2600 kbit/s a frame
+  passes the FIFO's free space in under a millisecond; if the radio task is
+  held up longer (a flash write, for one), that frame is lost.
 - **Losses are not retried by the modem.** A full radio queue drops the
   packet; TCP resends, UDP loses it.
 

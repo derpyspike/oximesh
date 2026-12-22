@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Radio-level statistics C++ keeps in `RadioLibInterface`: the noise
 //! floor (an average of 20 instant-RSSI readings, one per 5 s while the
 //! receiver idles) and the chip-state counts behind `LCS` (one sample per

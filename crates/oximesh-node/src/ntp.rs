@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! SNTP (RFC 4330): the request a Wi-Fi node sends to its NTP server and
 //! what it takes from the answer.
 //!

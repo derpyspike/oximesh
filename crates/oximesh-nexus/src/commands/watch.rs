@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `WATCH`: per-node receive statistics for up to eight nodes, as C++
 //! `targetWatchlist` and `updateTargetStats`. RAM only, as in C++.
 // A command left out of the image leaves its helpers unused.
@@ -16,7 +18,7 @@ use crate::response::Response;
 #[cfg(not(feature = "no-cmd-watch"))]
 pub const WATCH: CommandSpec = CommandSpec {
     names: &["WATCH"],
-    usage: "WATCH ADD|DEL <node>|LIST|CLEAR|RESET|STATS <node>|ALL",
+    usage: help_text!("WATCH ADD|DEL <node>|LIST|CLEAR|RESET|STATS <node>|ALL"),
     summary: help_text!("Receive statistics for up to 8 nodes"),
     category: Category::Sigint,
     scope: Scope::Any,

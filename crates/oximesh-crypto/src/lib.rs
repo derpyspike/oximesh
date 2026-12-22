@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Cryptographic helpers shared by the firmware.
 //!
 //! The C++ firmware uses two independent layers:
@@ -14,7 +16,7 @@
 
 use aes::cipher::{KeyIvInit, StreamCipher};
 use ccm::aead::{AeadInPlace, KeyInit};
-use ccm::consts::{U13, U8};
+use ccm::consts::{U12, U13, U8};
 use ccm::Ccm;
 use ctr::Ctr32BE;
 use curve25519_dalek::edwards::EdwardsPoint;
@@ -52,7 +54,21 @@ pub enum ChannelKey {
     Aes128([u8; 16]),
     /// AES-256 channel key.
     Aes256([u8; 32]),
+    /// AES-128 channel key on an AEAD channel (Nexus `use_aead`): AES-CCM
+    /// with a 12-byte tag instead of AES-CTR (C++ `encryptPacketCCM`).
+    Aes128Ccm([u8; 16]),
+    /// AES-256 channel key on an AEAD channel.
+    Aes256Ccm([u8; 32]),
 }
+
+/// The AES-CCM tag on an AEAD channel packet (C++ `AEAD_TAG_SIZE`,
+/// `MESHTASTIC_AEAD_OVERHEAD`).
+pub const AEAD_TAG_LEN: usize = 12;
+
+/// AES-CCM for AEAD channels: `L = 2` as in C++ `aes-ccm.cpp` (13-byte
+/// nonce), 12-byte tag.
+type ChannelCcm128 = Ccm<aes::Aes128, U12, U13>;
+type ChannelCcm256 = Ccm<aes::Aes256, U12, U13>;
 
 impl ChannelKey {
     /// Builds a key from a channel PSK.
@@ -81,9 +97,102 @@ impl ChannelKey {
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             Self::None => &[],
-            Self::Aes128(key) => key,
-            Self::Aes256(key) => key,
+            Self::Aes128(key) | Self::Aes128Ccm(key) => key,
+            Self::Aes256(key) | Self::Aes256Ccm(key) => key,
         }
+    }
+
+    /// The same key on an AEAD channel (`on`) or a plain one. A channel
+    /// without a key stays without (C++ `fixupChannel` clears `use_aead`
+    /// when the key is empty).
+    pub fn with_aead(self, on: bool) -> Self {
+        match (self, on) {
+            (Self::Aes128(key) | Self::Aes128Ccm(key), true) => Self::Aes128Ccm(key),
+            (Self::Aes256(key) | Self::Aes256Ccm(key), true) => Self::Aes256Ccm(key),
+            (Self::Aes128(key) | Self::Aes128Ccm(key), false) => Self::Aes128(key),
+            (Self::Aes256(key) | Self::Aes256Ccm(key), false) => Self::Aes256(key),
+            (Self::None, _) => Self::None,
+        }
+    }
+
+    /// True on an AEAD channel: packets use [`ChannelKey::seal`] and
+    /// [`ChannelKey::open`] instead of AES-CTR.
+    pub fn is_aead(&self) -> bool {
+        matches!(self, Self::Aes128Ccm(_) | Self::Aes256Ccm(_))
+    }
+
+    /// C++ `encryptPacketCCM`: encrypts the first `len` bytes of `buf` in
+    /// place and writes the tag after them; returns `len + AEAD_TAG_LEN`.
+    /// The nonce is the channel nonce (packet id, sender), the additional
+    /// data `from` then `to`, both little-endian.
+    pub fn seal(
+        &self,
+        from: u32,
+        to: u32,
+        packet_id: u32,
+        len: usize,
+        buf: &mut [u8],
+    ) -> Result<usize, CryptoError> {
+        let total = len + AEAD_TAG_LEN;
+        if buf.len() < total {
+            return Err(CryptoError::InvalidPkiLength);
+        }
+        let nonce = channel_nonce(from, packet_id);
+        let aad = aead_aad(from, to);
+        let (plain, rest) = buf.split_at_mut(len);
+        let tag = match self {
+            Self::Aes128Ccm(key) => ChannelCcm128::new_from_slice(key)
+                .map_err(|_| CryptoError::InvalidKeyLength)?
+                .encrypt_in_place_detached((&nonce[..13]).into(), &aad, plain)
+                .map(|tag| {
+                    let mut out = [0u8; AEAD_TAG_LEN];
+                    out.copy_from_slice(&tag);
+                    out
+                }),
+            Self::Aes256Ccm(key) => ChannelCcm256::new_from_slice(key)
+                .map_err(|_| CryptoError::InvalidKeyLength)?
+                .encrypt_in_place_detached((&nonce[..13]).into(), &aad, plain)
+                .map(|tag| {
+                    let mut out = [0u8; AEAD_TAG_LEN];
+                    out.copy_from_slice(&tag);
+                    out
+                }),
+            _ => return Err(CryptoError::InvalidKeyLength),
+        }
+        .map_err(|_| CryptoError::PkiAuthentication)?;
+        rest[..AEAD_TAG_LEN].copy_from_slice(&tag);
+        Ok(total)
+    }
+
+    /// C++ `decryptPacketCCM`: checks the tag at the end of `buf` and
+    /// decrypts the rest in place; returns the plaintext length. A failed
+    /// check is an error, never a CTR fallback.
+    pub fn open(
+        &self,
+        from: u32,
+        to: u32,
+        packet_id: u32,
+        buf: &mut [u8],
+    ) -> Result<usize, CryptoError> {
+        if buf.len() <= AEAD_TAG_LEN {
+            return Err(CryptoError::InvalidPkiLength);
+        }
+        let len = buf.len() - AEAD_TAG_LEN;
+        let nonce = channel_nonce(from, packet_id);
+        let aad = aead_aad(from, to);
+        let (cipher, tag) = buf.split_at_mut(len);
+        let tag: &[u8] = tag;
+        match self {
+            Self::Aes128Ccm(key) => ChannelCcm128::new_from_slice(key)
+                .map_err(|_| CryptoError::InvalidKeyLength)?
+                .decrypt_in_place_detached((&nonce[..13]).into(), &aad, cipher, tag.into()),
+            Self::Aes256Ccm(key) => ChannelCcm256::new_from_slice(key)
+                .map_err(|_| CryptoError::InvalidKeyLength)?
+                .decrypt_in_place_detached((&nonce[..13]).into(), &aad, cipher, tag.into()),
+            _ => return Err(CryptoError::InvalidKeyLength),
+        }
+        .map_err(|_| CryptoError::PkiAuthentication)?;
+        Ok(len)
     }
 
     /// Encrypts a Meshtastic payload in place.
@@ -102,7 +211,8 @@ impl ChannelKey {
 
     fn apply_ctr(&self, nonce: &[u8; 16], data: &mut [u8]) {
         let result = match self {
-            Self::None => return,
+            // An AEAD channel never uses CTR (see `seal`/`open`).
+            Self::None | Self::Aes128Ccm(_) | Self::Aes256Ccm(_) => return,
             Self::Aes128(key) => aes_ctr_apply_in_place(key, nonce, data),
             Self::Aes256(key) => aes_ctr_apply_in_place(key, nonce, data),
         };
@@ -124,6 +234,8 @@ impl core::fmt::Debug for ChannelKey {
             Self::None => formatter.write_str("ChannelKey::None"),
             Self::Aes128(_) => formatter.write_str("ChannelKey::Aes128([REDACTED])"),
             Self::Aes256(_) => formatter.write_str("ChannelKey::Aes256([REDACTED])"),
+            Self::Aes128Ccm(_) => formatter.write_str("ChannelKey::Aes128Ccm([REDACTED])"),
+            Self::Aes256Ccm(_) => formatter.write_str("ChannelKey::Aes256Ccm([REDACTED])"),
         }
     }
 }
@@ -168,6 +280,14 @@ pub fn channel_nonce(from: u32, packet_id: u32) -> [u8; 16] {
     nonce[0..8].copy_from_slice(&u64::from(packet_id).to_le_bytes());
     nonce[8..12].copy_from_slice(&from.to_le_bytes());
     nonce
+}
+
+/// C++ `initAad`: the sender then the destination, little-endian.
+fn aead_aad(from: u32, to: u32) -> [u8; 8] {
+    let mut aad = [0u8; 8];
+    aad[..4].copy_from_slice(&from.to_le_bytes());
+    aad[4..].copy_from_slice(&to.to_le_bytes());
+    aad
 }
 
 /// Builds the PKI nonce for a packet.
@@ -653,9 +773,12 @@ pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
-fn hmac_sha256_parts(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+/// HMAC-SHA256 over `parts`. The key is a fixed 32 bytes: it fits the 64-byte
+/// block, so it is padded with zeros as RFC 2104 says, and a longer key (which
+/// RFC 2104 hashes first) cannot be passed at all.
+fn hmac_sha256_parts(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
     let mut block = [0u8; 64];
-    block[..key.len().min(64)].copy_from_slice(&key[..key.len().min(64)]);
+    block[..32].copy_from_slice(key);
 
     let mut inner = Sha256::new();
     for byte in &block {
@@ -792,6 +915,72 @@ mod tests {
         let mut plain_128 = *b"Single block msg";
         aes_ctr_apply_in_place(&key_128, &nonce_128, &mut plain_128).unwrap();
         assert_eq!(plain_128, hex("E4095D4FB7A7B3792D6175A3261311B8"));
+    }
+
+    #[test]
+    fn aead_channel_packets_match_cpp_encrypt_packet_ccm() {
+        // Known answers from the C++ `aes_ccm_ae` (src/mesh/aes-ccm.cpp of
+        // Nexus v2.8.202, built on the host with OpenSSL AES) with
+        // `encryptPacketCCM`'s nonce and additional data, M = 12.
+        fn hex(text: &str, out: &mut [u8; 64]) -> usize {
+            let digits = text.as_bytes().iter().filter(|c| !c.is_ascii_whitespace());
+            let mut len = 0;
+            let mut high = None;
+            for &digit in digits {
+                let value = (digit as char).to_digit(16).unwrap() as u8;
+                match high.take() {
+                    None => high = Some(value),
+                    Some(high) => {
+                        out[len] = high << 4 | value;
+                        len += 1;
+                    }
+                }
+            }
+            len
+        }
+        let plain: [u8; 40] = core::array::from_fn(|i| (i as u8).wrapping_mul(7));
+        let k128: [u8; 16] = core::array::from_fn(|i| 0x10 + i as u8);
+        let k256: [u8; 32] = core::array::from_fn(|i| 0xA0 + i as u8);
+        let cases = [
+            (
+                ChannelKey::Aes128(k128).with_aead(true),
+                0x5F00_1234,
+                0xFFFF_FFFF,
+                0x0A0B_0C0D,
+                10,
+                "d697d6c9091b18f25d3a57b0639d11aef9bbd25eaa28",
+            ),
+            (
+                ChannelKey::Aes256(k256).with_aead(true),
+                0x1234_5678,
+                0x9ABC_DEF0,
+                0xCAFE_BABE,
+                40,
+                "58caafa7001fb1c33637a2dcc18d8221026371d5851681f3199c90234cb0ccae\
+                 45ad8654e6443b62a32a09e8cebc3214fd6c42e5",
+            ),
+        ];
+        for (key, from, to, id, len, expected) in cases {
+            let mut expected_bytes = [0u8; 64];
+            let expected_len = hex(expected, &mut expected_bytes);
+            let expected = &expected_bytes[..expected_len];
+            let mut buf = [0u8; 64];
+            buf[..len].copy_from_slice(&plain[..len]);
+            let total = key.seal(from, to, id, len, &mut buf).unwrap();
+            assert_eq!(&buf[..total], expected);
+            // And back; a changed byte, sender or destination fails.
+            let mut back = buf;
+            assert_eq!(key.open(from, to, id, &mut back[..total]), Ok(len));
+            assert_eq!(&back[..len], &plain[..len]);
+            for tamper in [0, total - 1] {
+                let mut bad = buf;
+                bad[tamper] ^= 1;
+                assert!(key.open(from, to, id, &mut bad[..total]).is_err());
+            }
+            let mut bad = buf;
+            assert!(key.open(from, to ^ 1, id, &mut bad[..total]).is_err());
+        }
+        assert!(!ChannelKey::None.with_aead(true).is_aead());
     }
 
     #[test]

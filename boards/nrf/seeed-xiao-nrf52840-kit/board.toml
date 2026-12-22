@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Seeed XIAO nRF52840 + Wio-SX1262 kit (C++ env seeed_xiao_nrf52840_kit):
 # L76K GPS, 2 MB QSPI flash, no screen.
 #

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Position and telemetry commands.
 
 use core::fmt::Write as _;
@@ -11,7 +13,7 @@ use crate::response::Response;
 /// `POS`.
 pub const POS: CommandSpec = CommandSpec {
     names: &["POS"],
-    usage: "POS",
+    usage: help_text!("POS"),
     summary: help_text!("Last known position fix"),
     category: Category::Telemetry,
     scope: Scope::Any,
@@ -21,7 +23,7 @@ pub const POS: CommandSpec = CommandSpec {
 /// `TELEMETRY`.
 pub const TELEMETRY: CommandSpec = CommandSpec {
     names: &["TELEMETRY"],
-    usage: "TELEMETRY",
+    usage: help_text!("TELEMETRY"),
     summary: help_text!("Battery, airtime and uptime telemetry"),
     category: Category::Telemetry,
     scope: Scope::Any,
@@ -31,7 +33,7 @@ pub const TELEMETRY: CommandSpec = CommandSpec {
 /// `UTIL`.
 pub const UTIL: CommandSpec = CommandSpec {
     names: &["UTIL"],
-    usage: "UTIL",
+    usage: help_text!("UTIL"),
     summary: help_text!("Channel utilization and transmit airtime"),
     category: Category::Telemetry,
     scope: Scope::Any,

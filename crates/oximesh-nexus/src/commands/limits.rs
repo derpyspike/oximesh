@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Rate limits and INVALID filters, with C++ Nexus texts: `RATELIMIT`/`RL`
 //! (limits in the vault), `RATELIMITSTAT`/`RLS` (live buckets) and
 //! `INVALID`/`UNINVALID` (the `invalid_mask` filters).
@@ -18,7 +20,7 @@ use crate::response::Response;
 /// `RATELIMIT` / `RL`.
 pub const RATELIMIT: CommandSpec = CommandSpec {
     names: &["RATELIMIT", "RL"],
-    usage: "RL [<bucket> <pkts/hr>|STATUS]",
+    usage: help_text!("RL [<bucket> <pkts/hr>|STATUS]"),
     summary: help_text!("Rate limits per bucket (with DROP RL_<bucket>)"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -28,7 +30,7 @@ pub const RATELIMIT: CommandSpec = CommandSpec {
 /// `RATELIMITSTAT` / `RLS`.
 pub const RATELIMITSTAT: CommandSpec = CommandSpec {
     names: &["RATELIMITSTAT", "RLS"],
-    usage: "RLS",
+    usage: help_text!("RLS"),
     summary: help_text!("Rate-limit buckets: tokens and counters"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -38,7 +40,7 @@ pub const RATELIMITSTAT: CommandSpec = CommandSpec {
 /// `INVALID` / `INVALIDS` / `INV`, and `UNINVALID` / `UNINV`.
 pub const INVALID: CommandSpec = CommandSpec {
     names: &["INVALIDS", "INVALID", "INV", "UNINVALID", "UNINV"],
-    usage: "INVALID [NULL|SPAIN|GERMANY|HW|ID]",
+    usage: help_text!("INVALID [NULL|SPAIN|GERMANY|HW|ID]"),
     summary: help_text!("Drop implausible positions and NodeInfo"),
     category: Category::Firewall,
     scope: Scope::Any,

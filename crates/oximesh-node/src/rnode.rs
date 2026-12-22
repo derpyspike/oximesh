@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! OxiRNode in the node: the KISS host link and the radio side of
 //! `oximesh_rnode`, joined here (feature `persona-rnode`).
 //!
@@ -371,7 +373,7 @@ fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
 /// encoded). Feed at most 128 bytes per call so the answers fit.
 #[cfg(feature = "persona-rnode")]
 pub fn input<const N: usize>(bytes: &[u8], replies: &mut heapless::Vec<u8, N>) {
-    let context = Context {
+    let mut context = Context {
         ready: TX.free_capacity() > 0,
         random: state::random_u32() as u8,
         accepts: radio_accepts,
@@ -415,6 +417,13 @@ pub fn input<const N: usize>(bytes: &[u8], replies: &mut heapless::Vec<u8, N>) {
                 Some(Event::RadioOff) => state::log(format_args!("rnode: radio off")),
                 Some(Event::Changed(_)) => changed = true,
                 Some(Event::Leave) | None => {}
+            }
+            // Fresh for each frame, as the reference answers every query
+            // when it comes: a packet may have filled the queue (review
+            // M-14b).
+            if byte == oximesh_rnode::kiss::FEND {
+                context.ready = TX.free_capacity() > 0;
+                context.random = state::random_u32() as u8;
             }
         }
     });
@@ -518,6 +527,23 @@ impl Engine {
         #[cfg(feature = "persona-rnode")]
         {
             mode() != Mode::Off && (ota::looks_like_rnode(frame) || self.joiner.continues(frame))
+        }
+        #[cfg(not(feature = "persona-rnode"))]
+        {
+            let _ = frame;
+            false
+        }
+    }
+
+    /// Whether a frame on a shared TIER tier or FLRC (several protocols on
+    /// one link) is OxiRNode's: shaped like RNode's, and in BRIDGE only with
+    /// somewhere to deliver it (a host or the raw tunnel), else it goes on
+    /// to Meshtastic (C++ `handleReceivedRadioPacket`, review C-07).
+    pub fn claims_shared(&self, frame: &[u8]) -> bool {
+        #[cfg(feature = "persona-rnode")]
+        {
+            self.claims(frame)
+                && (mode() != Mode::Bridge || connected() || crate::raw_tunnel::enabled())
         }
         #[cfg(not(feature = "persona-rnode"))]
         {
@@ -687,6 +713,39 @@ mod tests {
         assert!(TX.try_receive().is_err());
         assert!(!engine.claims(&frames[0]));
         assert!(!engine.on_air(&frames[0], -80, -6));
+        disconnect();
+    }
+
+    /// Review M-14b: READY is read when it is asked, not when the bytes
+    /// came in: a packet earlier in the same read can fill the queue.
+    #[test]
+    fn ready_after_a_packet_in_the_same_read_sees_the_full_queue() {
+        let _lock = state::node_test_lock();
+        init(Device {
+            platform: PLATFORM_NRF52,
+            mcu: MCU_NRF52840,
+            board: BOARD_GENERIC_NRF52,
+            max_tx_power: 22,
+        });
+        state::with_nexus_vault(|vault| {
+            let mut settings = oximesh_nexus::rnode::settings(vault);
+            settings.mode = Mode::Bridge;
+            oximesh_nexus::rnode::set_settings(vault, &settings);
+        });
+        connect();
+        while TX.try_receive().is_ok() {}
+        while TX.free_capacity() > 1 {
+            TX.try_send(Packet::new()).unwrap();
+        }
+        let mut replies = heapless::Vec::<u8, 512>::new();
+        let mut bytes = frame(CMD_DATA, &[1, 2, 3]);
+        bytes.extend(frame(oximesh_rnode::kiss::CMD_READY, &[0]));
+        input(&bytes, &mut replies);
+        assert_eq!(
+            &replies[..],
+            &frame(oximesh_rnode::kiss::CMD_READY, &[0])[..]
+        );
+        while TX.try_receive().is_ok() {}
         disconnect();
     }
 

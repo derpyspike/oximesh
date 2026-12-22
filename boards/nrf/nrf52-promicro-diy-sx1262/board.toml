@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # DIY nRF52840 ProMicro with an SX1262 module and optional display.
 #
 # Pin values come from the Nexus v2.8.202 variant:

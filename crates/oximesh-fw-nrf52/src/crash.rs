@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Crash record that survives a reset (`crash-capture` feature).
 //!
 //! A panic, a HardFault or a watchdog timeout writes a small record into RAM
@@ -36,7 +38,7 @@ const MAGIC: u32 = 0x4F58_4352; // "OXCR"
 /// What ended the previous run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A Rust panic, including MPSL and SoftDevice Controller assertions.
+    /// A Rust panic.
     Panic,
     /// A Cortex-M HardFault.
     HardFault,

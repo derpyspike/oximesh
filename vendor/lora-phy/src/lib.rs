@@ -151,7 +151,7 @@ where
         &mut self,
         preamble_length: u16,
         implicit_header: bool,
-        max_payload_length: u8,
+        max_payload_length: u16,
         crc_on: bool,
         iq_inverted: bool,
         modulation_params: &ModulationParams,
@@ -385,7 +385,7 @@ where
         &mut self,
         packet_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<(u8, PacketStatus), RadioError> {
+    ) -> Result<(u16, PacketStatus), RadioError> {
         if let RadioMode::Receive(_) = self.radio_mode {
             loop {
                 match self.radio_kind.process_irq_event(self.radio_mode, true).await {
@@ -431,7 +431,7 @@ where
         &mut self,
         packet_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<(u8, PacketStatus), RadioError> {
+    ) -> Result<(u16, PacketStatus), RadioError> {
         if let RadioMode::Receive(_) = self.radio_mode {
             let received_len = self.radio_kind.get_rx_payload(packet_params, receiving_buffer).await?;
             let rx_pkt_status = self.radio_kind.get_rx_packet_status().await?;
@@ -447,7 +447,7 @@ where
         &mut self,
         packet_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<(u8, PacketStatus), RadioError> {
+    ) -> Result<(u16, PacketStatus), RadioError> {
         self.start_rx().await?;
         self.complete_rx(packet_params, receiving_buffer).await
     }
@@ -508,6 +508,11 @@ where
     /// 1..=3 a side detector.
     pub fn rx_detector(&self) -> u8 {
         self.radio_kind.rx_detector()
+    }
+
+    /// Whether the last packet's LoRa header said it has no payload CRC.
+    pub fn rx_no_crc(&self) -> bool {
+        self.radio_kind.rx_no_crc()
     }
 
     /// Prepare the radio for a channel activity detection (CAD) operation
@@ -638,7 +643,7 @@ where
         &mut self,
         packet_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<Option<(u8, PacketStatus)>, RadioError> {
+    ) -> Result<Option<(u16, PacketStatus)>, RadioError> {
         let RadioMode::Receive(_) = self.radio_mode else {
             return Err(RadioError::InvalidRadioMode);
         };
@@ -648,7 +653,11 @@ where
                 let rx_pkt_status = self.radio_kind.get_rx_packet_status().await?;
                 Ok(Some((received_len, rx_pkt_status)))
             }
-            Ok(_) => Ok(None),
+            Ok(_) => {
+                // A frame longer than the chip's buffer is read as it comes.
+                self.radio_kind.drain_rx(receiving_buffer).await?;
+                Ok(None)
+            }
             Err(err) => {
                 // A continuous receive keeps listening after a bad frame.
                 if self.radio_mode != RadioMode::Receive(RxMode::Continuous) {
@@ -670,6 +679,22 @@ where
         } else {
             Err(RadioError::InvalidRadioMode)
         }
+    }
+
+    /// After [`LoRa::start_tx`], for a frame longer than the chip's buffer
+    /// (an LR2021's FLRC frame over 256 bytes): writes the rest of `buffer`,
+    /// the same one given to [`LoRa::prepare_for_tx`], as it goes out.
+    pub async fn feed_tx(&mut self, buffer: &[u8]) -> Result<(), RadioError> {
+        if self.radio_mode != RadioMode::Transmit {
+            return Err(RadioError::InvalidRadioMode);
+        }
+        if let Err(err) = self.radio_kind.feed_tx(buffer).await {
+            self.radio_kind.ensure_ready(self.radio_mode).await?;
+            self.radio_kind.set_standby().await?;
+            self.radio_mode = RadioMode::Standby;
+            return Err(err);
+        }
+        Ok(())
     }
 
     /// Handle one interrupt of a transmit: `Ok(true)` sent, `Ok(false)` not

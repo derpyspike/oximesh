@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The user button on boards without a screen (C++ `InputBroker::Init`,
 //! `userConfigNoScreen`, driven by OneButton through `ButtonThread`).
 //!

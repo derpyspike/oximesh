@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Heltec V3 / V4 and Seeed XIAO S3 firmware.
 //!
 //! The board is selected at compile time by `OT_BOARD`; `build.rs` generates
@@ -604,6 +606,8 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
         let mode = Output::new(mode_pin, Level::Low, OutputConfig::default());
         // The detected chip's gain curve replaces the manifest's.
         oximesh_fw_esp32s3::state::set_tx_gain(kind.tx_gain(), board::RADIO_MAX_POWER);
+        // C++ isLnaCanControl: only the KCT8103L's LNA can be bypassed.
+        oximesh_fw_esp32s3::state::set_front_end(kind == FrontendKind::Kct8103l);
         esp_println::println!("oximesh: front end {:?}", kind);
         oximesh_fw_esp32s3::state::log(format_args!("radio: front end {kind:?}"));
         HeltecV4Frontend::new(interface, kind, pa_power, csd, mode)
@@ -621,7 +625,11 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
         peripherals.SPI2,
         SpiConfig::default()
             .with_frequency(Rate::from_khz(8_000))
-            .with_mode(Mode::_0),
+            .with_mode(Mode::_0)
+            // Radio transfers (at most 511 bytes, ~0.5 ms) run in place: an
+            // async transfer goes round the executor each time, too slow for
+            // an LR2021 streaming a long FLRC frame (FIFO deadlines ~1.4 ms).
+            .with_min_async_transfer_size(512),
     )
     .expect("SPI config")
     .with_sck(board_pin!(peripherals, radio_sck))

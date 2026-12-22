@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! MeshBeacon (`MESH_BEACON_APP`), as C++ `MeshBeaconModule`: a zero-hop
 //! broadcast, at most hourly, of a short text and/or an offer (channel,
 //! region, preset, frequency slot) for client apps to act on.

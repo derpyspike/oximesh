@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Encoding and decoding of a complete Meshtastic radio frame.
 //!
 //! The on-air format is a 16-byte [`PacketHeader`] followed by the encrypted
@@ -14,7 +16,7 @@ use oximesh_proto::Codec;
 
 use heapless::Vec;
 use micropb::{DecodeError, PbEncoder};
-use oximesh_crypto::{ChannelKey, CryptoError, PkiIdentity, PKI_OVERHEAD};
+use oximesh_crypto::{ChannelKey, CryptoError, PkiIdentity, AEAD_TAG_LEN, PKI_OVERHEAD};
 use oximesh_proto::meshtastic::Data;
 
 use crate::packet::{PacketError, PacketHeader, HEADER_LEN};
@@ -64,6 +66,28 @@ pub fn encode_frame(
     data.encode_buf(&mut encoder)
         .map_err(|_| FrameError::Encode)?;
     let mut encrypted = buffer;
+
+    // An AEAD channel: AES-CCM with its tag after the ciphertext (C++
+    // `Router::perhapsEncode`, `encryptPacketCCM`).
+    if key.is_aead() {
+        let total = HEADER_LEN + encrypted.len() + AEAD_TAG_LEN;
+        if total > oximesh_proto::MAX_LORA_PAYLOAD {
+            return Err(FrameError::Encode);
+        }
+        if out.len() < total {
+            return Err(FrameError::BufferTooSmall);
+        }
+        header.encode(out)?;
+        out[HEADER_LEN..HEADER_LEN + encrypted.len()].copy_from_slice(&encrypted);
+        key.seal(
+            header.from.as_u32(),
+            header.to.as_u32(),
+            header.id.as_u32(),
+            encrypted.len(),
+            &mut out[HEADER_LEN..total],
+        )?;
+        return Ok(total);
+    }
 
     let total = HEADER_LEN + encrypted.len();
     if out.len() < total {
@@ -194,14 +218,26 @@ pub fn decode_frame(frame: &[u8], key: &ChannelKey) -> Result<(PacketHeader, Dat
 
     let mut plain = [0u8; MAX_RADIO_PAYLOAD];
     plain[..payload_len].copy_from_slice(&frame[HEADER_LEN..]);
-    key.decrypt_in_place(
-        header.from.as_u32(),
-        header.id.as_u32(),
-        &mut plain[..payload_len],
-    );
+    // An AEAD channel takes only a frame whose tag checks: no CTR fallback
+    // (C++ `perhapsDecode`).
+    let plain_len = if key.is_aead() {
+        key.open(
+            header.from.as_u32(),
+            header.to.as_u32(),
+            header.id.as_u32(),
+            &mut plain[..payload_len],
+        )?
+    } else {
+        key.decrypt_in_place(
+            header.from.as_u32(),
+            header.id.as_u32(),
+            &mut plain[..payload_len],
+        );
+        payload_len
+    };
 
     let mut data = Data::default();
-    data.decode_slice(&plain[..payload_len])
+    data.decode_slice(&plain[..plain_len])
         .map_err(FrameError::Decode)?;
 
     Ok((header, data))
@@ -240,6 +276,33 @@ mod tests {
             .extend_from_slice(b"hello")
             .expect("payload fits");
         data
+    }
+
+    #[test]
+    fn aead_channel_frames_carry_a_tag_and_never_fall_back_to_ctr() {
+        let header = text_header();
+        let data = text_data();
+        let plain = expand_psk(&[1]).unwrap();
+        let aead = expand_psk(&[1]).unwrap().with_aead(true);
+
+        let mut ctr_frame = [0u8; 255];
+        let ctr_len = encode_frame(&header, &data, &plain, &mut ctr_frame).unwrap();
+        let mut frame = [0u8; 255];
+        let len = encode_frame(&header, &data, &aead, &mut frame).unwrap();
+        assert_eq!(len, ctr_len + oximesh_crypto::AEAD_TAG_LEN);
+
+        let (_, back) = decode_frame(&frame[..len], &aead).unwrap();
+        assert_eq!(back.payload.as_slice(), b"hello");
+        // A CTR frame on an AEAD channel and a changed byte both fail.
+        assert!(decode_frame(&ctr_frame[..ctr_len], &aead).is_err());
+        frame[len - 1] ^= 1;
+        assert!(decode_frame(&frame[..len], &aead).is_err());
+        // The AEAD hash differs from the CTR one, but not without a key.
+        assert_ne!(
+            channel_hash("LongFast", &[1], true),
+            channel_hash("LongFast", &[1], false)
+        );
+        assert_eq!(channel_hash("x", &[], true), channel_hash("x", &[], false));
     }
 
     #[test]

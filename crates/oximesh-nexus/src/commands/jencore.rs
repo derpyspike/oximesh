@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `JENCORE`/`JC`: the OxiCore (JenCore/MeshCore) persona. Settings live in
 //! the Nexus vault (`SAVE` keeps them); the policy (name override, blocks,
 //! burners) is saved to `/jencore.bin` at once, as in C++.
@@ -26,7 +28,7 @@ command!(
     run
 );
 
-const USAGE: &str = "OM JENCORE: Usage: JENCORE [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|ADVTYPE AUTO/COMPANION/REPEATER|ADVTAG ON/OFF|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
+const USAGE: &str = "OM JENCORE: Usage: JENCORE [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|ADVTYPE AUTO/COMPANION/REPEATER|ADVTAG ON/OFF|BRIDGE ON/OFF|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|READONLY ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
 
 const fn on_off(on: bool) -> &'static str {
     if on {
@@ -72,6 +74,7 @@ fn run(
     if let Some((role, arg)) = word(sub, "ADMIN")
         .map(|arg| (Role::Admin, arg))
         .or_else(|| word(sub, "GUEST").map(|arg| (Role::Guest, arg)))
+        .or_else(|| word(sub, "READONLY").map(|arg| (Role::ReadOnly, arg)))
     {
         return remote_admin(role, arg, context, out);
     }
@@ -133,6 +136,26 @@ fn run(
             )?;
         } else {
             write!(out, "OM JENCORE: AdvTag = OFF")?;
+        }
+    } else if let Some(arg) = word(sub, "BRIDGE") {
+        let on = match parse_on_off(arg) {
+            Some(on) => {
+                update(context, |config| config.bridge = on);
+                on
+            }
+            None if arg.is_empty() => config.bridge,
+            None => {
+                write!(out, "OM JENCORE: BRIDGE must be ON or OFF")?;
+                return Ok(());
+            }
+        };
+        if on {
+            write!(
+                out,
+                "OM JENCORE: Bridge = ON (MeshCore texts, DMs and nodes in the Meshtastic app)"
+            )?;
+        } else {
+            write!(out, "OM JENCORE: Bridge = OFF (MeshCore app and JRAW only)")?;
         }
     } else if let Some(arg) = word(sub, "ADVTYPE") {
         use oximesh_meshcore::repeater::{ADV_TYPE_CHAT, ADV_TYPE_REPEATER};
@@ -301,17 +324,19 @@ fn run(
     Ok(())
 }
 
-/// Which password `JC ADMIN` / `JC GUEST` is about.
+/// Which password `JC ADMIN` / `JC GUEST` / `JC READONLY` is about.
 #[cfg(feature = "jencore-admin")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
     Admin,
     Guest,
+    ReadOnly,
 }
 
 /// `ADMIN` / `GUEST` `[ON|OFF|PW [<password>]]`: MeshCore remote admin of
 /// this node, as an upstream repeater's passwords, each with its enable
-/// bit. Saved at once (its own file); any change logs every client out.
+/// bit. `READONLY [PW [<password>]]` has none, as upstream's `ro.password`:
+/// it is on while a password is set. Saved at once (its own file); any change logs every client out.
 /// A reply never shows a password.
 #[cfg(feature = "jencore-admin")]
 fn remote_admin(
@@ -331,20 +356,21 @@ fn remote_admin(
         let password = |text: &str, none: &'static str| if text.is_empty() { none } else { "set" };
         write!(
             out,
-            "OM JENCORE: remote admin: ADMIN {} (password {}) | GUEST {} (password {}) | {clients} client(s)",
+            "OM JENCORE: remote admin: ADMIN {} (password {}) | GUEST {} (password {}) | READONLY (password {}) | {clients} client(s)",
             on_off(access.admin_enabled),
             password(&access.admin_password, "none"),
             on_off(access.guest_enabled),
             password(&access.guest_password, "none: open"),
+            password(&access.ro_password, "none"),
         )?;
         return Ok(());
     }
-    let name = if role == Role::Admin {
-        "ADMIN"
-    } else {
-        "GUEST"
+    let name = match role {
+        Role::Admin => "ADMIN",
+        Role::Guest => "GUEST",
+        Role::ReadOnly => "READONLY",
     };
-    if let Some(on) = parse_on_off(arg) {
+    if let Some(on) = parse_on_off(arg).filter(|_| role != Role::ReadOnly) {
         if on && role == Role::Admin && access.admin_password.is_empty() {
             write!(
                 out,
@@ -355,6 +381,7 @@ fn remote_admin(
         match role {
             Role::Admin => access.admin_enabled = on,
             Role::Guest => access.guest_enabled = on,
+            Role::ReadOnly => {}
         }
         context.set_jencore_admin(access);
         write!(out, "OM JENCORE: remote {name} {} (saved)", on_off(on))?;
@@ -371,10 +398,16 @@ fn remote_admin(
         match role {
             Role::Admin => access.admin_password = new,
             Role::Guest => access.guest_password = new,
+            Role::ReadOnly => access.ro_password = new,
+        }
+        if !access.passwords_differ() {
+            write!(out, "OM JENCORE: not set: the passwords must differ")?;
+            return Ok(());
         }
         let enabled = match role {
             Role::Admin => access.admin_enabled,
             Role::Guest => access.guest_enabled,
+            Role::ReadOnly => !cleared,
         };
         context.set_jencore_admin(access);
         write!(
@@ -384,7 +417,12 @@ fn remote_admin(
             on_off(enabled)
         )?;
     } else {
-        write!(out, "OM JENCORE: usage: {name} [ON|OFF|PW [<password>]]")?;
+        let switch = if role == Role::ReadOnly {
+            ""
+        } else {
+            "ON|OFF|"
+        };
+        write!(out, "OM JENCORE: usage: {name} [{switch}PW [<password>]]")?;
     }
     Ok(())
 }
@@ -1122,13 +1160,14 @@ fn status(
     let name = effective_name(policy, owner);
     write!(
         out,
-        "OM JENCORE: {} relay={} path={}B reg={regions}\n adv={}/{}min hybrid={} (0x14B4)\n rx={} dup={} tx={} contacts={}\n name={} alert={} block=t{}p{}d{}",
+        "OM JENCORE: {} relay={} path={}B reg={regions}\n adv={}/{}min hybrid={} (0x14B4) bridge={}\n rx={} dup={} tx={} contacts={}\n name={} alert={} block=t{}p{}d{}",
         on_off(config.enabled),
         on_off(config.relay),
         config.path_hash_size,
         config.advert_local_min,
         config.advert_flood_min,
         on_off(view.hybrid),
+        on_off(config.bridge),
         view.counters.rx_seen,
         view.counters.rx_dup,
         view.counters.tx_relayed,
@@ -1284,11 +1323,33 @@ mod tests {
     }
 
     #[test]
+    fn bridge_is_off_by_default_and_switches() {
+        let mut context = context();
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC BRIDGE"),
+            "OM JENCORE: Bridge = OFF (MeshCore app and JRAW only)"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC BRIDGE ON"),
+            "OM JENCORE: Bridge = ON (MeshCore texts, DMs and nodes in the Meshtastic app)"
+        );
+        assert!(run(&mut context, &JENCORE, "/nexus-local JC").contains("bridge=ON"));
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local JC BRIDGE maybe"),
+            "OM JENCORE: BRIDGE must be ON or OFF"
+        );
+        assert_eq!(
+            run(&mut context, &JENCORE, "/nexus-local jc bridge off"),
+            "OM JENCORE: Bridge = OFF (MeshCore app and JRAW only)"
+        );
+    }
+
+    #[test]
     fn status_matches_phantump_layout() {
         let mut context = context();
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC"),
-            "OM JENCORE: OFF relay=ON path=3B reg=0\n adv=0/0min hybrid=ON (0x14B4)\n rx=0 dup=0 tx=0 contacts=0\n name=OxiMesh alert=OFF block=t0p0d0"
+            "OM JENCORE: OFF relay=ON path=3B reg=0\n adv=0/0min hybrid=ON (0x14B4) bridge=OFF\n rx=0 dup=0 tx=0 contacts=0\n name=OxiMesh alert=OFF block=t0p0d0"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ON"),
@@ -1371,7 +1432,7 @@ mod tests {
             "OM JENCORE: name='Oxi Core' (saved)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus-local JC").starts_with(
-            "OM JENCORE: ON relay=ON path=1B reg=0\n adv=0/0min hybrid=ON (0x14B4)\n rx=0 dup=0 tx=0 contacts=0\n name=Oxi Core"
+            "OM JENCORE: ON relay=ON path=1B reg=0\n adv=0/0min hybrid=ON (0x14B4) bridge=OFF\n rx=0 dup=0 tx=0 contacts=0\n name=Oxi Core"
         ));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC HYBRID OFF"),
@@ -1505,7 +1566,7 @@ mod tests {
         context.jencore_admin = Some(Default::default());
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ADMIN"),
-            "OM JENCORE: remote admin: ADMIN OFF (password none) | GUEST OFF (password none: open) | 2 client(s)"
+            "OM JENCORE: remote admin: ADMIN OFF (password none) | GUEST OFF (password none: open) | READONLY (password none) | 2 client(s)"
         );
         // No admin logins without a password.
         assert!(run(&mut context, &JENCORE, "/nexus JC ADMIN ON").contains("set a password first"));
@@ -1536,8 +1597,23 @@ mod tests {
         assert_eq!(access.guest_password.as_str(), "hola");
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC GUEST"),
-            "OM JENCORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | 2 client(s)"
+            "OM JENCORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | READONLY (password none) | 2 client(s)"
         );
+        // Read-only: on while it has a password, and never another's.
+        for taken in ["secreto", "hola"] {
+            let line = format!("/nexus JC READONLY PW {taken}");
+            assert!(run(&mut context, &JENCORE, &line).contains("must differ"));
+        }
+        assert!(run(&mut context, &JENCORE, "/nexus JC READONLY PW mirar")
+            .contains("set (saved); READONLY is ON"));
+        let saved = context.jencore_admin.clone().unwrap();
+        assert_eq!(saved.ro_password.as_str(), "mirar");
+        assert!(run(&mut context, &JENCORE, "/nexus JC GUEST PW mirar").contains("must differ"));
+        assert!(
+            run(&mut context, &JENCORE, "/nexus JC READONLY OFF").contains("usage: READONLY [PW")
+        );
+        assert!(run(&mut context, &JENCORE, "/nexus JC READONLY PW")
+            .contains("cleared (saved); READONLY is OFF"));
         // Clearing the admin password switches admin off.
         assert!(run(&mut context, &JENCORE, "/nexus JC ADMIN PW")
             .contains("cleared (saved); ADMIN is OFF"));

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Upstream's offline queue: received messages wait on the node until the
 //! app fetches them with `SYNC_NEXT_MESSAGE`, oldest first.
 
@@ -49,15 +51,18 @@ impl<const N: usize> OfflineQueue<N> {
         let Some(oldest_channel) = self.frames.iter().position(is_channel_message) else {
             return false;
         };
-        // Rotate the oldest channel message out, keeping the others' order.
-        let mut kept: heapless::Deque<Frame, N> = heapless::Deque::new();
-        for (index, old) in core::mem::take(&mut self.frames).into_iter().enumerate() {
+        // Rotate the oldest channel message out in place, keeping the
+        // others' order: one frame on the stack, not two queues (review
+        // H-16, ~5.8 KiB on the radio task).
+        for index in 0..self.frames.len() {
+            let Some(old) = self.frames.pop_front() else {
+                break;
+            };
             if index != oldest_channel {
-                let _ = kept.push_back(old);
+                let _ = self.frames.push_back(old);
             }
         }
-        let _ = kept.push_back(frame);
-        self.frames = kept;
+        let _ = self.frames.push_back(frame);
         true
     }
 

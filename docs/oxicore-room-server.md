@@ -42,8 +42,9 @@ From Nexus:
 
 - OxiCore itself must be on (`JC ON`).
 - Clearing the room password of a room that is not open switches it off.
-- A password change does not remove the members who are already in;
-  `JC ROOM RESET` does.
+- Changing the room password (`JC ROOM PW`) or `JC ROOM OPEN` removes
+  every member except the admins: they log in again with the new password.
+  The posts stay. `JC ROOM RESET` removes everybody and every post.
 
 ## What it does
 
@@ -56,6 +57,7 @@ As upstream:
   ACKed. A retry is ACKed again and not stored twice. Upstream's replay
   guard applies: a frame with an older timestamp than the member's last
   one is dropped, so the app's clock must not be behind the node's.
+  Text that is not clean UTF-8 is dropped too (upstream v1.19).
 - **Pushes**: the members get the posts they have not seen, in turn, one at
   a time; the next one goes out when the ACK of the last came back. After
   three missed ACKs a member gets nothing until they are heard again (a
@@ -94,7 +96,9 @@ member who is not an admin.
   is a member who cannot be pushed out of a full list and who can read the
   access list.
 - **No default passwords** (upstream ships `password` and `hello`), and no
-  read-only guests: a wrong password gets no answer.
+  read-only guests: a wrong password gets no answer. After 4 wrong
+  passwords in 3 minutes, every login is ignored, a right one too, until
+  those 3 minutes are over (as for repeater admin).
 - **ADVERT schedule**: the room uses the node's own intervals (`JC`
   advert settings), half a minute after the node's. No position in them.
 - **A new post waits 6 s** before it is pushed, measured on our uptime,

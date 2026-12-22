@@ -182,10 +182,12 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
         target: &MetadataPair,
         entries: &[CommitEntry],
     ) -> Result<bool> {
-        if chain_head.hardtail()?.is_none()
-            || entries
-                .iter()
-                .any(|entry| entry.tag().type3() == LFS_TYPE_MOVESTATE)
+        // OxiMesh: a directory still in one pair is split here too, as C
+        // does; refusing it made an overwrite fail with NoSpace on an almost
+        // empty 128-byte-block filesystem.
+        if entries
+            .iter()
+            .any(|entry| entry.tag().type3() == LFS_TYPE_MOVESTATE)
         {
             return Err(Error::NoSpace);
         }
@@ -482,7 +484,16 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
             }
         }
         let mut tail_entries = self.entries_for_compacted_records(tail_records, false)?;
-        if let Some(old_tail) = pair.tail()?
+        // OxiMesh: a mkdir threads its new directory after this pair (the new
+        // pair inherits the old edge); the split tail now ends the chain, so
+        // it takes that softtail (review C-05).
+        if let Some(thread) = entries
+            .iter()
+            .rev()
+            .find(|entry| entry.tag().type3() == LFS_TYPE_SOFTTAIL)
+        {
+            tail_entries.push(thread.clone());
+        } else if let Some(old_tail) = pair.tail()?
             && old_tail.pair != [LFS_NULL, LFS_NULL]
         {
             // Splitting turns the source pair's old thread edge into the new
@@ -524,6 +535,11 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
         let mut records = BTreeMap::<u16, PendingRecord>::new();
         for entry in entries {
             let tag = entry.tag();
+            // OxiMesh: a pair-wide tag (MOVESTATE, SOFTTAIL) names no file;
+            // the split carries it separately (review C-05).
+            if tag.id() == 0x3ff {
+                continue;
+            }
             if tag.type3() == LFS_TYPE_CREATE {
                 records.entry(tag.id()).or_default();
                 continue;

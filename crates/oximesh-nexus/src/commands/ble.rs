@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `BLE [STATUS|dBm]` (Nexus 2.8.301): the Bluetooth TX power, changed
 //! live and not saved; the stack's boot power returns on restart.
 
@@ -13,7 +15,7 @@ use crate::response::Response;
 /// `BLE`.
 pub const BLE: CommandSpec = CommandSpec {
     names: &["BLE"],
-    usage: "BLE [STATUS|dBm]",
+    usage: help_text!("BLE [STATUS|dBm]"),
     summary: help_text!("Bluetooth TX power until reboot"),
     category: Category::System,
     scope: Scope::Any,

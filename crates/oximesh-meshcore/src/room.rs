@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! A MeshCore room server, as upstream's
 //! (`examples/simple_room_server/MyMesh.cpp`): people log in with the room
 //! password, post texts, and the server pushes every post to the other
@@ -178,6 +180,8 @@ pub struct Member {
     out_path: [u8; MAX_PATH_BYTES],
     /// Their clock at their last accepted frame (replay guard).
     last_timestamp: u32,
+    /// Their clock at their last accepted request, counted on its own.
+    last_request: u32,
     /// Our uptime (seconds, never 0) when we last heard them; 0: not since
     /// boot, so nothing is pushed to them yet.
     last_activity: u32,
@@ -199,6 +203,7 @@ impl Member {
         secret: [0; 32],
         out_path: [0; MAX_PATH_BYTES],
         last_timestamp: 0,
+        last_request: 0,
         last_activity: 0,
         sync_since: 0,
         pending_ack: 0,
@@ -326,6 +331,8 @@ pub struct Room<'a> {
     /// Posts pushed since boot (upstream `n_post_push`).
     pub pushed: u16,
     dirty: bool,
+    /// Wrong passwords ([`admin::LoginLimit`]).
+    pub logins: admin::LoginLimit,
 }
 
 impl<'a> Room<'a> {
@@ -343,6 +350,7 @@ impl<'a> Room<'a> {
             posted: 0,
             pushed: 0,
             dirty: false,
+            logins: admin::LoginLimit::new(),
         }
     }
 
@@ -363,6 +371,25 @@ impl<'a> Room<'a> {
         self.posts.fill(Post::EMPTY);
         self.next_post = 0;
         self.dirty = true;
+    }
+
+    /// Every member but the admins out: they log in again with the new
+    /// password (Jenny, 2026-12-20: on a password or OPEN change). How
+    /// many left.
+    pub fn evict_non_admins(&mut self) -> usize {
+        let mut kept = 0;
+        for index in 0..self.member_count {
+            if self.members[index].is_admin() {
+                self.members[kept] = self.members[index];
+                kept += 1;
+            }
+        }
+        let evicted = self.member_count - kept;
+        self.members[kept..self.member_count].fill(Member::EMPTY);
+        self.member_count = kept;
+        self.next_member = 0;
+        self.dirty |= evicted > 0;
+        evicted
     }
 
     /// True once after a change worth saving.
@@ -469,6 +496,9 @@ impl<'a> Room<'a> {
         let timestamp = u32::from_le_bytes([plain[0], plain[1], plain[2], plain[3]]);
         let sync_since = u32::from_le_bytes([plain[4], plain[5], plain[6], plain[7]]);
         let password = admin::text_of(&plain[8..len]);
+        if self.logins.blocked(now_s) {
+            return Some(Incoming::Nothing);
+        }
         // An empty password opens for someone already in the list, who
         // keeps their role and their place in the posts.
         let known = if password.is_empty() {
@@ -486,8 +516,17 @@ impl<'a> Room<'a> {
             None => {
                 let Some(role) = settings.role_for(password) else {
                     // Upstream: no answer, the client times out.
+                    self.logins.failed(now_s);
                     return Some(Incoming::Nothing);
                 };
+                // A new member starts at timestamp 0, so only a timestamp-0
+                // login fails the replay check below. Upstream takes the
+                // slot first and leaves a member with an all-zero secret,
+                // whose datagrams anyone can forge and whose pushed posts
+                // anyone can read; refuse it before taking one.
+                if timestamp == 0 {
+                    return Some(Incoming::Nothing);
+                }
                 let Some(index) = self.put(&key) else {
                     return Some(Incoming::Nothing);
                 };
@@ -504,6 +543,8 @@ impl<'a> Room<'a> {
         let member = &mut self.members[index];
         member.secret = *secret;
         member.last_timestamp = timestamp;
+        // A request older than the login is a replay.
+        member.last_request = member.last_request.max(timestamp - 1);
         member.last_activity = now_s.max(1);
         member.pending_ack = 0;
         member.push_failures = 0;
@@ -577,6 +618,7 @@ impl<'a> Room<'a> {
                 // command line is repeater admin's, not the room's.
                 if plain[4] >> 2 != companion::TXT_FLAGS_PLAIN
                     || member.permissions & ROLE_MASK == admin::ROLE_GUEST
+                    || !companion::valid_text(&plain[5..len])
                     || timestamp < member.last_timestamp
                 {
                     return Some(Incoming::Nothing);
@@ -609,10 +651,10 @@ impl<'a> Room<'a> {
             }
             PayloadType::Request if len >= 5 => {
                 let member = &mut self.members[index];
-                if timestamp < member.last_timestamp {
+                if timestamp < member.last_request {
                     return Some(Incoming::Nothing);
                 }
-                member.last_timestamp = timestamp;
+                member.last_request = timestamp;
                 member.last_activity = now_s.max(1);
                 member.push_failures = 0;
                 if plain[4] == REQ_KEEP_ALIVE && !flood {
@@ -896,13 +938,15 @@ impl<'a> Room<'a> {
                 return None;
             }
             let tail = 66 + MAX_PATH_BYTES;
+            let last_timestamp = u32::from_le_bytes(record[tail..tail + 4].try_into().ok()?);
             self.members[index] = Member {
                 key: record[..32].try_into().ok()?,
                 secret: record[32..64].try_into().ok()?,
                 permissions: record[64],
                 out_path_len,
                 out_path: record[66..tail].try_into().ok()?,
-                last_timestamp: u32::from_le_bytes(record[tail..tail + 4].try_into().ok()?),
+                last_timestamp,
+                last_request: last_timestamp,
                 sync_since: u32::from_le_bytes(record[tail + 4..tail + 8].try_into().ok()?),
                 ..Member::EMPTY
             };
@@ -1057,6 +1101,7 @@ mod tests {
         let len = client
             .anon_datagram(
                 &room.public_key,
+                &client.make_secret(&room.public_key).unwrap(),
                 &plain[..8 + password.len()],
                 route,
                 0,
@@ -1217,6 +1262,20 @@ mod tests {
     }
 
     #[test]
+    fn a_timestamp_zero_login_leaves_no_zero_secret_member() {
+        let us = identity(1);
+        let client = client_of(&identity(40), &us);
+        let mut store = storage();
+        let mut room = Room::new(&mut store.members, &mut store.posts);
+        let (frame, len) = login_frame(&client, &us, 0, 0, "hola", None);
+        assert!(matches!(
+            receive(&mut room, &us, &settings(), &frame[..len], 0),
+            Some(Incoming::Nothing)
+        ));
+        assert_eq!(room.member_count(), 0);
+    }
+
+    #[test]
     fn a_post_is_acked_and_pushed_to_the_others() {
         let us = identity(1);
         let (ana, ben) = (identity(40), identity(80));
@@ -1257,6 +1316,13 @@ mod tests {
         let (old, old_len) = post_frame(&mut ana_app, &us, 1500, "vieja");
         assert!(matches!(
             receive(&mut room, &us, &settings(), &old[..old_len], 10_600),
+            Some(Incoming::Nothing)
+        ));
+        assert_eq!(room.post_count(), 1);
+        // A garbled post is neither stored nor ACKed.
+        let (bad, bad_len) = post_frame(&mut ana_app, &us, 2001, "a\u{1}b");
+        assert!(matches!(
+            receive(&mut room, &us, &settings(), &bad[..bad_len], 10_700),
             Some(Incoming::Nothing)
         ));
         assert_eq!(room.post_count(), 1);
@@ -1385,6 +1451,54 @@ mod tests {
         let len = ack.frame(&mut out).unwrap();
         assert_eq!(&out[len - 5..len - 1], &expected2.to_le_bytes());
         assert_eq!(out[len - 1], 2, "two posts to come");
+    }
+
+    /// Jenny, 2026-12-21: 4 wrong passwords in 180 s, then every login is
+    /// ignored until the window ends.
+    #[test]
+    fn wrong_passwords_stop_room_logins_for_the_window() {
+        let us = identity(1);
+        let ana = client_of(&identity(40), &us);
+        let mut store = storage();
+        let mut room = Room::new(&mut store.members, &mut store.posts);
+        let login = |room: &mut Room, at: u32, password: &str, now_ms: u32| {
+            let (frame, len) = login_frame(&ana, &us, at, 0, password, Some((0, &[])));
+            matches!(
+                receive(room, &us, &settings(), &frame[..len], now_ms),
+                Some(Incoming::Login { .. })
+            )
+        };
+        for try_ in 1..=4u32 {
+            assert!(!login(&mut room, 1000 + try_, "nope", try_ * 10_000));
+        }
+        assert!(room.logins.take_tripped());
+        assert!(
+            !login(&mut room, 1005, "hola", 60_000),
+            "right one ignored too"
+        );
+        assert!(login(&mut room, 1006, "hola", 200_000));
+        assert_eq!(room.member_count(), 1);
+    }
+
+    #[test]
+    fn an_access_change_evicts_all_but_the_admins() {
+        let us = identity(1);
+        let (ana, ben, cai) = (identity(40), identity(80), identity(120));
+        let mut store = storage();
+        let mut room = Room::new(&mut store.members, &mut store.posts);
+        join(&mut room, &us, &client_of(&ana, &us), 1000, "hola");
+        join(&mut room, &us, &client_of(&ben, &us), 1000, "secreto");
+        join(&mut room, &us, &client_of(&cai, &us), 1000, "hola");
+        room.take_dirty();
+        assert_eq!(room.member_count(), 3);
+        assert_eq!(room.evict_non_admins(), 2);
+        assert!(room.take_dirty());
+        assert_eq!(room.member_count(), 1);
+        let mut list: Vec<u8, MAX_ANSWER> = Vec::new();
+        room.access_list(&mut list);
+        assert_eq!(&list[..6], &ben.public_key[..6], "the admin stays");
+        assert_eq!(room.evict_non_admins(), 0);
+        assert!(!room.take_dirty());
     }
 
     #[test]

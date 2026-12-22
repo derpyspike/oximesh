@@ -620,6 +620,7 @@ pub struct Config {
 pub struct Lr1110<SPI, IV> {
     intf: Lr1110SpiInterface<SPI, IV>,
     config: Config,
+    rx_no_crc: bool,
 }
 
 impl<SPI, IV> Lr1110<SPI, IV>
@@ -630,7 +631,11 @@ where
     /// Create an instance of the RadioKind implementation for the LR1110 chip
     pub fn new(spi: SPI, iv: IV, config: Config) -> Self {
         let intf = Lr1110SpiInterface::new(spi, iv);
-        Self { intf, config }
+        Self {
+            intf,
+            config,
+            rx_no_crc: false,
+        }
     }
 
     // =========================================================================
@@ -1266,11 +1271,9 @@ where
                 if IrqMask::Timeout.is_set(irq_flags) {
                     return Err(RadioError::TransmitTimeout);
                 }
-                // LR1110 may auto-clear IRQ flags when DIO1 triggers.
-                // If we waited for DIO1 and flags are 0, TX is complete.
-                if irq_flags == 0 {
-                    return Ok(Some(IrqState::Done));
-                }
+                // No flags is no TxDone: LR11xx IRQ flags stay set until
+                // ClearIrq, so an empty read is a stray wake, and calling it
+                // done would cut the frame off mid-air (review C-09).
             }
             RadioMode::Receive(_) => {
                 if IrqMask::HeaderError.is_set(irq_flags) {
@@ -2085,7 +2088,7 @@ where
         &self,
         mut preamble_length: u16,
         implicit_header: bool,
-        payload_length: u8,
+        payload_length: u16,
         crc_on: bool,
         iq_inverted: bool,
         modulation_params: &ModulationParams,
@@ -2300,7 +2303,7 @@ where
             ((pkt_params.preamble_length >> 8) & 0xFF) as u8,
             (pkt_params.preamble_length & 0xFF) as u8,
             header_type.value(),
-            pkt_params.payload_length,
+            pkt_params.short_payload_length()?,
             crc.value(),
             iq.value(),
         ];
@@ -2451,7 +2454,7 @@ where
         &mut self,
         _rx_pkt_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<u8, RadioError> {
+    ) -> Result<u16, RadioError> {
         // Get RX buffer status
         let status_opcode = RadioOpCode::GetRxBufferStatus.bytes();
         let status_cmd = [status_opcode[0], status_opcode[1]];
@@ -2471,7 +2474,7 @@ where
         // Read payload from buffer
         self.read_buffer(offset, payload_length, receiving_buffer).await?;
 
-        Ok(payload_length)
+        Ok(payload_length.into())
     }
 
     async fn get_rx_packet_status(&mut self) -> Result<PacketStatus, RadioError> {
@@ -2485,6 +2488,22 @@ where
         let snr = Snr::from_quarter_db(pkt_status[1] as i8 as i16);
 
         Ok(PacketStatus { rssi, snr })
+    }
+
+    async fn get_rx_coding_rate(&mut self) -> Result<Option<u8>, RadioError> {
+        // Semtech SWDR001 `lr11xx_radio_get_lora_rx_info`: the coding rate
+        // in bits 2:0, the CRC in bit 4. (RadioLib 7.8.1 takes the coding
+        // rate from bits 6:4, over the CRC bit.)
+        self.rx_no_crc = false;
+        let opcode = RadioOpCode::GetLoRaRxInfo.bytes();
+        let mut info = [0u8; 1];
+        self.read_command(&[opcode[0], opcode[1]], &mut info).await?;
+        self.rx_no_crc = info[0] & 0x10 == 0;
+        Ok(Some(info[0] & 0x07))
+    }
+
+    fn rx_no_crc(&self) -> bool {
+        self.rx_no_crc
     }
 
     async fn get_rssi(&mut self) -> Result<i16, RadioError> {
@@ -2557,7 +2576,17 @@ where
             // after the header/timestamp IRQs, inside that window, and a
             // swallowed RxDone leaves the caller awaiting a DIO edge that
             // never comes.
-            self.clear_irq_flags(irq_flags).await?;
+            //
+            // In CAD only the CAD bits: after CAD-to-RX the packet may already
+            // be done, and the receive that follows must still see it
+            // (review C-08).
+            let clear = match radio_mode {
+                RadioMode::ChannelActivityDetection => {
+                    irq_flags & (IrqMask::CadDone.value() | IrqMask::CadDetected.value())
+                }
+                _ => irq_flags,
+            };
+            self.clear_irq_flags(clear).await?;
         }
 
         self.interpret_irq_flags(irq_flags, radio_mode)

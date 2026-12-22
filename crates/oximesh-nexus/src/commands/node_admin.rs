@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Node actions with the C++ texts: `REBOOT`, `TX ON|OFF`, `NAME`, `OWNER`,
 //! `FIXMYINFO`/`FMI`, `FAKEHW`, `GOODPRACTICES`, `BSAVE` and `BLOAD`.
 

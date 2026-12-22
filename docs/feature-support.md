@@ -89,10 +89,13 @@ texts go.
 | `no-cmd-clientscan` | `CLIENTSCAN` | 432 B |
 | `no-cmd-watch` | `WATCH` | 3,976 B |
 | `no-cmd-noise` | `NOISE`, `FREQSCAN` | 752 B |
+| `no-cmd-lna` | `LNA`, `SETLNA` (boards without a front-end module) | 928 B¹ |
 | `thin-mobile` | the first four, as C++ `NEXUS_THIN_MOBILE` | 16,232 B |
 
 The savings are measured on the X1's `-oxicore` image (2026-12-17 at
-`364c352`). Only the X1's `-oxicore-rnode-all` image uses one (`no-cmd-help`).
+`364c352`; ¹ on its `-oxicore-rnode-all` image, 2026-12-20). Only the
+X1's `-oxicore-rnode-all` image uses any: `no-cmd-help`, `no-cmd-lna` and
+`no-cmd-zerohop`.
 
 ### Flash left on nRF
 
@@ -173,7 +176,11 @@ settings switch the built ones on and off.
 and the handshake lists them (up to 32 files, paths up to 63 bytes), as
 C++ `xmodem.cpp`. In the ESP32-S3 release images except the V3 (it has no
 PSRAM, and the file list and buffers cost it about 3.6 KB of stack); not
-in the nRF52 release sets (about 7 KB of flash there).
+in the nRF52 release sets (about 7 KB of flash there). Two C++ bugs are
+fixed: a CAN removes only an unfinished upload (C++ also deletes a file
+just read or already written), and a block the flash cannot take ends the
+upload with CAN and removes the partial file (C++ ACKs it and the file
+ends up cut short).
 
 ## Meshtastic modules
 

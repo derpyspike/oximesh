@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 [package]
 name = "oximesh-nexus"
 version.workspace = true
@@ -49,6 +51,9 @@ no-cmd-clientscan = []
 no-cmd-watch = []
 # `NOISE` and `FREQSCAN`.
 no-cmd-noise = []
+# `LNA` and `SETLNA`: boards without a LoRa front-end module, where they
+# only answer NO_FEM.
+no-cmd-lna = []
 # C++ NEXUS_THIN_MOBILE: the four excludes of a thin mobile node.
 thin-mobile = ["no-cmd-chs", "no-cmd-netscan", "no-cmd-help", "no-cmd-zerohop"]
 

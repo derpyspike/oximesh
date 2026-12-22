@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 [package]
 name = "oximesh-fw-esp32s3"
 version.workspace = true
@@ -13,6 +15,8 @@ description = "ESP32-S3 firmware entry points for OxiMesh"
 display-tft = []
 # Node limits below the default 100; 50 saves about 12 KiB of RAM.
 nodes-50 = ["oximesh-node/nodes-50"]
+# A LoRa front-end module (C++ HAS_LORA_FEM; the Heltec V4).
+lora-fem = ["oximesh-node/lora-fem"]
 nodes-60 = ["oximesh-node/nodes-60"]
 # The node table in PSRAM (manifest psram_nodes); a small internal fallback.
 nodes-in-psram = ["oximesh-node/nodes-in-psram"]
@@ -85,7 +89,7 @@ module-hop-scaling = ["oximesh-node/module-hop-scaling"]
 # comes from the board file either way.
 g3 = ["oximesh-node/g3"]
 # The Nexus `TIER` command (LR2021 boards; set in their board.toml).
-tier = ["oximesh-node/tier"]
+tier = ["oximesh-node/tier", "oximesh-node/long-frames", "oximesh-radio-sx126x?/long-frames"]
 # Nexus commands left out of the image (see oximesh-nexus).
 no-cmd-help = ["oximesh-node/no-cmd-help"]
 no-cmd-zerohop = ["oximesh-node/no-cmd-zerohop"]
@@ -96,10 +100,12 @@ no-cmd-relaystats = ["oximesh-node/no-cmd-relaystats"]
 no-cmd-clientscan = ["oximesh-node/no-cmd-clientscan"]
 no-cmd-watch = ["oximesh-node/no-cmd-watch"]
 no-cmd-noise = ["oximesh-node/no-cmd-noise"]
+no-cmd-lna = ["oximesh-node/no-cmd-lna"]
 thin-mobile = ["oximesh-node/thin-mobile"]
 # XModem file transfer with the phone app (C++ `xmodem.cpp`).
 xmodem = ["oximesh-node/xmodem"]
-persona-oxicore = ["oximesh-node/persona-oxicore"]
+# OxiCore, with the MeshCore app always (BLE and TCP 5000).
+persona-oxicore = ["oximesh-node/persona-oxicore", "oximesh-node/meshcore-app"]
 # The full MeshCore app: its repeater and room-server commands too (about
 # 8 KB of nRF flash; docs/meshcore-app.md).
 mcapp-full = ["persona-oxicore", "oximesh-node/mcapp-full"]
@@ -157,7 +163,6 @@ firmware = [
 [dependencies]
 oximesh-nexus.workspace = true
 oximesh-i2c.workspace = true
-oximesh-boards.workspace = true
 
 bt-hci = { workspace = true, optional = true }
 bme280 = { version = "0.5.1", default-features = false, features = ["sync"], optional = true }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Hybrid radio primitives: the C++ multi-SF TIER table and the frame
 //! classifier.
 //!
@@ -99,6 +101,7 @@ mod tests {
             frequency_hz: 869_618_000,
             spreading_factor: Some(6),
             detector: 0,
+            no_crc: false,
         }
     }
 

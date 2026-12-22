@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Status-screen model and tab definitions.
 //!
 //! The C++ UI is not being ported. This crate owns the small view model the

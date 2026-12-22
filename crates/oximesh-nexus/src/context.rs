@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! What commands may ask of the firmware.
 //!
 //! The command engine is platform-neutral. Firmware implements this trait with
@@ -54,6 +56,21 @@ pub struct SystemInfo {
     pub heap_high_water: usize,
     /// Chip temperature in tenths of a degree Celsius.
     pub cpu_temp_tenths: Option<i16>,
+}
+
+/// The LoRa front end's LNA, as the board found it at boot (C++
+/// `HAS_LORA_FEM` and `LoRaFEMInterface::isLnaCanControl`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LnaControl {
+    /// No front-end module (C++ `HAS_LORA_FEM` off).
+    NoFem,
+    /// A front end whose LNA cannot be switched (Heltec V4 GC1109).
+    Fixed,
+    /// A switchable LNA (Heltec V4.3 KCT8103L).
+    Switchable {
+        /// `lora.fem_lna_mode == ENABLED`.
+        enabled: bool,
+    },
 }
 
 /// Chip facts for `MCUINFO`, read once at boot by the board crate.
@@ -1282,9 +1299,16 @@ pub trait NexusContext {
         0
     }
 
-    /// The command was a DM to us (C++ `mp.to == our node`).
+    /// The command was a DM to us (C++ `mp.to == our node`), as nested
+    /// commands under `R DM` see it.
     fn request_to_us(&self) -> bool {
         false
+    }
+
+    /// The command packet itself was a DM to us: `R DM` does not change
+    /// it. Scope::Targeted goes by this (review C-02).
+    fn request_dm(&self) -> bool {
+        self.request_to_us()
     }
 
     /// The command came from this node (C++ `isFromUs`): our own phone's
@@ -1659,6 +1683,15 @@ pub trait NexusContext {
     /// Sets `lora.ignore_mqtt` and saves the config.
     fn set_ignore_mqtt(&mut self, _ignore: bool) {}
 
+    /// The front end's LNA control.
+    fn lna_control(&self) -> LnaControl {
+        LnaControl::NoFem
+    }
+
+    /// Sets `lora.fem_lna_mode` to ENABLED or DISABLED (bypass) and saves
+    /// the config (C++ `SETLNA`, through `handleSetConfig`).
+    fn set_lna(&mut self, _enabled: bool) {}
+
     /// Stages a LoRa config change; it is applied (saved, radio reloaded)
     /// 5 s later, after the reply has gone out (C++ `pendingLoRaConfig`).
     fn stage_lora(&mut self, _change: LoraStage) {}
@@ -1911,6 +1944,7 @@ pub(crate) struct TestContext {
     pub system: SystemInfo,
     pub ram: RamInfo,
     pub lora: LoRaInfo,
+    pub lna: LnaControl,
     pub tier_actions: Vec<TierRadio, 4>,
     pub zero_hop_auto: crate::zero_hop::AutoMasks,
     pub traffic: crate::traffic::TrafficStats,
@@ -1920,6 +1954,7 @@ pub(crate) struct TestContext {
     pub requester: u32,
     /// `request_to_us`: the command came as a DM.
     pub to_us: bool,
+    pub redirected_to_us: Option<bool>,
     /// `request_from_us`: our own broadcast.
     pub from_us: bool,
     pub sent: Vec<std::string::String, 8>,
@@ -2006,7 +2041,7 @@ impl Default for TestContext {
                 node_num: 0x1b2c_3de4,
                 long_name: String::try_from("OxiMesh").expect("name fits"),
                 short_name: String::try_from("oxi").expect("name fits"),
-                firmware_version: "2.8.2-Oxi_7bddacf",
+                firmware_version: "2.8.3-Oxi_7bddacf",
                 commit: "7bddacf",
                 hardware: "HELTEC_V3",
                 board: BoardInfo {
@@ -2028,6 +2063,7 @@ impl Default for TestContext {
                 heap_high_water: 20_000,
                 cpu_temp_tenths: Some(425),
             },
+            lna: LnaControl::NoFem,
             lora: LoRaInfo {
                 spread_factor: 6,
                 bandwidth: 62,
@@ -2049,6 +2085,7 @@ impl Default for TestContext {
             written_slots: Vec::new(),
             requester: 0,
             to_us: false,
+            redirected_to_us: None,
             from_us: false,
             sent: Vec::new(),
             tracing: false,
@@ -2107,6 +2144,10 @@ impl Default for TestContext {
 #[cfg(test)]
 impl NexusContext for TestContext {
     fn request_to_us(&self) -> bool {
+        self.redirected_to_us.unwrap_or(self.to_us)
+    }
+
+    fn request_dm(&self) -> bool {
         self.to_us
     }
 
@@ -2502,8 +2543,9 @@ impl NexusContext for TestContext {
         let _ = self.sent.push(std::format!("status ch={channel} {text}"));
     }
 
-    fn redirect_request(&mut self, from: u32, _channel: u8, _to_us: bool) {
+    fn redirect_request(&mut self, from: u32, _channel: u8, to_us: bool) {
         self.requester = from;
+        self.redirected_to_us = Some(to_us);
     }
 
     fn notification_available(&self) -> bool {
@@ -2777,6 +2819,16 @@ impl NexusContext for TestContext {
 
     fn set_ignore_mqtt(&mut self, ignore: bool) {
         self.lora.ignore_mqtt = ignore;
+    }
+
+    fn lna_control(&self) -> LnaControl {
+        self.lna
+    }
+
+    fn set_lna(&mut self, enabled: bool) {
+        if let LnaControl::Switchable { enabled: current } = &mut self.lna {
+            *current = enabled;
+        }
     }
 
     fn clear_stats(&mut self) {

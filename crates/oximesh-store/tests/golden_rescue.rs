@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The firmware's rescue (`rescue::open_or_rescue`) on a simulated nRF
 //! flash: 128-byte littlefs blocks on 4 KiB pages, each block erase done as
 //! `PartitionDevice::erase_with` does it (copy the page, erase it, write the

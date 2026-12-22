@@ -205,6 +205,55 @@ fn set_channel_calibrates_then_sets_frequency_in_hz() {
     assert!(!r.high_freq);
 }
 
+/// Records the waits the driver asks its interface for.
+#[derive(Default)]
+struct TimedVariant {
+    waits: Vec<u32>,
+}
+
+impl InterfaceVariant for TimedVariant {
+    async fn reset(&mut self, _delay: &mut impl DelayNs) -> Result<(), RadioError> {
+        Ok(())
+    }
+    async fn wait_on_busy(&mut self) -> Result<(), RadioError> {
+        Ok(())
+    }
+    async fn await_irq(&mut self) -> Result<(), RadioError> {
+        Ok(())
+    }
+    async fn enable_rf_switch_rx(&mut self) -> Result<(), RadioError> {
+        Ok(())
+    }
+    async fn enable_rf_switch_tx(&mut self) -> Result<(), RadioError> {
+        Ok(())
+    }
+    async fn disable_rf_switch(&mut self) -> Result<(), RadioError> {
+        Ok(())
+    }
+    async fn delay_ms(&mut self, ms: u32) {
+        self.waits.push(ms);
+    }
+}
+
+/// OxiMesh (review M-17.7): a calibration that fails on RSSI saturation is
+/// tried again 5 ms later, as RadioLib; another error ends it at once.
+#[test]
+fn front_end_calibration_waits_between_saturated_attempts() {
+    let mut r = Lr2021::new(Recorder::default(), TimedVariant::default(), Config::default());
+    // Attempt 1 fails (stat1 CMD_FAIL), GetErrors says saturation; attempt 2 passes.
+    r.spi.respond(&[0x02, 0, 0, 0, 0, 0]);
+    r.spi.respond(&[0x04, 0x00, 0x40, 0x00]);
+    run(r.set_channel(MHZ_906_875)).unwrap();
+    assert_eq!(r.iv.waits, [CAL_RETRY_DELAY_MS]);
+
+    // Another error: no retry, no wait.
+    let mut r = Lr2021::new(Recorder::default(), TimedVariant::default(), Config::default());
+    r.spi.respond(&[0x02, 0, 0, 0, 0, 0]);
+    r.spi.respond(&[0x04, 0x00, 0x00, 0x01]);
+    assert!(run(r.set_channel(MHZ_906_875)).is_err());
+    assert!(r.iv.waits.is_empty());
+}
+
 #[test]
 fn front_end_calibration_word() {
     assert_eq!(front_end_cal_word(MHZ_906_875), 227);
@@ -702,8 +751,15 @@ fn rx_payload_and_status() {
     assert_eq!(r.spi.ops, [w(&[0x02, 0x2A]), Op::Read(11)]);
     // the coding rate and frequency error come from that same read
     assert_eq!(run(r.get_rx_coding_rate()), Ok(Some(1)));
+    assert!(!r.rx_no_crc());
     assert_eq!(run(r.get_frequency_error(125_000)), Ok(Some(5000)));
     assert_eq!(r.spi.ops.len(), 2);
+
+    // The same frame with the header's CRC bit clear.
+    r.spi
+        .respond(&[0x06, 0x00, 0x01, 0x10, 0xF8, 0xC8, 0x00, 0x02, 0x00, 0x13, 0x88]);
+    run(r.get_rx_packet_status()).unwrap();
+    assert!(r.rx_no_crc());
 }
 
 #[test]
@@ -1030,6 +1086,9 @@ fn flrc_encodings_follow_radiolib() {
     // 32 bits -> 7, sync word 4 bytes -> 2; TX word 1, match word 1, variable
     // length, 2-byte CRC; 255-byte RX frames
     assert_eq!(flrc_packet_params(32, 255), Ok([0x1E, 0x49, 0x00, 0xFF]));
+    // FLRC takes up to 511 bytes (FIFO streaming over 256)
+    assert_eq!(flrc_packet_params(32, 511), Ok([0x1E, 0x49, 0x01, 0xFF]));
+    assert_eq!(flrc_packet_params(32, 512), Err(RadioError::InvalidConfiguration));
     assert_eq!(flrc_packet_params(4, 10), Ok([0x02, 0x49, 0x00, 0x0A]));
     assert_eq!(flrc_packet_params(64, 10), Ok([0x3E, 0x49, 0x00, 0x0A]));
     assert_eq!(flrc_packet_params(30, 10), Err(RadioError::InvalidConfiguration));
@@ -1051,7 +1110,7 @@ fn flrc_switch_programs_the_modem_then_leaves_lora_alone() {
     expected.push(w(&[0x02, 0x48, 0x04, 0x15]));
     expected.extend(dcdc(Some(869_525_000)));
     expected.extend([
-        w(&[0x02, 0x49, 0x1E, 0x49, 0x00, 0xFF]),
+        w(&[0x02, 0x49, 0x1E, 0x49, 0x01, 0xFF]),
         w(&[0x02, 0x4C, 0x01, 0x2D, 0x4B, 0xD4, 0x93]),
     ]);
     assert_eq!(r.spi.ops, expected);
@@ -1071,21 +1130,33 @@ fn flrc_switch_programs_the_modem_then_leaves_lora_alone() {
     assert_eq!(r.spi.ops[0], w(&[0x02, 0x48, 0x04, 0x15]));
     assert_eq!(r.spi.ops.last(), Some(&w(&[0x02, 0x49, 0x1E, 0x49, 0x00, 0x2A])));
 
-    // RX wakes the host for whole frames only: no preamble or sync word
-    // interrupt (RX_DONE 18, TIMEOUT 21, CRC 22)
+    // RX wakes the host for whole frames and the RX FIFO threshold (FIFO
+    // streaming of frames over 256 bytes, FifoHigh at 32 bytes, set once):
+    // no preamble or sync word interrupt (RX_FIFO 0, RX_DONE 18, TIMEOUT 21,
+    // CRC 22)
     r.spi.ops.clear();
     run(r.set_irq_params(Some(RadioMode::Receive(RxMode::Continuous)))).unwrap();
-    assert_eq!(r.spi.ops, [w(&[0x01, 0x15, 0x05, 0x00, 0x64, 0x00, 0x00])]);
+    assert_eq!(
+        r.spi.ops,
+        [
+            w(&[0x01, 0x1A, 0x04, 0x00, 0x00, 0x20]),
+            w(&[0x01, 0x15, 0x05, 0x00, 0x64, 0x00, 0x01]),
+        ]
+    );
+    r.spi.ops.clear();
+    run(r.set_irq_params(Some(RadioMode::Receive(RxMode::Continuous)))).unwrap();
+    assert!(r.spi.ops.is_empty());
 
     // RX arms without the LoRa sync word or side detectors
     assert_eq!(run(r.set_side_detectors(&[side(8, 0x12)], &m)), Ok(true));
     r.spi.ops.clear();
     run(r.do_rx(RxMode::Continuous)).unwrap();
-    assert!(!r
-        .spi
-        .ops
-        .iter()
-        .any(|op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x23] || b[..2] == [0x02, 0x24])));
+    assert!(
+        !r.spi
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x23] || b[..2] == [0x02, 0x24]))
+    );
     assert_eq!(r.spi.ops.last(), Some(&w(&[0x02, 0x0C, 0xFF, 0xFF, 0xFF])));
 
     // no LoRa-only commands meanwhile
@@ -1216,16 +1287,18 @@ fn adsb_switch_programs_the_receiver_and_never_transmits() {
     // which the chip keeps: not written again
     r.spi.ops.clear();
     run(r.do_rx(RxMode::Continuous)).unwrap();
-    assert!(!r
-        .spi
-        .ops
-        .iter()
-        .any(|op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x01])));
-    assert!(!r
-        .spi
-        .ops
-        .iter()
-        .any(|op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x23])));
+    assert!(
+        !r.spi
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x01]))
+    );
+    assert!(
+        !r.spi
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::Write(b) if b[..2] == [0x02, 0x23]))
+    );
 
     // the packet status is OOK's: the high level's RSSI
     r.spi.ops.clear();
@@ -1246,6 +1319,55 @@ fn adsb_switch_programs_the_receiver_and_never_transmits() {
     assert!(r.spi.ops.is_empty());
     // back to LoRa only through a reset
     assert_eq!(run(r.set_adsb(false)), Err(RadioError::InvalidRadioMode));
+}
+
+/// Review M-17.1 (Jenny, 2026-12-22): an ADS-B frame, good or with a bad
+/// CRC, is read out and its interrupts cleared with the chip left in its
+/// continuous receive, as RadioLib's `ADSB_Receive` (one `startReceive`,
+/// then `readData` per frame): no SetRx, no standby.
+#[test]
+fn adsb_frames_are_read_while_rx_keeps_running() {
+    const HZ: u32 = 1_090_000_000;
+    let mut r = radio(Config::default());
+    for _ in 0..3 {
+        r.spi.respond(&STATUS_OK);
+    }
+    r.spi.respond(&[0x04, 0x00, 0x5F, 0x80]);
+    run(r.set_adsb(true)).unwrap();
+    let m = mod_params(&r, SpreadingFactor::_7, Bandwidth::_125KHz, CodingRate::_4_5, HZ);
+    let p = r.create_packet_params(16, false, 255, true, false, &m).unwrap();
+    let mode = RadioMode::Receive(RxMode::Continuous);
+    run(r.do_rx(RxMode::Continuous)).unwrap();
+
+    r.spi.ops.clear();
+    // GetAndClearIrqStatus: RX_DONE; then the length (11) and the frame
+    r.spi.respond(&[0x04, 0x00, 0x00, 0x04, 0x00, 0x00]);
+    r.spi.respond(&[0x04, 0x00, 0x00, 0x0B]);
+    r.spi.respond(&[0x8D; 11]);
+    assert!(matches!(run(r.process_irq_event(mode, true)), Ok(Some(IrqState::Done))));
+    let mut frame = [0u8; 255];
+    assert_eq!(run(r.get_rx_payload(&p, &mut frame)), Ok(11));
+    assert_eq!(frame[..11], [0x8D; 11]);
+    // a bad CRC: the FIFO is dropped, nothing else
+    r.spi.respond(&[0x04, 0x00, 0x00, 0x40, 0x00, 0x00]);
+    assert!(matches!(
+        run(r.process_irq_event(mode, true)),
+        Err(RadioError::CrcError)
+    ));
+
+    let opcodes: Vec<[u8; 2]> = r
+        .spi
+        .ops
+        .iter()
+        .map(|op| match op {
+            Op::Write(b) | Op::WriteRead(b, _) => [b[0], b[1]],
+            Op::Read(_) => [0, 0],
+        })
+        .collect();
+    assert!(opcodes.contains(&[0x01, 0x17]), "IRQs read and cleared");
+    assert!(opcodes.contains(&[0x01, 0x1E]), "FIFO cleared");
+    assert!(!opcodes.contains(&[0x02, 0x0C]), "no new SetRx");
+    assert!(!opcodes.contains(&[0x01, 0x28]), "no standby");
 }
 
 #[test]
@@ -1313,4 +1435,98 @@ fn settings_the_chip_holds_are_not_written_again() {
     run(r.set_channel(869_618_000)).unwrap();
     assert_eq!(r.spi.ops[0], w(&[0x02, 0x20, 0x73, 0x10]));
     assert_eq!(r.spi.ops.last(), Some(&w(&[0x02, 0x00, 0x33, 0xD5, 0x51, 0x50])));
+}
+
+/// A frame over the FIFO's 256 bytes: the first 256 go in before SetTx, the
+/// rest as the level shows room (at least a quarter FIFO, or what is left).
+#[test]
+fn a_long_frame_is_fed_into_the_tx_fifo_as_it_empties() {
+    let mut r = radio(Config::default());
+    let frame: Vec<u8> = (0..400u32).map(|i| i as u8).collect();
+    run(r.set_payload(&frame)).unwrap();
+    assert_eq!(r.spi.ops[0], w(&[0x01, 0x1F]));
+    let mut first = vec![0x00, 0x02];
+    first.extend_from_slice(&frame[..256]);
+    assert_eq!(r.spi.ops[1], Op::Write(first));
+
+    let mut r = radio(Config::default());
+    r.spi.respond(&[0x04, 0x00, 0x00, 250]); // GetTxFifoLevel: 6 free, wait
+    r.spi.respond(&[0x04, 0x00, 0x00, 100]); // 156 free: the last 144 fit
+    run(r.feed_tx(&frame)).unwrap();
+    let mut rest = vec![0x00, 0x02];
+    rest.extend_from_slice(&frame[256..]);
+    assert_eq!(
+        r.spi.ops,
+        [
+            w(&[0x01, 0x1D]),
+            Op::Read(4),
+            w(&[0x01, 0x1D]),
+            Op::Read(4),
+            Op::Write(rest),
+        ]
+    );
+
+    // a frame that fits needs nothing
+    let mut r = radio(Config::default());
+    run(r.feed_tx(&frame[..256])).unwrap();
+    assert!(r.spi.ops.is_empty());
+}
+
+/// RxFifo fired: what has arrived is read while the frame comes in, then
+/// get_rx_payload reads the rest after RxDone.
+#[test]
+fn a_long_frame_is_read_out_of_the_rx_fifo_as_it_arrives() {
+    let mut r = radio(Config::default());
+    let frame: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
+    r.rx_streaming = true;
+    r.spi.respond(&STATUS_OK); // no RxDone yet
+    r.spi.respond(&[0x04, 0x00, 0x00, 200]); // GetRxFifoLevel: 200
+    r.spi.respond(&frame[..200]);
+    r.spi.respond(&[0x04, 0x00, 0x00, 0x04, 0x00, 0x00]); // RxDone
+    r.spi.respond(&[0x04, 0x00, 0x00, 100]); // the rest: left for get_rx_payload
+    let mut buf = [0u8; 511];
+    run(r.drain_rx(&mut buf)).unwrap();
+    assert_eq!(r.rx_have, 200);
+    assert_eq!(
+        r.spi.ops,
+        [
+            w(&[0x01, 0x14, 0xFF, 0x00]),
+            Op::Read(6),
+            w(&[0x01, 0x1C]),
+            Op::Read(4),
+            Op::WriteRead(vec![0x00, 0x01], 200),
+            Op::Read(6),
+            w(&[0x01, 0x1C]),
+            Op::Read(4),
+        ]
+    );
+
+    r.spi.ops.clear();
+    r.spi.respond(&[0x04, 0x00, 0x01, 0x2C]); // GetRxPktLength: 300
+    r.spi.respond(&frame[200..]);
+    let p = PacketParams {
+        preamble_length: 32,
+        implicit_header: false,
+        payload_length: 511,
+        crc_on: true,
+        iq_inverted: false,
+    };
+    assert_eq!(run(r.get_rx_payload(&p, &mut buf)), Ok(300));
+    assert_eq!(buf[..300], frame[..]);
+    assert_eq!(r.rx_have, 0);
+    assert_eq!(
+        r.spi.ops,
+        [
+            w(&[0x02, 0x12]),
+            Op::Read(4),
+            Op::WriteRead(vec![0x00, 0x01], 100),
+            w(&[0x01, 0x1E]),
+            w(&[0x01, 0x14, 0xFF, 0x00]),
+        ]
+    );
+
+    // without the threshold firing, nothing is read early
+    let mut r = radio(Config::default());
+    run(r.drain_rx(&mut buf)).unwrap();
+    assert!(r.spi.ops.is_empty());
 }

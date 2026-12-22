@@ -39,6 +39,10 @@ pub enum OpCode {
     GetAndClearIrqStatus = 0x0117,
     ClearRxFifo = 0x011E,
     ClearTxFifo = 0x011F,
+    ClearFifoIrqFlags = 0x0114,
+    ConfigFifoIrq = 0x011A,
+    GetRxFifoLevel = 0x011C,
+    GetTxFifoLevel = 0x011D,
     SetTcxoMode = 0x0120,
     SetRfFrequency = 0x0200,
     SetRxPath = 0x0201,
@@ -79,6 +83,8 @@ impl OpCode {
 /// IRQ bits (LR2021_commands.h:149-182). The same bits are used by
 /// SetDioIrqConfig, ClearIrq and the status read.
 pub mod irq {
+    /// The RX FIFO passed a threshold set with ConfigFifoIrq.
+    pub const RX_FIFO: u32 = 1 << 0;
     pub const PREAMBLE_DETECTED: u32 = 1 << 5;
     pub const LORA_HEADER_VALID: u32 = 1 << 6;
     pub const CAD_DETECTED: u32 = 1 << 7;
@@ -109,7 +115,9 @@ pub mod irq {
     /// (`setDioIrqConfig(irqFlags & irqMask)`, LR2021.cpp:1016, with
     /// Meshtastic's mask RX_DONE). FLRC's preamble detector fires on noise
     /// many times a second; on the pin it starved the radio loop.
-    pub const FLRC_RX: u32 = RX_DONE | TIMEOUT | CRC_ERROR;
+    /// RX_FIFO: a frame over the FIFO's 256 bytes is read out while it
+    /// comes in (FIFO streaming, datasheet 5.3.1).
+    pub const FLRC_RX: u32 = RX_DONE | TIMEOUT | CRC_ERROR | RX_FIFO;
 }
 
 /// SetStandby: RC oscillator (LR2021_commands.h:191)
@@ -123,6 +131,17 @@ pub const REG_MODE_SIMO_NORMAL: u8 = 0x02;
 /// SetSleep: keep configuration (LR2021_commands.h:188)
 pub const SLEEP_RETENTION_ENABLED: u8 = 0x02;
 /// SetRx timeout for continuous receive (LR2021_commands.h:196)
+/// The radio FIFOs' size: a longer frame streams through them.
+pub const FIFO_LEN: usize = 256;
+/// ConfigFifoIrq flag FifoHigh: the level passed the high threshold.
+pub const FIFO_HIGH: u8 = 0x04;
+/// RX FIFO level that starts reading a frame out while it arrives. Low, so
+/// the 224 bytes above it leave 0.69 ms at FLRC 2600 kbit/s to start.
+pub const RX_FIFO_THRESHOLD: u16 = 32;
+/// Fill level polls before a stream gives up (each one is an SPI command,
+/// tens of microseconds): far longer than a 511-byte frame at 260 kbit/s.
+pub const FIFO_POLLS: u32 = 8192;
+
 pub const RX_TIMEOUT_INF: u32 = 0xFF_FFFF;
 /// SetTx timeout disabled (LR2021_commands.h:199)
 pub const TX_TIMEOUT_NONE: u32 = 0;
@@ -147,6 +166,9 @@ pub const HF_XOSC_START_ERR: u16 = 1 << 0;
 pub const SRC_SATURATION_CALIB_ERR: u16 = 1 << 14;
 /// Front-end calibration attempts (LR2021_config.cpp:12)
 pub const MAX_CAL_ATTEMPTS: usize = 10;
+/// RadioLib's `delay(5)` between front-end calibration attempts
+/// (LR2021_config.cpp:124).
+pub const CAL_RETRY_DELAY_MS: u32 = 5;
 
 /// SetDioFunction functions (LR2021_commands.h:285-286)
 pub const DIO_FUNCTION_IRQ: u8 = 0x10;
@@ -212,8 +234,8 @@ pub const fn flrc_modulation_params(params: &FlrcParams) -> Result<[u8; 2], Radi
 /// (`setPreambleLength`), sync word length in 16-bit units, sync word 1 sent
 /// and matched, variable length, 2-byte CRC (`setCRC(2)`), and the payload
 /// length (the largest frame on RX).
-pub const fn flrc_packet_params(preamble_bits: u16, payload_len: u8) -> Result<[u8; 4], RadioError> {
-    if !preamble_bits.is_multiple_of(4) || preamble_bits < 4 || preamble_bits > 64 {
+pub const fn flrc_packet_params(preamble_bits: u16, payload_len: u16) -> Result<[u8; 4], RadioError> {
+    if !preamble_bits.is_multiple_of(4) || preamble_bits < 4 || preamble_bits > 64 || payload_len > 511 {
         return Err(RadioError::InvalidConfiguration);
     }
     let preamble = (preamble_bits / 4 - 1) as u8;
@@ -224,8 +246,8 @@ pub const fn flrc_packet_params(preamble_bits: u16, payload_len: u8) -> Result<[
     Ok([
         (preamble << 2) | (SYNC_WORD_BYTES / 2),
         (SYNC_WORD_TX << 6) | (SYNC_MATCH << 3) | CRC_2_BYTES,
-        0,
-        payload_len,
+        (payload_len >> 8) as u8,
+        payload_len as u8,
     ])
 }
 

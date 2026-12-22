@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus `SETFLRC`: the mesh link on the LR2021's FLRC modem instead of
 //! LoRa (C++ `NexusAltModem` mode 2 and `LR20x0Interface`'s FLRC path).
 //!
@@ -28,11 +30,9 @@ pub const SLOT_TIME_MS: u32 = 1;
 pub const PROCESSING_TIME_MS: u32 = 1000;
 /// Added to every TX delay (C++ `ALT_MODEM_MIN_TX_GAP_MSEC`).
 pub const MIN_TX_GAP_MS: u32 = 10;
-/// Pause between the fragments of one packet (C++ `FRAG_GAP_MSEC`).
-const FRAGMENT_GAP_MS: u32 = 10;
-/// Largest FLRC frame, as the driver's `flrc_frames::MAX_FRAME` (C++ sends
-/// 127, the SX1280's limit).
-pub const MAX_FRAME: usize = 255;
+/// Largest FLRC frame, header included, as the driver's
+/// `flrc_frames::MAX_FRAME`: every packet goes whole in one frame.
+pub const MAX_FRAME: usize = oximesh_radio::MAX_FRAME;
 
 /// `SETFLRC <br> <cr> [bt] [pre]` as given.
 pub use oximesh_nexus::context::FlrcSetting as Setting;
@@ -202,8 +202,8 @@ pub fn pseudo_snr_q4(rssi_dbm: i16) -> i16 {
     (if q4 < 0.0 { q4 - 0.5 } else { q4 + 0.5 }) as i16
 }
 
-/// FLRC time on air for a packet of `len` bytes: each fragment with its
-/// header byte, plus the gaps between them (C++ `flrcPacketTimeMsec`).
+/// FLRC time on air for a packet of `len` bytes: one frame with its header
+/// byte (C++ `flrcPacketTimeMsec` for a whole packet).
 pub fn packet_time_ms(len: usize, link: &LinkConfig) -> u32 {
     let Some(setting) = of_link(link) else {
         return 1;
@@ -213,18 +213,11 @@ pub fn packet_time_ms(len: usize, link: &LinkConfig) -> u32 {
         3 => (3, 4),
         _ => (1, 1),
     };
-    let len = len as u32;
-    let count = len.div_ceil(MAX_FRAME as u32 - 1).max(1);
-    let per = len.div_ceil(count);
+    let frame = len as u32 + 1;
     let preamble = u32::from(setting.preamble_bits.max(MIN_PREAMBLE_BITS));
-    let mut us = 0;
-    for index in 0..count {
-        let fragment = per.min(len.saturating_sub(index * per)) + 1;
-        let uncoded = preamble + 21 + 32 + 16;
-        let raw = (fragment + 2) * 8 + if num == den { 0 } else { 6 };
-        us += (uncoded + raw * den / num) * 1000 / u32::from(setting.bitrate_kbps.max(1));
-    }
-    us += (count - 1) * FRAGMENT_GAP_MS * 1000;
+    let uncoded = preamble + 21 + 32 + 16;
+    let raw = (frame + 2) * 8 + if num == den { 0 } else { 6 };
+    let us = (uncoded + raw * den / num) * 1000 / u32::from(setting.bitrate_kbps.max(1));
     us.div_ceil(1000).max(1)
 }
 
@@ -321,20 +314,16 @@ mod tests {
 
     #[test]
     fn airtime_follows_cpp() {
-        // 650 kbps, CR 3/4, 32-bit preamble, 50 bytes: one fragment of 51:
+        // 650 kbps, CR 3/4, 32-bit preamble, 50 bytes: one frame of 51:
         // (101 + (53 * 8 + 6) * 4 / 3) * 1000 / 650 = 1036 us -> 2 ms
         let link = link(&lora(), &setting(650, 3));
         assert_eq!(packet_time_ms(50, &link), 2);
         // 254 bytes: one frame of 255:
         // (101 + (257 * 8 + 6) * 4 / 3) * 1000 / 650 = 4384 us -> 5 ms
         assert_eq!(packet_time_ms(254, &link), 5);
-        // 255 bytes: fragments of 128 and 127 plus a 10 ms gap
-        // (101 + (131 * 8 + 6) * 4 / 3) * 1000 / 650 = 2316 us,
-        // (101 + (130 * 8 + 6) * 4 / 3) * 1000 / 650 = 2300 us
-        assert_eq!(
-            packet_time_ms(255, &link),
-            (2316 + 2300 + 10_000_u32).div_ceil(1000)
-        );
+        // 255 bytes: one frame of 256:
+        // (101 + (258 * 8 + 6) * 4 / 3) * 1000 / 650 = 4401 us -> 5 ms
+        assert_eq!(packet_time_ms(255, &link), 5);
         // uncoded 2600 kbps, 10 bytes: (101 + 13 * 8) * 1000 / 2600 = 78 us -> 1
         assert_eq!(
             packet_time_ms(10, &super::link(&lora(), &setting(2600, 4))),
@@ -342,9 +331,18 @@ mod tests {
         );
         // not FLRC
         assert_eq!(packet_time_ms(10, &lora()), 1);
-        // The send listen window's frame: 254 bytes at 1300 kbps, CR 1/2:
-        // (101 + (257 * 8 + 6) * 2) * 1000 / 1300 = 3250 us -> 4 ms
+    }
+
+    /// The largest packet, 510 bytes, in one 511-byte frame (`long-frames`
+    /// builds): the send listen window's frame.
+    #[cfg(feature = "long-frames")]
+    #[test]
+    fn the_largest_frame_is_one_frame() {
         let fast = super::link(&lora(), &setting(1300, 2));
-        assert_eq!(packet_time_ms(MAX_FRAME - 1, &fast), 4);
+        // (101 + (513 * 8 + 6) * 2) * 1000 / 1300 = 6400 us -> 7 ms
+        assert_eq!(packet_time_ms(MAX_FRAME - 1, &fast), 7);
+        // 2600 kbps uncoded: (101 + 513 * 8) * 1000 / 2600 = 1617 us -> 2 ms
+        let fastest = super::link(&lora(), &setting(2600, 4));
+        assert_eq!(packet_time_ms(MAX_FRAME - 1, &fastest), 2);
     }
 }

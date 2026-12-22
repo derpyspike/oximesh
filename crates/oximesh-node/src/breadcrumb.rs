@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Breadcrumbs: where the firmware was when a watchdog reset hit.
 //!
 //! Two bytes in RAM that a reset leaves alone (nRF52 `.uninit`): the last

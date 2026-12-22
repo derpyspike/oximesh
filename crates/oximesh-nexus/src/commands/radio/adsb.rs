@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `SETADSB` (OxiMesh): the LR2021 as an ADS-B receiver on 1090 MHz, the
 //! frames to the phone over the raw tunnel (JRAW type 3). RAM only, applied
 //! 5 s later, as `SETFLRC`; `SETADSB OFF` brings back the mesh link as it
@@ -15,7 +17,7 @@ use crate::response::Response;
 /// `SETADSB`.
 pub const SETADSB: CommandSpec = CommandSpec {
     names: &["SETADSB"],
-    usage: "SETADSB [ON|OFF]",
+    usage: help_text!("SETADSB [ON|OFF]"),
     summary: help_text!("ADS-B receive on 1090 MHz instead of the mesh (LR2021)"),
     category: Category::Radio,
     scope: Scope::Local,

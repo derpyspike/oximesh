@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The OxiCore room server: a MeshCore room on this node, with an identity
 //! of its own next to the node's, so the node stays a companion and a
 //! repeater while it hosts the room (docs/oxicore-room-server.md).
@@ -288,11 +290,24 @@ pub fn set(mut settings: Settings) -> Result<(), StartError> {
     if settings.name.is_empty() {
         settings.name = default_name();
     }
-    let switched_on = with_live(|live| {
+    let (switched_on, evicted) = with_live(|live| {
         let switched_on = settings.on && !live.settings.on;
+        // A new password or OPEN setting: members who joined under the old
+        // one log in again; admins stay (Jenny, 2026-12-20).
+        let access_changed =
+            settings.password != live.settings.password || settings.open != live.settings.open;
+        let evicted = match live.running.as_mut() {
+            Some(running) if access_changed => running.room.evict_non_admins(),
+            _ => 0,
+        };
         live.settings = settings;
-        switched_on
+        (switched_on, evicted)
     });
+    if evicted > 0 {
+        state::log(format_args!(
+            "jencore room: access changed, {evicted} member(s) must log in again"
+        ));
+    }
     if switched_on {
         arm_adverts();
     }
@@ -345,7 +360,7 @@ fn main_identity() -> Option<([u8; 64], [u8; 32])> {
 
 /// The next automatic ADVERTs: the node's intervals, a little after its
 /// own.
-fn arm_adverts() {
+pub(crate) fn arm_adverts() {
     let now = state::now_ms();
     let config = state::with_nexus_vault(|vault| oximesh_nexus::jencore::config(vault));
     let next = |minutes: u16| now.wrapping_add(u32::from(minutes) * 60_000 + ADVERT_OFFSET_MS);
@@ -520,9 +535,14 @@ pub fn handle_frame(frame: &[u8], info: &FrameInfo, snr: f32, rssi: i32) -> bool
             epoch,
         );
         running.data_dirty |= running.room.take_dirty();
-        incoming
-    })
-    .flatten();
+        (incoming, running.room.logins.take_tripped())
+    });
+    let (incoming, limited) = incoming.unwrap_or((None, false));
+    if limited {
+        state::log(format_args!(
+            "jencore room: 4 wrong passwords, logins ignored for up to 180 s"
+        ));
+    }
     let Some(incoming) = incoming else {
         return false;
     };
@@ -910,7 +930,14 @@ mod tests {
         plain[8..].copy_from_slice(b"hola");
         let mut frame = [0u8; MAX_FRAME_LEN];
         let len = client
-            .anon_datagram(&room_key, &plain, None, 0, &mut frame)
+            .anon_datagram(
+                &room_key,
+                &client.make_secret(&room_key).unwrap(),
+                &plain,
+                None,
+                0,
+                &mut frame,
+            )
             .unwrap();
         let info = FrameInfo::parse(&frame[..len]).unwrap();
         assert!(handle_frame(&frame[..len], &info, 5.0, -70));
@@ -921,7 +948,14 @@ mod tests {
         let mut stranger = Companion::new();
         stranger.set_identity(other.private_key(), other.public_key);
         let len = stranger
-            .anon_datagram(&room_key, &plain, None, 0, &mut frame)
+            .anon_datagram(
+                &room_key,
+                &stranger.make_secret(&room_key).unwrap(),
+                &plain,
+                None,
+                0,
+                &mut frame,
+            )
             .unwrap();
         let info = FrameInfo::parse(&frame[..len]).unwrap();
         assert!(handle_frame(&frame[..len], &info, 5.0, -70));
@@ -998,6 +1032,27 @@ mod tests {
             (after.key, after.members, after.posts),
             (Some(room_key), 2, 2)
         );
+
+        // Review M-14c: a new advert interval moves the room's next
+        // ADVERTs too, not only the node's.
+        let intervals = state::with_nexus_vault(|vault| {
+            let config = oximesh_nexus::jencore::config(vault);
+            (config.advert_local_min, config.advert_flood_min)
+        });
+        state::with_nexus_vault(|vault| {
+            oximesh_nexus::jencore::update(vault, |config| config.set_advert_intervals(240, 0))
+        });
+        let before = state::now_ms();
+        crate::jencore::refresh_advert_schedule();
+        let after = state::now_ms();
+        let next = with_room(|running, _, _| running.next_local_advert).unwrap();
+        let offset = next.wrapping_sub(240 * 60_000 + ADVERT_OFFSET_MS);
+        assert!(offset.wrapping_sub(before) <= after.wrapping_sub(before));
+        state::with_nexus_vault(|vault| {
+            oximesh_nexus::jencore::update(vault, |config| {
+                config.set_advert_intervals(intervals.0, intervals.1)
+            })
+        });
 
         // Off: its frames are nobody's again.
         assert_eq!(

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `HOPSCALE`/`HSC`: HopScaling's live state, and `HSC WANTS`: the hop
 //! limit it puts on our routine broadcasts. C++ runs the paged lines
 //! together; we keep one per line.

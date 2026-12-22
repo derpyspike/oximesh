@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! LoRa regions, modem presets and the frequency the radio is tuned to.
 //!
 //! Mirrors the region/preset half of `RadioInterface::applyModemConfig()` in
@@ -579,6 +581,41 @@ pub fn resolve_frequency_slot(lora: &LoRaConfig, channel_name: &str) -> u32 {
     slot_name_hash(hashed) % slots + 1
 }
 
+/// C++ `LoraSlotSnapshot::fingerprint()`: 12 bits that stand for the LoRa
+/// settings in force, stored with each node heard on them. `channel_name` is
+/// the primary channel's, or the preset's when that is empty.
+pub fn slot_fingerprint(lora: &LoRaConfig, channel_name: &str) -> u16 {
+    // Only the modem fields in use: editing a dormant one moves nothing.
+    let (preset, bandwidth, sf, cr) = if lora.use_preset {
+        (lora.modem_preset.0 as u8, 0, 0, 0)
+    } else {
+        let bandwidth = lora.bandwidth;
+        (0, bandwidth, lora.spread_factor as u8, lora.coding_rate)
+    };
+    let [bw_low, bw_high] = bandwidth.to_le_bytes();
+    let [slot_low, slot_high] = lora.channel_num.to_le_bytes();
+    let scalars = [
+        lora.region.0 as u8,
+        u8::from(lora.use_preset),
+        preset,
+        cr,
+        bw_low,
+        bw_high,
+        sf,
+        slot_low,
+        slot_high,
+    ];
+    let name = channel_name.as_bytes();
+    let frequency = lora.override_frequency.to_le_bytes();
+    let mut hash = 2_166_136_261u32;
+    for part in [&scalars[..], &frequency, &name[..name.len().min(15)]] {
+        for &byte in part {
+            hash = (hash ^ u32::from(byte)).wrapping_mul(16_777_619);
+        }
+    }
+    ((hash ^ (hash >> 16)) & 0xFFF) as u16
+}
+
 // ---------------------------------------------------------------------------
 // The radio plan (applyModemConfig)
 // ---------------------------------------------------------------------------
@@ -779,6 +816,21 @@ mod tests {
             use_preset: true,
             ..LoRaConfig::default()
         }
+    }
+
+    /// Values from C++ `LoraSlotSnapshot::fingerprint()` built on the host.
+    #[test]
+    fn the_slot_fingerprint_is_cpps() {
+        let preset = lora(RegionCode::Eu868, ModemPreset::LongFast);
+        assert_eq!(slot_fingerprint(&preset, "LongFast"), 376);
+        // A dormant modem field changes nothing.
+        let mut dormant = preset.clone();
+        dormant.spread_factor = 12;
+        assert_eq!(slot_fingerprint(&dormant, "LongFast"), 376);
+        let mut own = custom(RegionCode::Eu868, 250, 9, 5);
+        own.override_frequency = 869.525;
+        own.channel_num = 300;
+        assert_eq!(slot_fingerprint(&own, "Custom"), 3966);
     }
 
     fn custom(region: RegionCode, bandwidth: u16, sf: u32, cr: u8) -> LoRaConfig {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Runtime radio detection, for boards whose module may carry different
 //! chips (C++ `nrf52_promicro_diy_tcxo`, which probes RF95, SX1262, SX1268,
 //! LLCC68, LR1121 and LR2021 in turn).
@@ -184,7 +186,7 @@ where
         &self,
         preamble_length: u16,
         implicit_header: bool,
-        payload_length: u8,
+        payload_length: u16,
         crc_on: bool,
         iq_inverted: bool,
         modulation_params: &ModulationParams,
@@ -269,11 +271,19 @@ where
         each!(self, kind => kind.do_rx(rx_mode).await)
     }
 
+    async fn feed_tx(&mut self, payload: &[u8]) -> Result<(), RadioError> {
+        each!(self, kind => kind.feed_tx(payload).await)
+    }
+
+    async fn drain_rx(&mut self, receiving_buffer: &mut [u8]) -> Result<(), RadioError> {
+        each!(self, kind => kind.drain_rx(receiving_buffer).await)
+    }
+
     async fn get_rx_payload(
         &mut self,
         rx_pkt_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<u8, RadioError> {
+    ) -> Result<u16, RadioError> {
         each!(self, kind => kind.get_rx_payload(rx_pkt_params, receiving_buffer).await)
     }
 
@@ -307,6 +317,10 @@ where
 
     fn rx_detector(&self) -> u8 {
         each!(self, kind => kind.rx_detector())
+    }
+
+    fn rx_no_crc(&self) -> bool {
+        each!(self, kind => kind.rx_no_crc())
     }
 
     async fn set_flrc(

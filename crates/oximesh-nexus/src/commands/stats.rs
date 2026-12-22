@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Packet and router counters.
 
 use core::fmt::Write as _;
@@ -11,7 +13,7 @@ use crate::response::Response;
 /// `STATS`.
 pub const STATS: CommandSpec = CommandSpec {
     names: &["STATS"],
-    usage: "STATS",
+    usage: help_text!("STATS"),
     summary: help_text!("Packet counters and node database size"),
     category: Category::Stats,
     scope: Scope::Any,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! TNC2 text to AX.25 UI frames and back, for the KISS link.
 //!
 //! An APRS app speaks AX.25 over KISS: destination, source and up to eight
@@ -75,13 +77,18 @@ fn write_address(
 /// Reads an AX.25 UI frame as an APRS frame; the information field is
 /// borrowed from `ax25`.
 ///
-/// Refused with [`Error::Ax25`]: a short or unterminated address field, more
-/// than eight digipeaters, anything but a UI frame with PID `0xF0`, and
-/// address bytes that are not a shifted callsign. The addresses and the
+/// Refused with [`Error::Ax25`]: a short or unterminated address field, one
+/// that ends at the destination, more than eight digipeaters, anything but a
+/// UI frame with PID `0xF0`, and address bytes that are not a shifted
+/// callsign. The addresses and the
 /// information field then go through the same checks as a frame from the
 /// air.
 pub fn decode_ui(ax25: &[u8]) -> Result<Frame<'_>, Error> {
-    let (destination, _, _, rest) = read_address(ax25)?;
+    let (destination, _, destination_last, rest) = read_address(ax25)?;
+    // The address field cannot end before the source.
+    if destination_last {
+        return Err(Error::Ax25);
+    }
     let (source, _, mut last, mut rest) = read_address(rest)?;
     let mut path = Path::new();
     while !last {
@@ -251,6 +258,7 @@ mod tests {
         assert_eq!(mutate(0, b'a' << 1), Err(Error::Ax25)); // lower case
         assert_eq!(mutate(0, b' ' << 1), Err(Error::Ax25)); // space, then letters
         assert_eq!(mutate(20, 0x62), Err(Error::Ax25)); // address field never ends
+        assert_eq!(mutate(6, good[6] | 1), Err(Error::Ax25)); // ends at the destination
         assert_eq!(mutate(24, 0x0A), Err(Error::Info)); // control byte in the text
 
         // Nine digipeaters.

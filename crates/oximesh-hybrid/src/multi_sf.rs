@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The C++ Nexus multi-SF TIER table (`NexusMultiSF.h`).
 //!
 //! One main detector plus up to three side detectors on the same carrier,
@@ -28,6 +30,10 @@ pub const MAX_SIDE: usize = 3;
 pub const DEFAULT_POWER: i8 = 0x7F;
 /// `meshtastic_tx_slot` meaning "the first Meshtastic side".
 pub const NO_TX_SLOT: u8 = 0xFF;
+/// `meshtastic_tx_slot` meaning "the main tier" (OxiMesh only, Jenny
+/// 2026-12-21: `TIER TX MAIN`). C++ has no such value and switches a vault
+/// holding it to TIER off at load.
+pub const MAIN_TX_SLOT: u8 = 0xFE;
 /// Bytes of [`MultiSfConfig`] in the vault.
 pub const CONFIG_LEN: usize = 25;
 /// Bytes of [`TierChannels`] in the vault.
@@ -78,7 +84,7 @@ pub struct MultiSfConfig {
     pub main_tx_power: i8,
     /// Active sides, `side[..side_count]`.
     pub side_count: u8,
-    /// Side used for Meshtastic TX, or [`NO_TX_SLOT`].
+    /// Side used for Meshtastic TX, [`MAIN_TX_SLOT`] or [`NO_TX_SLOT`].
     pub meshtastic_tx_slot: u8,
     /// Reserved byte, kept as stored.
     pub reserved: u8,
@@ -218,8 +224,10 @@ impl MultiSfConfig {
     }
 
     /// `multiSFTxTier`: the side Meshtastic goes out on, the TX slot first.
+    /// `None` with TIER off, with no Meshtastic side, or when the TX slot is
+    /// the main tier and it carries Meshtastic: the main link.
     pub fn tx_tier(&self) -> Option<&TierConfig> {
-        if self.enabled == 0 {
+        if self.enabled == 0 || self.main_tx() {
             return None;
         }
         let meshtastic =
@@ -234,6 +242,11 @@ impl MultiSfConfig {
             }
         }
         self.sides().iter().find(meshtastic)
+    }
+
+    /// Meshtastic goes out on the main tier (`TIER TX MAIN`).
+    pub fn main_tx(&self) -> bool {
+        self.meshtastic_tx_slot == MAIN_TX_SLOT && carries(self.main_protocol, protocol::MESHTASTIC)
     }
 
     /// `multiSFTxTierForChannel`: the channel's TXCHANNEL side, else
@@ -352,7 +365,11 @@ pub fn validate(cfg: &MultiSfConfig, main_sf: u8, bw_khz: f32) -> Result<(), &'s
     if cfg.side_count >= 3 && main_sf >= 10 {
         return Err("main SF >= 10 allows only 2 side detectors");
     }
-    if cfg.meshtastic_tx_slot != NO_TX_SLOT && cfg.meshtastic_tx_slot >= cfg.side_count {
+    if cfg.meshtastic_tx_slot == MAIN_TX_SLOT {
+        if !carries(cfg.main_protocol, MESHTASTIC) {
+            return Err("Meshtastic TX on main, but main is not a Meshtastic tier");
+        }
+    } else if cfg.meshtastic_tx_slot != NO_TX_SLOT && cfg.meshtastic_tx_slot >= cfg.side_count {
         return Err("Meshtastic TX slot outside the side table");
     }
 
@@ -390,8 +407,9 @@ pub fn validate(cfg: &MultiSfConfig, main_sf: u8, bw_khz: f32) -> Result<(), &'s
     if detection_sum as f32 * bw_khz >= 32000.0 {
         return Err("detection factor sum x BW must be < 32e6");
     }
-    // NO_TX_SLOT means "first Meshtastic tier" and is always accepted here.
-    if cfg.meshtastic_tx_slot != NO_TX_SLOT
+    // NO_TX_SLOT means "first Meshtastic tier" and is always accepted here;
+    // MAIN_TX_SLOT was checked above.
+    if cfg.meshtastic_tx_slot < cfg.side_count
         && !carries(
             cfg.side[usize::from(cfg.meshtastic_tx_slot)].protocol,
             MESHTASTIC,
@@ -608,6 +626,35 @@ impl TierChannels {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn main_tx_slot_sends_meshtastic_on_the_main_tier() {
+        let mut cfg = MADRID.config;
+        cfg.meshtastic_tx_slot = MAIN_TX_SLOT;
+        // RNode-only main: not a Meshtastic tier, so the sides still decide.
+        assert!(!cfg.main_tx());
+        assert_eq!(cfg.tx_tier().map(|t| t.sf), Some(6));
+        assert_eq!(
+            validate(&cfg, 5, 62.5),
+            Err("Meshtastic TX on main, but main is not a Meshtastic tier")
+        );
+        cfg.main_protocol = protocol::TRIPLESHARED;
+        cfg.main_syncword = HYBRID_SYNCWORD;
+        assert!(cfg.main_tx());
+        assert_eq!(cfg.tx_tier(), None);
+        assert_eq!(cfg.tx_tier_for_channel(&TierChannels::default(), 0), None);
+        assert_eq!(validate(&cfg, 5, 62.5), Ok(()));
+        // On the hybrid word Meshtastic keeps its own sync word.
+        assert_eq!(
+            tx_syncword(cfg.main_syncword, protocol::MESHTASTIC, 0x2B),
+            0x2B
+        );
+        // The slot survives the vault round trip.
+        assert_eq!(
+            MultiSfConfig::decode(&cfg.encode()).meshtastic_tx_slot,
+            MAIN_TX_SLOT
+        );
+    }
 
     #[test]
     fn madrid_sends_meshtastic_on_sf7_and_raw_frames_on_their_tiers() {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Channel keys and the one-byte hash placed in the packet header.
 //!
 //! The rules mirror `Channels::getKey()` and `Channels::hashFor()` in the C++
@@ -82,13 +84,12 @@ pub fn channel_hash(name: &str, psk: &[u8], use_aead: bool) -> Result<ChannelHas
     let key = expand_psk(psk)?;
     let mut hash = xor_hash(name.as_bytes());
 
-    hash ^= match key {
-        ChannelKey::None => 0,
-        ChannelKey::Aes128(key) => xor_hash(&key),
-        ChannelKey::Aes256(key) => xor_hash(&key),
-    };
+    hash ^= xor_hash(key.as_bytes());
 
-    if use_aead {
+    // C++ `Channels::generateHash`: AEAD channels get their own hash, so a
+    // CTR and an AEAD channel with the same PSK differ. A channel without a
+    // key is never AEAD (`fixupChannel` clears the flag).
+    if use_aead && !key.as_bytes().is_empty() {
         hash ^= 0xAE;
     }
 

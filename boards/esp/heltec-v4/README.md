@@ -19,6 +19,13 @@ GPS · Wi-Fi and BLE (NimBLE).
   with VFEM (GPIO7) on, CSD (GPIO2) reads high on a KCT8103L (V4.3) and low
   on a GC1109. CSD then enables the chip; the GC1109's CPS (GPIO46) or the
   KCT8103L's CTX (GPIO5) follows TX/RX.
+- The KCT8103L's receive LNA follows `lora.fem_lna_mode`, as in C++: on
+  unless DISABLED, in which case CTX stays high in RX (bypass). `LNA` shows
+  it, `SETLNA ON|OFF|BYPASS` sets and saves it. On a GC1109 both answer
+  "Hardware does not support LNA control". New configs start ENABLED, but
+  DISABLED is the proto's zero and older configs (C++ or OxiMesh) often have
+  it saved: on a V4.3, check `LNA` after updating and run `SETLNA ON` if it
+  shows BYPASS.
 - The PA adds 7-13 dB. TX power goes through the detected chip's C++ gain
   curve (`powerConversion`) after the region's limit, so the configured
   power is what reaches the antenna. Without that, 22 dBm configured would

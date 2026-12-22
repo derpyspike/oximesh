@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! DRV2605 haptic (vibration) driver, as C++ Nexus sets it up on boards
 //! with `HAS_DRV2605` (the Mesh-Tracker X1): Adafruit `Adafruit_DRV2605`
 //! `init()`, then `main.cpp` (LRA feedback 0xB6 with `DRV2605_USE_LRA`,

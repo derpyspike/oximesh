@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! KISS framing as RNode uses it (RNode_Firmware 1.85 `Framing.h`).
 //!
 //! A frame is `FEND <command> <escaped payload> FEND`. The command byte is

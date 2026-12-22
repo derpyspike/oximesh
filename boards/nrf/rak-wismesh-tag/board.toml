@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # RAK WisMesh Tag: RAK4630 (nRF52840 + SX1262), GPS, buzzer, no screen.
 #
 # Pin values come from variants/nrf52840/rak_wismeshtag/variant.h (Arduino

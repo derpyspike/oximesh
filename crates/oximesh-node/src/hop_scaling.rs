@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! C++ `HopScalingModule`: a sampled hop-distance histogram that recommends a
 //! hop limit for this node's own routine broadcasts.
 //!
@@ -117,6 +119,16 @@ pub struct PerHopCounts {
     pub per_hop: [u16; MAX_HOP as usize + 1],
     /// Sum of `per_hop`.
     pub total: u16,
+    /// The filtering denominator of this tally: one entry stands for this
+    /// many nodes.
+    pub denominator: u8,
+}
+
+impl PerHopCounts {
+    /// Estimated active direct neighbours.
+    pub fn direct_nodes(&self) -> u32 {
+        u32::from(self.per_hop[0]) * u32::from(self.denominator)
+    }
 }
 
 /// Mesh activity trend from the last hourly roll, scaled to an estimated
@@ -334,6 +346,7 @@ impl HopScaling {
                 trend.aging_out += 1;
             }
         }
+        counts.denominator = filtering;
         self.last_per_hop = counts;
 
         // 1b. Politeness from the same smoothed utilisation as the gate.

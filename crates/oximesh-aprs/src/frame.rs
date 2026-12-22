@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The LoRa-APRS frame: three prefix bytes and a TNC2 text line.
 //!
 //! CA2RXU transmits `"\x3c\xff\x01" + packet` and on receive only looks at

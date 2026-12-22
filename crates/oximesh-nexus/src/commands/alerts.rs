@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Redirects, alert switches and the bell, with the C++ texts: `R`/
 //! `REDIRECT`, `TA`/`TR_ALERT`, `META_ALERT`/`MA`, `BELL`, `PLAY` and
 //! `STARWARS`.
@@ -120,7 +122,11 @@ fn redirect(
         context,
         out,
     );
-    out.set_redirect(Redirect { to, channel });
+    // A nested REDIRECT already chose: the innermost target gets the reply,
+    // as C++, whose innermost call replies with its own mock (review M-15).
+    if out.redirect().is_none() {
+        out.set_redirect(Redirect { to, channel });
+    }
     Ok(())
 }
 
@@ -320,6 +326,16 @@ mod tests {
             "OM: Unknown command 'R DM Uxie'"
         );
         assert_eq!(run(&mut context, "/nexus R UPTIME").1, None);
+        // Nested: the innermost target gets the reply, as C++ (M-15).
+        let (reply, redirect) = run(&mut context, "/nexus R CH nexus R DM Uxie UPTIME");
+        assert!(reply.starts_with("OM UPTIME:"));
+        assert_eq!(
+            redirect,
+            Some(Redirect {
+                to: 0x0a1b_2c67,
+                channel: 0
+            })
+        );
     }
 
     #[test]

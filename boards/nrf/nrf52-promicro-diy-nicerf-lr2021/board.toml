@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # nRF52 ProMicro DIY with the NiceRF LR2021 module, no screen (C++ Nexus
 # 2.8.301 env nrf52_promicro_diy_nicerf_lr2021: MESHTASTIC_EXCLUDE_DISPLAY).
 # The ProMicro DIY pinout; the radio is the LR2021 with NiceRF's own wiring,

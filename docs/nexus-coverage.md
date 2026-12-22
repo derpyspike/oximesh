@@ -1,15 +1,17 @@
 # Nexus command coverage
 
-Snapshot: 2026-11-29 (main `f61000d`). Counted by diffing the top-level names
+Snapshot: 2026-12-20 (main `4ba5c16`; first count 2026-11-29, `f61000d`).
+Counted by diffing the top-level names
 the C++ dispatcher matches (`str(n)casecmp(cmd, "…")` in
 `src/modules/NexusCommands.cpp`, pinned `v2.8.202` oracle) against every name
 registered here (`command!` and `names: &[…]` in `crates/oximesh-nexus`).
 
-**278 of the 290 C++ command names are covered** (aliases included; the scan
+**282 of the 293 C++ command names are covered** (aliases included; the scan
 also matches `U` and `UN`, which are flag checks inside commands, not
-commands). The 12 left are below; most wait for hardware or a persona that is
-not ported. OxiMesh registers 285 names in all, including its own `CPU`,
-`CPUFREQ`, `OTAMODE`, `ROLLBACK`, `TX`, `BRIGHTNESS` and `?`.
+commands). The 9 left are below. OxiMesh registers 309 names in all,
+including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
+`FAULTS`, `OXIBACKUP`, ...; the OxiMesh-only rows below say so). OxiCore's
+`JC` subcommands have their own page: [`oxicore.md`](oxicore.md).
 `docs/nexus-commands.md` in the oracle is the reference for behaviour.
 
 ## Implemented
@@ -28,6 +30,10 @@ not ported. OxiMesh registers 285 names in all, including its own `CPU`,
 | WIFIOTA | WIFIOTA, OTA, OTAINFO | C++ text for `app1`, plus OxiMesh `Mode:` and `Booted:` lines |
 | OTAMODE | OTAMODE | OxiMesh-only: update through the OTA loader (MT) or A/B slots |
 | ROLLBACK | ROLLBACK | OxiMesh-only: boot the firmware in the other app slot |
+| OXIOTA | OXIOTA | OxiMesh-only, images with `radio-ota`: signed firmware updates over LoRa. `OXIOTA OFFER [ch]` offers the images this node holds to its neighbours (and serves them for a while), `OXIOTA QUERY [ch]` asks the neighbours what they hold, `OXIOTA STOP` ends receiving and serving, bare `OXIOTA` shows the status. See [`ota-protocol.md`](ota-protocol.md) and [`ota-plan.md`](ota-plan.md) |
+| SDS | SDS | OxiMesh-only, ESP32-S3 (deep sleep): `SDS [seconds]` puts the node into super deep sleep now: radio asleep, screen off, the chip in deep sleep, the wall clock kept in RTC memory. The timer (1 to 4,294,967 s, about 49.7 days) or the board's button wakes it, then it boots normally. Bare `SDS` sleeps the Meshtastic `power.sds_secs`, or the C++ default (a day for routers, else until the button); on a board without a wake button "until the button" is refused. Targeted only: never from a broadcast. nRF answers `not on this board` |
+| BATSLEEP | BATSLEEP | OxiMesh-only, ESP32-S3: `BATSLEEP ON` sends the node into super deep sleep (for the `SDS` time) when it runs on battery below 3100 mV for 10 readings in a row (C++ `updateLowVoltageCounter`). `/nexus SAVE` keeps it |
+| WINTER | WINTER | OxiMesh-only, ESP32-S3: `WINTER hh:mm-hh:mm` deep sleeps through a daily window (it may cross midnight), local time when `device.tzdef` is set, else UTC; `WINTER OFF`; bare `WINTER` shows the window, the time now and whether it is inside. Needs a valid clock (without one it stays awake), waits 2 minutes after boot and after the clock becomes valid, and a button press keeps it awake for the rest of that window. `/nexus SAVE` keeps it |
 | MQTT | MQTT | link status (live config) and the uplink override mode; OxiMesh adds `MQTT RAW OFF\|UNCOVERED\|ALL` (raw gateway, OxiMesh vault) and a `Raw:` status line |
 | HOPMASK | HOPMASK | global hop start/limit for every packet this node sends, as C++ `interceptOutgoing`. Identical to C++, HW-verified |
 | CH-HOPMASK | CH-HOPMASK, CHM | the same per channel slot; wins over HOPMASK. Identical to C++ |
@@ -43,7 +49,7 @@ not ported. OxiMesh registers 285 names in all, including its own `CPU`,
 | CHANNELSTATS / SCHS | CHANNELSTATS, CHS, SORTEDCHANNELSTATS, SCHS | per channel slot (on-air hash for undecodable packets). Identical to C++ |
 | TRANSSTATS / MQTTSTATS / CRSTATS / VERIFYSTATS | TRANSSTATS, TS, MQTTSTATS, MQS, CRSTATS, CRS, VERIFYSTATS, VS | Identical to C++ |
 | CLRSTATS | CLRSTATS, CS | traffic and firewall counters (not the signature buckets), starts the SPS/SCHS rate window. Identical to C++ |
-| SEARCHRELAY / SEARCHKEY / NODECRC | SEARCHRELAY, SRELAY, SEARCHKEY, NODECRC | Identical to C++ (bare `NODECRC` answers with its usage; C++ reads past its buffer) |
+| SEARCHRELAY / SEARCHKEY / NODECRC | SEARCHRELAY, SRELAY, SEARCHKEY, NODECRC | Identical to C++ (bare `NODECRC` answers with its usage; C++ reads past its buffer), except that the `*XX` form is read as hex, as the reply shows it (C++ reads it as base 0: `*A4` was 0, `*12` was 0x0c) |
 | REBOOT / TX / NAME / OWNER | REBOOT, TX, NAME, OWNER | C++ forms (bare or extra words are unknown commands); NAME/OWNER change the owner in RAM only, as C++. Identical to C++ |
 | FIXMYINFO | FIXMYINFO, FMI | OxiMesh builds its own entry from the owner, so it is always in sync |
 | GOODPRACTICES | GOODPRACTICES, BUENASPRACTICAS, GP, BP | NodeInfo/position 72 h, smart position off, telemetry under 12 h to 24 h; saved. Identical to C++ |
@@ -59,7 +65,7 @@ not ported. OxiMesh registers 285 names in all, including its own `CPU`,
 | ADDCH / DELCH / SETCHNAME / SETCHPSK | ADDCH, DELCH, UDELCH, SETCHNAME, USETCHNAME, SETCHPSK, USETCHPSK | trusted channels protected unless the U form. Identical to C++; HW round trip on the V3 |
 | SHARE / DU | SHARE, DU, DECODEURL, ADDURL | SHARE byte-identical to C++ (nanopb's fixed macaddr included). DU/ADDURL also read the URL-safe `-`/`_` (deliberate difference, Jenny 2026-11-28: C++ skips them and cannot read most SHARE links) |
 | SETCONFIG | SETCONFIG | NI, TEL_D/E/P, POS, SMART, FIXED, GPS, LOC through the admin rules. Identical to C++ |
-| LNA / SETLNA | LNA, SETLNA | `NO_FEM` (no front-end LNA control yet) |
+| LNA / SETLNA | LNA, SETLNA | As C++ per detected front end: Heltec V4.3 (KCT8103L) shows ENABLED/BYPASS and `SETLNA ON/OFF/BYPASS` saves `fem_lna_mode`; V4 with GC1109 answers "Hardware does not support LNA control"; other boards `NO_FEM`. A saved DISABLED (the proto default, also in older OxiMesh configs) means bypass, as in C++ |
 | R / REDIRECT | R, REDIRECT | runs the command and answers on another channel (`CH`) or as a DM to a node (`DM`), as C++'s mock packet; otherwise the unknown-command reply. HW: `R CH 0` broadcast on channel 0, `R DM Phan` reached Phantump |
 | PPING | PPING (any PPING... form, as C++) | the switches (vault `PING_MASK`, C++ SETHEX/GETHEX layout), custom header, emoji mode; the responder answers `/ping`, `/test`, `/prueba` with the C++ text (hops, relay names, RSSI/SNR, Δf/CR, OM/MQTT/UDP/signature flags) or a hop-emoji reaction, phone copy at once and mesh after the C++ jitter. Also the Nexus-channel emoji triggers: 🐱/🙂 answer RSSI, 🤖 the hops as a reaction. HW: DM ping answered in text and emoji mode |
 | WATCH | WATCH | 8 watched nodes (RAM), C++ `updateTargetStats` on every new packet off the air: direct-only RF averages, SDs, min/max, hop and port counts, relay, timing. HW: 3 DMs from Phantump counted to the byte |
@@ -68,7 +74,7 @@ not ported. OxiMesh registers 285 names in all, including its own `CPU`,
 | BELL / PLAY / STARWARS | BELL, PLAY, STARWARS | RTTTL as the C++ NonBlockingRtttl library, on the Wio's piezo (P1.00, PWM). BELL blinks the notification output and plays the ringtone (stored, else the C++ default); BELL and STARWARS always sound, whatever the buzzer mode (deliberate, Jenny 2026-11-28); PLAY follows C++ (`use_pwm` and the buzzer mode). Boards without one answer with the C++ "unavailable" texts |
 | SECURITY | SECURITY, SEC | the 7 switches with the C++ aliases, `SEC ON/OFF`, AFX channel; enforced as C++: 256-id replay ring, REQ_SIG on Nexus channels (trusted signature), ALLOW_DM for PKI DMs from trusted keys, "rejected — …" replies unless SILENT_LOG or the command was for another node, auto-favourites. Deliberate: a change answers with its confirmation (`REQ_SIG -> 0x… (run /nexus SAVE to persist)`; C++ builds it and overwrites it with the overview). HW: REQ_SIG reject, ALLOW_DM off/on, `-node`/`-mac` from Phantump |
 | SKEY / TRUSTED | SKEY, TRUSTED | 4 secondary keys (hex or base64, as C++), 2 extra Nexus channel names in the vault. Trusted keys: admin keys `A0`-`A2`, SKEY `S0`-`S3`, build-time master keys `M1`-`M4` (`OXIMESH_NEXUS_MASTER_KEY_1..4`, see `build-oximesh.sh`) |
-| FEATURES | FEATURES | the C++ texts and names; deliberate: a bad verb answers (C++ stays silent). Only LATEBASE acts so far |
+| FEATURES | FEATURES | the C++ texts and names; deliberate: a bad verb answers (C++ stays silent). LATEBASE, RAW_TUNNEL_TO_PHONE, BASEFILL and BASEEARLY act (the last two as in Nexus 2.8.301: Meshtastic 2.8.3's CLIENT_BASE changes, off by default) |
 | CHECKSIG | CHECKSIG | size, upstream and trusted-key result; deliberate: a failed signature shows 🚫 in front (C++ shows 📄 by a compare slip) |
 | ENV / POWER / SENSORS | ENV, POWER, SENSORS | the latest environment and power readings; SENSORS lists the boot-time I2C scan (C++ `ScanI2C` names for the chips OxiMesh tells apart: BME280/BMP280/BME680, INA219/226/260/3221, OLED) plus live power, environment and GPS. Deliberate: GPS coordinates keep their sign between 0 and -1° (C++ loses it); the PDOP field shows HDOP (OxiMesh tracks HDOP). HW: identical to Phantump, OLED @0x3C found |
 | PMGT / INALM | PMGT, INALM | `config.power` view and changes (applied and saved; C++ goes through handleSetConfig). INALM is the vault switch (C++ stores it and reads it nowhere). HW: identical to Phantump |
@@ -103,7 +109,7 @@ not ported. OxiMesh registers 285 names in all, including its own `CPU`,
 | STATS | STATS | basic RX/TX/nodes |
 | RSSI | RSSI, RS | last decoded packet. **Differs from C++**, which reports the command packet's own signal and stays silent for a local command |
 | SHORTRSSI | SHORTRSSI, SR | |
-| CHASH | CHASH, CH, CHANNELS | list only |
+| CHASH | CHASH, CH, CHANNELS, CHHASHES | list only |
 | NODES | NODES | search by id/name substring |
 | FNODE | FNODE | C++ detail block per match, paged as `Node Detail`; `!id` exact, >4 chars long name only |
 | NODEDB | NODEDB, DB | id/short/long lookup |
@@ -113,6 +119,8 @@ not ported. OxiMesh registers 285 names in all, including its own `CPU`,
 | TELEMETRY | TELEMETRY | device metrics only |
 | UTIL | UTIL | |
 | LORA | LORA, LR | read-only |
+| CONVOLUTIONAL | CONVOLUTIONAL, CONV | C++ Nexus `93ee8a325`: an LR2021 sends every LoRa packet with the long interleaver and convolutional coding, `ON` or `8` = CR8 (4/6), `9` = CR9 (4/8), `OFF`. Only LR20xx chips decode it; receiving is unaffected (the header carries the rate). RAM only, gone after a reboot. LoRa only (refused while `SETFSK`/`SETFLRC` is on); other radios answer "LR2021 only". Its replies start with `JT`, not `OM` |
+| SETADSB | SETADSB | OxiMesh-only, LR2021 images with `adsb`: `SETADSB ON` turns the radio into an ADS-B receiver on 1090 MHz instead of the mesh, `OFF` goes back. Local only. See [`quick-start.md`](quick-start.md) |
 | TIER | TIER | the C++ command (STATUS, MADRID, CAT, EU868, MAIN, SIDE, CLEAR, OFF, APPLY, SAVE, TX, TXCHANNEL), vault fields `multi_sf`/`tier_channels`; LR2021 boards only, as C++. The whole radio side of Nexus 2.8.301 (side detectors, main sync word, protocol by detector, TX on the channel's tier, replies on the request's tier, raw frames on their tier; see `docs/parity-plan.md`), 2026-12-01. `TIER CHUTIL` works on every board, as C++ |
 | BLE | BLE | Nexus 2.8.301: Bluetooth TX power, live and not saved. nRF52840 with S140 (every nRF release build): the SoftDevice levels -40..8 dBm as C++, applied to the connection at once and to advertising from its next start. Deliberate: ESP32-S3 shows its power (9 dBm, set at controller start) but cannot change it, since the controller blob and ROM have no runtime power call (`esp_ble_tx_power_set` is IDF source esp-radio does not carry), so `BLE <dBm>` answers "fixed on this build"; the same on the unused nRF trouble/SDC stack (0 dBm). Builds without BLE answer C++'s "no Bluetooth on this build" |
 | CHUTIL | CHUTIL, MSF CHUTIL, TIER CHUTIL | Nexus 2.8.301: channel use (60 s) and TX use (1 h) per SF, `*` the SF we send on, `?` frames of unknown SF; the C++ texts. `MSF` answers only `MSF CHUTIL` (the LR2021 `MSF` table command is not ported) |
@@ -141,6 +149,13 @@ not ported. OxiMesh registers 285 names in all, including its own `CPU`,
 | FSIG | FSIG | 8 payload signatures (hex/base64/text, C++ detection quirks), last ingress rule. Identical to C++ |
 | FIREWALLSTATS | FIREWALLSTATS, FWS | C++ layout and totals; IDR counts since relay cancelling exists. Fwd Phone stays 0 (forwarding undecodable packets to the phone is not built). C++ v2.8.202 shows garbage in `Fwd Phone` (uninitialised counters, seen on Phantump: Opaque:1062121201) |
 | FREEZE / DBFLUSH | FREEZE, DBFLUSH | C++ flags and texts; DBFLUSH queues the save |
+| JENCORE | JENCORE, JC, JEN_CORE, MESHCORE, MCORE | OxiCore, the MeshCore/JenCore persona: every subcommand in [`oxicore.md`](oxicore.md) |
+| JRNODE | JRNODE, RNODE, JRN, RN | OxiRNode, the RNode persona for Reticulum hosts: [`rnode/README.md`](rnode/README.md). C++'s `RNS` alias is not registered |
+| BRIGHTNESS | BRIGHTNESS | OxiMesh-only: `BRIGHTNESS [1-255]` shows or sets the screen brightness |
+| FAULTS | FAULTS, HEALTH | OxiMesh-only: subsystems running degraded or failed (see the differences below) |
+| FSFORMAT | FSFORMAT | OxiMesh-only: `FSFORMAT CONFIRM` erases and formats unreadable storage on the next boot; refused while storage reads fine. Targeted only |
+| AUTOFORMAT | AUTOFORMAT | OxiMesh-only: `AUTOFORMAT [ON\|OFF]`, default ON: format a filesystem that does not mount at boot (see the storage repair rules below) |
+| OXIBACKUP | OXIBACKUP, NBACKUP | OxiMesh-only: `OXIBACKUP [NOW\|RESTORE [CONFIRM]]`, the Oxi Backup (see below); written only on `OXIBACKUP NOW` |
 | SAVE | SAVE | writes and verifies `/nexus.bin` (and OxiMesh's `/oximesh.bin`), then replies with the C++ result text (deferred until the storage task reports). Identical to C++ |
 
 ## Partial commands
@@ -162,9 +177,9 @@ Registered and answering; what is still missing:
 
 | Names | Waits for |
 |---|---|
-| `JRNODE` / `RNODE` / `RN` / `JRN` / `RNS` | OxiRNode (Reticulum persona) |
+| `RNS` | the RNode status alias; `JRNODE STATUS` answers instead |
+| `FULLCONFIGDUMP` / `FCD` | not ported (a dump of every LocalConfig and ModuleConfig) |
 | `JW` / `LW` / `JENWAN` | JenWAN, not ported |
-| `LR2021_SF` / `MULTISF` / `MSF` | the LR2021 radio driver |
 | `JENTAG` | OxiTag, not ported |
 
 ## Deliberate differences from C++
@@ -318,6 +333,11 @@ Registered and answering; what is still missing:
   receivers read the coding rate from the header, and the syncword (hybrid
   `0x14B4` included) is set separately and unaffected.
 
+- **`LR2021_SF` / `MULTISF` / `MSF`** are not ported: MULTISF was the older
+  multi-SF system and `TIER` covers it (Jenny, 2026-12-20). C++ still answers
+  them with the raw LR2021 side-detector list; OxiMesh answers `Unknown
+  command`.
+
 ### C++ slips OxiMesh does not copy
 
 Jenny, 2026-11-28: match C++ behaviour, not its bugs; every command
@@ -359,8 +379,8 @@ answers.
 - `TA`/`MA` refuse a mode outside 0-2 (C++ stores it; it never alerts).
 - `GROUP` answers an unknown subcommand with its usage, and a bare `GROUP`
   lists (C++ is silent / unknown).
-- `TRACE` ends only on the target's answer (C++ also takes any traceroute
-  request to us meanwhile and reports that route). The `[Last: …dBm]` RSSI
+- `TRACE` ends only on the target's answer to our own request (C++ also
+  takes any traceroute request to us meanwhile and reports that route). The `[Last: …dBm]` RSSI
   is not cut to a signed byte.
 - `PPING`/🤖 reactions do not set bitfield bit 0 (C++'s "reaction flag" is
   OK-to-MQTT); a 🤖 answer to a DM waits 50 ms, not the broadcast jitter.
@@ -389,6 +409,5 @@ answers.
 ## Next useful slices
 
 1. `STATS` breakdowns and full `COMPILATION` / `MCUINFO`.
-2. OxiRNode, which brings the `JRNODE` family.
-3. Sensor drivers beyond BME280/BMP280/INA219/INA260 (C++ has about 50).
-4. LR2021 driver: `TIER` actions, `MULTISF`, FSK/FLRC.
+2. Sensor drivers beyond BME280/BMP280/INA219/INA260 (C++ has about 50).
+3. FSK on the LR2021.

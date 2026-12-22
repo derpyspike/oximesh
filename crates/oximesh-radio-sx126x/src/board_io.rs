@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Board-level radio interface helpers.
 //!
 //! `lora-phy` already provides [`GenericSx126xInterfaceVariant`] for the common
@@ -94,8 +96,11 @@ where
         self.pa_power.set_high().map_err(|_| error())?;
         self.csd.set_high().map_err(|_| error())?;
         // GC1109 CPS high = full PA; KCT8103L CTX high = TX path. Both low
-        // for RX (KCT8103L: through the LNA, which C++ enables by default).
-        if tx {
+        // for RX; on the KCT8103L, high in RX bypasses the LNA
+        // (`lora.fem_lna_mode` DISABLED).
+        let bypass = self.kind == FrontendKind::Kct8103l
+            && oximesh_radio::FEM_LNA_BYPASS.load(Ordering::Relaxed);
+        if tx || bypass {
             self.mode.set_high().map_err(|_| error())
         } else {
             self.mode.set_low().map_err(|_| error())
@@ -210,6 +215,10 @@ where
 
     async fn disable_rf_switch(&mut self) -> Result<(), RadioError> {
         self.inner.disable_rf_switch().await
+    }
+
+    async fn delay_ms(&mut self, ms: u32) {
+        self.delay.delay_ms(ms).await;
     }
 }
 

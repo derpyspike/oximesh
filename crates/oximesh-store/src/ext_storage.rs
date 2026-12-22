@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! External QSPI flash storage, as C++ `nexus::extstorage` (Wio Tracker
 //! L1, Mesh-Tracker X1): a raw 1 MiB OxiOTA partition first, then the
 //! `ext` and `sec` littlefs partitions (sizes in [`layout_for`], C++

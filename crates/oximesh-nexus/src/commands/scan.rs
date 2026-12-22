@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Signal analysis: `RSSILOG`, `RSSITEL`, `SIGSTATS`, `LCS`, and the scans
 //! that answer later (`NETSCAN`, `CLIENTSCAN`, `NOISE`, `FREQSCAN`), with
 //! the C++ texts.

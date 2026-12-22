@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 [package]
 name = "oximesh-node"
 version.workspace = true
@@ -20,6 +22,9 @@ wifi = []
 no-metric-satellites = []
 # Node limits below the default 100.
 nodes-50 = ["oximesh-mesh/nodes-50"]
+# A LoRa front-end module (C++ HAS_LORA_FEM): new configs default to
+# fem_lna_mode ENABLED instead of NOT_PRESENT.
+lora-fem = []
 nodes-60 = ["oximesh-mesh/nodes-60"]
 # The node table lives in PSRAM (the board attaches it at boot); the internal
 # fallback, for a failed PSRAM, shrinks to 16 peers.
@@ -37,7 +42,7 @@ module-environment-telemetry = []
 module-power-telemetry = []
 module-detection-sensor = []
 module-canned-message = []
-module-external-notification = ["dep:static_cell"]
+module-external-notification = []
 module-serial = []
 module-remote-hardware = []
 module-status-message = []
@@ -60,6 +65,10 @@ persona-oxicore = ["oximesh-nexus/jencore"]
 # OxiCore contacts beyond the 32 in RAM, on the external flash's `sec`
 # partition (boards with QSPI flash: X1, Wio L1, XIAO kit).
 ext-contacts = ["persona-oxicore"]
+# A MeshCore app can connect (BLE Nordic UART or TCP 5000): set by every
+# ESP32-S3 image with OxiCore and the nRF `meshcore-app` images. Decides
+# whether a DM gets its ACK with `JC BRIDGE OFF`.
+meshcore-app = ["persona-oxicore"]
 # The full MeshCore app: its repeater and room-server commands too (logging
 # in to other nodes, their status, telemetry and command line; about 8 KB
 # of nRF flash; docs/meshcore-app.md).
@@ -87,6 +96,7 @@ no-cmd-relaystats = ["oximesh-nexus/no-cmd-relaystats"]
 no-cmd-clientscan = ["oximesh-nexus/no-cmd-clientscan"]
 no-cmd-watch = ["oximesh-nexus/no-cmd-watch"]
 no-cmd-noise = ["oximesh-nexus/no-cmd-noise"]
+no-cmd-lna = ["oximesh-nexus/no-cmd-lna"]
 thin-mobile = ["oximesh-nexus/thin-mobile"]
 # XModem file transfer with the phone app and the file list in the
 # handshake (C++ `xmodem.cpp`, `STATE_SEND_FILEMANIFEST`).
@@ -100,6 +110,9 @@ no-gpio = ["oximesh-nexus/no-gpio"]
 adsb = []
 # IP modem: IPv4/IPv6 between a TCP client and the radio (`ip_modem`).
 ip-modem = []
+# Frames up to 511 bytes on an LR2021's FLRC (IP frames): builds that can
+# have an LR2021 (the firmware crates' `tier`).
+long-frames = ["oximesh-radio/long-frames"]
 
 [dependencies]
 critical-section.workspace = true
@@ -126,7 +139,7 @@ oximesh-proto.workspace = true
 oximesh-radio.workspace = true
 oximesh-store.workspace = true
 oximesh-time.workspace = true
-static_cell = { workspace = true, optional = true }
+static_cell.workspace = true
 
 [dev-dependencies]
 critical-section = { workspace = true, features = ["std"] }

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # =============================================================================
 # OxiMesh builder — the build-nexus.sh workflow for OxiMesh
 # -----------------------------------------------------------------------------
@@ -45,10 +47,28 @@ DEFAULT_TARGETS="heltec-v3 seeed-wio-tracker-l1"
 
 # Release features per board: the board manifest's [release] features
 # (boards/<family>/<board>/board.toml), through `cargo xtask release-plan`.
-features_for() {
+# A failed release-plan, or one without the board, stops the build: empty
+# features would build a different image without a word (review M-20.1).
+release_plan() {
     nix shell nixpkgs#rustup -c rustup run 1.95.0-x86_64-unknown-linux-gnu \
-        cargo xtask release-plan --boards "$1" 2>/dev/null |
-        awk -v board="$1" '$1 == board { print $2 }'
+        cargo xtask release-plan --boards "$1"
+}
+
+features_for() {
+    local plan err
+    err="$(mktemp)"
+    if ! plan="$(release_plan "$1" 2>"$err")"; then
+        echo "❌ release-plan failed for '$1':" >&2
+        cat "$err" >&2
+        rm -f "$err"
+        return 1
+    fi
+    rm -f "$err"
+    if ! awk -v board="$1" '$1 == board { found = 1 } END { exit !found }' <<<"$plan"; then
+        echo "❌ release-plan has no line for '$1'" >&2
+        return 1
+    fi
+    awk -v board="$1" '$1 == board { print $2 }' <<<"$plan"
 }
 
 REQUESTED_BUILDER=""
@@ -205,7 +225,11 @@ build_board() {
     local -a names=("$board")
     mapfile -t -O 1 names < <(board_aliases_in "$manifest")
     mcu="$(board_mcu "$board")"
-    features="${FEATURES_OVERRIDE:-$(features_for "$board")}"
+    if [[ -n "$FEATURES_OVERRIDE" ]]; then
+        features="$FEATURES_OVERRIDE"
+    else
+        features="$(features_for "$board")" || return 1
+    fi
     out_dir="$OUT_ROOT/$builder"
     version="$(git describe --always --dirty 2>/dev/null || echo unknown)"
 
@@ -214,12 +238,16 @@ build_board() {
         toolchain="esp"
         image_step="image"
     fi
-    local feature_args="" defaults_args="" suffix=""
-    [[ -n "$features" ]] && feature_args="--features $features"
+    # One array element per argument, so a value with spaces stays one
+    # argument (review C-11.2).
+    local suffix=""
+    local -a build_args=(--board "$board" --release)
+    [[ -n "$features" ]] && build_args+=(--features "$features")
     if [[ -n "$DEFAULTS" ]]; then
-        defaults_args="--defaults $DEFAULTS"
+        build_args+=(--defaults "$DEFAULTS")
         suffix="-$(basename "$DEFAULTS" .toml)"
     fi
+    build_args+=(--nexus-channel "$channel_1" --nexus-channel2 "$channel_2")
 
     echo ""
     echo "=================================================================="
@@ -229,19 +257,21 @@ build_board() {
     echo "  Output  : $out_dir"
     echo "=================================================================="
     if [[ "$DRY_RUN" == true ]]; then
-        echo "🔍 DRY-RUN: cargo xtask build --board $board --release $feature_args $defaults_args" \
-             "--nexus-channel $channel_1 --nexus-channel2 $channel_2; cargo xtask $image_step"
+        echo "🔍 DRY-RUN: cargo xtask build ${build_args[*]@Q}; cargo xtask $image_step"
         [[ ${#names[@]} -gt 1 ]] && echo "   images also as: ${names[*]:1}"
         return 0
     fi
 
     local t0=$SECONDS
-    nix shell nixpkgs#rustup nixpkgs#espflash -c bash -c "
+    # Values go in as positional arguments, never into the script text.
+    # shellcheck disable=SC2016
+    nix shell nixpkgs#rustup nixpkgs#espflash -c bash -c '
         set -e
-        rustup run $toolchain cargo xtask build --board '$board' --release $feature_args $defaults_args \
-            --nexus-channel '$channel_1' --nexus-channel2 '$channel_2'
-        rustup run 1.95.0-x86_64-unknown-linux-gnu cargo xtask $image_step --board '$board' --release
-    "
+        toolchain="$1" image_step="$2" board="$3"
+        shift 3
+        rustup run "$toolchain" cargo xtask build "$@"
+        rustup run 1.95.0-x86_64-unknown-linux-gnu cargo xtask "$image_step" --board "$board" --release
+    ' _ "$toolchain" "$image_step" "$board" "${build_args[@]}"
     echo "⏱  Build time: $((SECONDS - t0))s"
 
     mkdir -p "$out_dir"
@@ -285,8 +315,11 @@ run_builder() {
     echo "╚══════════════════════════════════════════════════════════════════"
 
     export_keys
+    # Split on whitespace only: a board name is never a glob pattern.
     local board
-    for board in $targets; do
+    local -a target_list
+    read -ra target_list <<<"$targets"
+    for board in "${target_list[@]}"; do
         build_board "$builder" "$board" "$channel_1" "$channel_2"
     done
 }

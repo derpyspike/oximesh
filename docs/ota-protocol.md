@@ -159,6 +159,7 @@ the slot the node does not run from is overwritten.
 
 - Timing and retry counts (now: the receiver asks again after three times
   the gap between the last two chunks, at least 5 s and at most 90 s; after
-  ten tries without a chunk, every ten minutes).
+  ten tries without a chunk, every ten minutes; after six of those, an
+  hour, it gives up, and a new offer of the same update resumes).
 - The fast modem settings for the blocks (`ota-plan.md`).
 - Where a node's own build number comes from.

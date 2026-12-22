@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The Wio Tracker L1's QSPI flash (P25Q16H, 2 MiB) for Nexus `EXT`, as
 //! C++ `nexus::extflash`: single-line FAST_READ/PP at 2 MHz, size from the
 //! JEDEC density byte. The partitions and their texts are

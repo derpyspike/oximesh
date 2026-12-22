@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Host simulator and protocol playground.
 //!
 //! This binary is deliberately small. It gives contributors a way to exercise
@@ -9,7 +11,6 @@
 use std::env;
 use std::process::ExitCode;
 
-use oximesh_boards::SUPPORTED_BOARDS;
 use oximesh_crypto::{crc32, node_num_from_public_key};
 use oximesh_phone::{encode, Decoder, MAX_PAYLOAD};
 use oximesh_time::{Millis, Throttle};
@@ -20,10 +21,6 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None | Some("help") | Some("--help") => {
             print_help();
-            ExitCode::SUCCESS
-        }
-        Some("boards") => {
-            print_boards();
             ExitCode::SUCCESS
         }
         Some("frame") => {
@@ -52,27 +49,10 @@ fn print_help() {
     println!("usage: cargo run -p oximesh-sim -- <command>");
     println!();
     println!("commands:");
-    println!("  boards   list the first supported boards");
     println!("  frame    encode and decode a StreamAPI frame");
     println!("  crc      show the CRC-32 and node-number helpers");
     println!("  time     show wrap-safe time and throttle behaviour");
     println!("  help     show this text");
-}
-
-fn print_boards() {
-    for board in SUPPORTED_BOARDS {
-        println!(
-            "{:<24} mcu={:?} radio={:?} display={:?} gps={} psram={} ext-flash={} ble={:?}",
-            board.name,
-            board.mcu,
-            board.radio,
-            board.display,
-            board.has_gps,
-            board.has_psram,
-            board.has_external_flash,
-            board.ble,
-        );
-    }
 }
 
 fn demo_frame() {

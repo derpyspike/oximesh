@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! MQTT as the C++ firmware does it (`src/mqtt/MQTT.cpp`, Nexus v2.8.202).
 //!
 //! This module holds the rules: which packets go up (uplink), how a
@@ -216,6 +218,15 @@ pub fn node_id(num: u32) -> String<10> {
     id
 }
 
+/// A channel in use with downlink on. Disabled channels are skipped
+/// (Jenny, 2026-12-20; review H-12a).
+fn downlink_on(channel: &oximesh_proto::meshtastic::Channel) -> bool {
+    channel.role != oximesh_proto::meshtastic::Channel_::Role::Disabled
+        && channel
+            .settings()
+            .is_some_and(|settings| settings.downlink_enabled)
+}
+
 /// Topics the direct client subscribes to: every downlink channel, plus
 /// `PKI` when any channel has downlink.
 pub fn subscriptions() -> Vec<String<64>, 9> {
@@ -224,10 +235,7 @@ pub fn subscriptions() -> Vec<String<64>, 9> {
     let channels = state::channels();
     let mut any = false;
     for (index, channel) in channels.channels.iter().enumerate() {
-        if channel
-            .settings()
-            .is_some_and(|settings| settings.downlink_enabled)
-        {
+        if downlink_on(channel) {
             any = true;
             let mut topic = String::new();
             let _ = write!(topic, "{root}/2/e/{}/+", state::channel_name_for(index));
@@ -411,6 +419,26 @@ pub fn uplink(packet: &Uplink<'_>) -> bool {
     }
 }
 
+/// Our recent PKI-encrypted packet ids (C++ `pki_encrypted`): a channel
+/// whose hash is 0 has the same channel byte (review H-12b). A few, for
+/// the retransmissions too.
+static OWN_PKI: Mutex<RefCell<Deque<u32, 8>>> = Mutex::new(RefCell::new(Deque::new()));
+
+/// `radio_task::seal_frame` sealed our packet `id` with PKI.
+pub fn note_own_pki(id: u32) {
+    critical_section::with(|cs| {
+        let mut ids = OWN_PKI.borrow(cs).borrow_mut();
+        if ids.is_full() {
+            ids.pop_front();
+        }
+        let _ = ids.push_back(id);
+    });
+}
+
+fn own_pki(id: u32) -> bool {
+    critical_section::with(|cs| OWN_PKI.borrow(cs).borrow().iter().any(|&own| own == id))
+}
+
 /// Our own packet as it goes to the radio (`Router::send`).
 #[inline(never)]
 pub fn uplink_own(frame: &[u8]) {
@@ -420,7 +448,8 @@ pub fn uplink_own(frame: &[u8]) {
     let Ok(header) = PacketHeader::decode(frame) else {
         return;
     };
-    let pki = header.channel.as_u8() == 0 && !header.to.is_broadcast();
+    let pki =
+        header.channel.as_u8() == 0 && !header.to.is_broadcast() && own_pki(header.id.as_u32());
     let entry = (!pki)
         .then(|| state::channel_entry_for_hash(header.channel))
         .flatten();
@@ -617,15 +646,10 @@ pub fn downlink(payload: &[u8]) -> Option<Vec<u8, 255>> {
         .iter()
         .enumerate()
         .find_map(|(index, channel)| {
-            let settings = channel.settings()?;
-            (settings.downlink_enabled && state::channel_name_for(index).as_str() == channel_id)
+            (downlink_on(channel) && state::channel_name_for(index).as_str() == channel_id)
                 .then_some(index)
         });
-    let any_downlink = channels.channels.iter().any(|channel| {
-        channel
-            .settings()
-            .is_some_and(|settings| settings.downlink_enabled)
-    });
+    let any_downlink = channels.channels.iter().any(downlink_on);
     if (pki && !any_downlink) || (!pki && downlink_channel.is_none()) {
         return None;
     }
@@ -851,5 +875,31 @@ mod tests {
         assert!(!is_private([127, 0, 0, 2]));
         assert!(!is_private([8, 8, 8, 8]));
         assert_eq!(node_id(0x1b2c_3de4).as_str(), "!1b2c3de4");
+    }
+
+    #[test]
+    fn disabled_channels_take_no_downlink() {
+        use oximesh_proto::meshtastic::{Channel, ChannelSettings, Channel_};
+        let settings = ChannelSettings {
+            downlink_enabled: true,
+            ..Default::default()
+        };
+        let mut channel = Channel::default();
+        channel.set_settings(settings);
+        channel.role = Channel_::Role::Secondary;
+        assert!(downlink_on(&channel));
+        channel.role = Channel_::Role::Disabled;
+        assert!(!downlink_on(&channel));
+    }
+
+    #[test]
+    fn own_pki_ids_are_remembered_for_the_uplink() {
+        note_own_pki(0x5EED_0001);
+        assert!(own_pki(0x5EED_0001));
+        for id in 0..8 {
+            note_own_pki(0x5EED_1000 + id);
+        }
+        assert!(!own_pki(0x5EED_0001), "the oldest makes room");
+        assert!(own_pki(0x5EED_1007));
     }
 }

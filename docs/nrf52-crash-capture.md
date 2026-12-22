@@ -44,8 +44,8 @@ scripts/build-nrf-ble.sh --board seeed-wio-tracker-l1 --release \
   --features ble-s140,crash-capture,boot-delay,module-position-gps,module-external-notification
 ```
 
-Use `ble-s140`, not `ble`: the `ble` feature is the nrf-sdc/MPSL stack, which
-does not work with the stock S140 bootloader.
+BLE on nRF is `ble-s140` (the nrf-sdc/MPSL stack, which did not work with
+the stock S140 bootloader, has been removed).
 
 `boot-delay` is what makes the report readable with a plain serial capture:
 it sends the boot trace as text over USB and waits five seconds first so the

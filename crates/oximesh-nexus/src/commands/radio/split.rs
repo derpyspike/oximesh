@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `SPLIT` (transmit some packets on a second preset), `APC` (less power
 //! for close direct peers) and `SETFSK`/`SETFLRC` (alternative modems),
 //! with the C++ texts. The node applies SPLIT and APC per packet.

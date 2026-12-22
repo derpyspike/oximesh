@@ -294,9 +294,16 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
         // Old file data remains reachable through the current metadata until
         // this final root commit lands. The newly allocated CTZ blocks are
         // deliberately unreachable during the data-programming phase.
-        self.program_pair_update(&pair, &entries)?;
+        // OxiMesh: when even the compacted pair is full, split the directory
+        // (keeping the new data blocks reserved), as the inline path does.
         self.allocator = allocator;
-        self.refresh_after_native_write()?;
+        match self.program_pair_update(&pair, &entries) {
+            Ok(()) => self.refresh_after_native_write()?,
+            Err(Error::NoSpace) => {
+                self.rebalance_split_chain_with_entries(&root, &pair, &entries)?;
+            }
+            Err(err) => return Err(err),
+        }
         self.rebuild_allocator_from_visible_state()?;
         Ok(true)
     }
@@ -381,9 +388,16 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
             }
         }
 
-        self.program_pair_update(&pair, &entries)?;
+        // OxiMesh: when even the compacted pair is full, split the directory
+        // (keeping the new data blocks reserved), as the inline path does.
         self.allocator = allocator;
-        self.refresh_after_native_write()?;
+        match self.program_pair_update(&pair, &entries) {
+            Ok(()) => self.refresh_after_native_write()?,
+            Err(Error::NoSpace) => {
+                self.rebalance_split_chain_with_entries(&parent, &pair, &entries)?;
+            }
+            Err(err) => return Err(err),
+        }
         self.rebuild_allocator_from_visible_state()?;
         Ok(true)
     }

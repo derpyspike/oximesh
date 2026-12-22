@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Board-neutral default `/prefs` state for a fresh node (or a factory
 //! reset): C++ `NodeDB::installDefaultConfig` and `Channels::initDefaults`,
 //! with OxiMesh's own choices marked (Jenny, 2026-12-02). A build's
@@ -89,7 +91,7 @@ pub fn board_has_screen() -> bool {
 /// limit 3, client.
 pub fn default_config(has_screen: bool) -> LocalConfig {
     use Config_::DeviceConfig_::{RebroadcastMode, Role};
-    use Config_::LoRaConfig_::{ModemPreset, RegionCode};
+    use Config_::LoRaConfig_::{FEM_LNA_Mode as FemLnaMode, ModemPreset, RegionCode};
     use Config_::PositionConfig_::PositionFlags;
 
     let mut config = LocalConfig::default();
@@ -110,7 +112,13 @@ pub fn default_config(has_screen: bool) -> LocalConfig {
         .set_sx126x_rx_boosted_gain(true)
         .set_override_duty_cycle(false)
         .set_config_ok_to_mqtt(false)
-        .set_ignore_mqtt(false);
+        .set_ignore_mqtt(false)
+        // C++ installDefaultConfig: ENABLED with a front-end module.
+        .set_fem_lna_mode(if cfg!(feature = "lora-fem") {
+            FemLnaMode::Enabled
+        } else {
+            FemLnaMode::NotPresent
+        });
     config.set_lora(lora);
 
     let mut position = Config_::PositionConfig::default();

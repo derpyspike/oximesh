@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Super deep sleep (C++ SDS, `doDeepSleep`): what sends the node there and
 //! for how long. The platform does the sleep itself (radio off, chip
 //! asleep, wake on the timer or the button, a normal boot after it).

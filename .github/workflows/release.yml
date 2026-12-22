@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 name: Release
 
 # Builds every board's release images, generic and -spain (SFNarrow built
@@ -110,7 +112,7 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           # A release shows its version number instead of the commit
-          # (2.8.2-Oxi_0.2.0, and Oxi_0.2.0 in the MeshCore app). A run
+          # (2.8.3-Oxi_0.2.0, and Oxi_0.2.0 in the MeshCore app). A run
           # without a version tag (a branch name) keeps the commit.
           if [[ "$TAG" =~ ^v?[0-9] ]]; then export OXIMESH_VERSION="$TAG"; fi
           nix develop -c cargo xtask release --boards "$BOARD" --defaults spain --out dist

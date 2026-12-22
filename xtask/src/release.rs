@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `cargo xtask release-plan` and `cargo xtask release`: every board's
 //! release images from its manifest (`[release]` and its
 //! `[[release.variant]]`s), each built generic and with each defaults file
@@ -308,7 +310,10 @@ mod tests {
             r#"[{"board":"seeed-mesh-tracker-x1","mcu":"nrf52840"},{"board":"heltec-v3","mcu":"esp32s3"}]"#
         );
         let all = matrix(None).unwrap();
-        assert_eq!(all.matches("\"board\"").count(), board::load_all().unwrap().len());
+        assert_eq!(
+            all.matches("\"board\"").count(),
+            board::load_all().unwrap().len()
+        );
     }
 
     #[test]

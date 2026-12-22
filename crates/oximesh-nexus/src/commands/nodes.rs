@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Node database commands.
 
 use core::fmt::Write as _;
@@ -15,7 +17,7 @@ use crate::response::{floor_char_boundary, Response};
 /// `NODES [search]`.
 pub const NODES: CommandSpec = CommandSpec {
     names: &["NODES"],
-    usage: "NODES [search]",
+    usage: help_text!("NODES [search]"),
     summary: help_text!("List known peer nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -25,7 +27,7 @@ pub const NODES: CommandSpec = CommandSpec {
 /// `FNODE <search|!id>`: C++'s full record per matching node.
 pub const FNODE: CommandSpec = CommandSpec {
     names: &["FNODE"],
-    usage: "FNODE <search|!id>",
+    usage: help_text!("FNODE <search|!id>"),
     summary: help_text!("Full record of matching nodes"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -35,7 +37,7 @@ pub const FNODE: CommandSpec = CommandSpec {
 /// `NODEDB` / `DB`.
 pub const NODEDB: CommandSpec = CommandSpec {
     names: &["NODEDB", "DB"],
-    usage: "NODEDB <!id|short>",
+    usage: help_text!("NODEDB <!id|short>"),
     summary: help_text!("Show one node database record"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -45,7 +47,7 @@ pub const NODEDB: CommandSpec = CommandSpec {
 /// `DBINFO`.
 pub const DBINFO: CommandSpec = CommandSpec {
     names: &["DBINFO"],
-    usage: "DBINFO",
+    usage: help_text!("DBINFO"),
     summary: help_text!("Node database health and counts"),
     category: Category::Nodes,
     scope: Scope::Any,
@@ -55,7 +57,7 @@ pub const DBINFO: CommandSpec = CommandSpec {
 /// `NEIGHBORS` / `DIRECT`.
 pub const NEIGHBORS: CommandSpec = CommandSpec {
     names: &["NEIGHBORS", "DIRECT"],
-    usage: "NEIGHBORS",
+    usage: help_text!("NEIGHBORS"),
     summary: help_text!("List nodes heard directly, zero hops away"),
     category: Category::Nodes,
     scope: Scope::Any,

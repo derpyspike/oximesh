@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! BLE bring-up and the Meshtastic GATT bridge.
 //!
 //! This is feature-gated (`ble`) so the serial firmware stays small and stable
@@ -201,10 +203,9 @@ pub async fn run(controller: BleController) {
     };
     let fixed_pin = configured_fixed_pin();
     trouble_host::set_fixed_passkey(fixed_pin);
+    // The fixed PIN is not logged: logs reach the phone, USB and TCP, and
+    // C++ does not log it either (review M-05).
     crate::state::set_ble_pin(fixed_pin);
-    if let Some(pin) = fixed_pin {
-        crate::logln!("ble: fixed pairing PIN {:06}", pin);
-    }
     let stack = trouble_host::new(controller, resources)
         .set_random_address(Address::random(address_bytes))
         .set_io_capabilities(io_capabilities)
@@ -360,7 +361,13 @@ async fn gatt_session<C: Controller, P: PacketPool>(
                 let value = passkey.value();
                 crate::state::set_ble_pin(Some(value));
                 crate::state::set_ble_pairing(true);
-                crate::logln!("ble: pairing PIN {:06}", value);
+                // A random PIN is shown on screen and logged, as C++; the
+                // fixed one stays out of the log (review M-05).
+                if configured_fixed_pin().is_none() {
+                    crate::logln!("ble: pairing PIN {:06}", value);
+                } else {
+                    crate::logln!("ble: pairing, fixed PIN");
+                }
             }
             Either3::First(GattConnectionEvent::PairingComplete {
                 security_level,

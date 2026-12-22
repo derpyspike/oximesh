@@ -69,6 +69,7 @@ pub struct Config<C: Sx126xVariant + Sized> {
 pub struct Sx126x<SPI, IV, C: Sx126xVariant + Sized> {
     intf: SpiInterface<SPI, IV>,
     config: Config<C>,
+    rx_no_crc: bool,
 }
 
 impl<SPI, IV, C> Sx126x<SPI, IV, C>
@@ -80,7 +81,11 @@ where
     /// Create an instance of the RadioKind implementation for the LoRa chip kind and board type
     pub fn new(spi: SPI, iv: IV, config: Config<C>) -> Self {
         let intf = SpiInterface::new(spi, iv);
-        Self { intf, config }
+        Self {
+            intf,
+            config,
+            rx_no_crc: false,
+        }
     }
 
     // Utility functions
@@ -385,7 +390,7 @@ where
         &self,
         mut preamble_length: u16,
         implicit_header: bool,
-        payload_length: u8,
+        payload_length: u16,
         crc_on: bool,
         iq_inverted: bool,
         modulation_params: &ModulationParams,
@@ -542,7 +547,7 @@ where
             ((pkt_params.preamble_length >> 8) & 0xFF) as u8,
             (pkt_params.preamble_length & 0xFF) as u8,
             pkt_params.implicit_header as u8,
-            pkt_params.payload_length,
+            pkt_params.short_payload_length()?,
             pkt_params.crc_on as u8,
             pkt_params.iq_inverted as u8,
         ];
@@ -686,7 +691,7 @@ where
         &mut self,
         rx_pkt_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<u8, RadioError> {
+    ) -> Result<u16, RadioError> {
         let (rx_len, offset) = {
             let mut buf = [0x00u8; 2];
             let op_code = [OpCode::GetRxBufferStatus.value()];
@@ -715,7 +720,7 @@ where
                 &mut receiving_buffer[..payload_length as usize],
             )
             .await?;
-        Ok(payload_length)
+        Ok(payload_length.into())
     }
 
     async fn get_rx_packet_status(&mut self) -> Result<PacketStatus, RadioError> {
@@ -752,15 +757,22 @@ where
     async fn get_frequency_error(&mut self, bandwidth_hz: u32) -> Result<Option<i32>, RadioError> {
         let register = Register::FreqErrorRxCrc;
         let mut raw = [0u8; 3];
+        self.rx_no_crc = false;
         self.intf
             .read(
                 &[OpCode::ReadRegister.value(), register.addr1(), register.addr2(), 0],
                 &mut raw,
             )
             .await?;
+        // Bit 4 of the same register: the header announced a payload CRC
+        self.rx_no_crc = raw[0] & 0x10 == 0;
 
         let raw = ((raw[0] as u32) << 16) | ((raw[1] as u32) << 8) | raw[2] as u32;
         Ok(frequency_error_hz(raw, bandwidth_hz))
+    }
+
+    fn rx_no_crc(&self) -> bool {
+        self.rx_no_crc
     }
 
     async fn get_rx_coding_rate(&mut self) -> Result<Option<u8>, RadioError> {
@@ -854,7 +866,18 @@ where
             // everything wipes an IRQ that fires between the read and the
             // clear (an RxDone right after HeaderValid), and DIO1 never rises
             // for it again: the receive waits forever.
-            self.clear_irq_flags(irq_flags).await?;
+            //
+            // In CAD only the CAD bits: after CAD_GOTO_RX a short packet can
+            // already be done (RxDone, CRC error, timeout) when the CAD IRQ
+            // is serviced, and the receive that follows must still see it
+            // (review C-08; C++ clears CAD_DONE | CAD_DETECTED only).
+            let clear = match radio_mode {
+                RadioMode::ChannelActivityDetection => {
+                    irq_flags & (IrqMask::CADDone.value() | IrqMask::CADActivityDetected.value())
+                }
+                _ => irq_flags,
+            };
+            self.clear_irq_flags(clear).await?;
         }
 
         let irq_state = Self::interpret_irq_flags(irq_flags, radio_mode);

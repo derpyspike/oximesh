@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! When our own telemetry goes out, as C++'s telemetry modules decide it
 //! once a minute (`DeviceTelemetryModule::runOnce`, and the same in the
 //! environment and power modules): the broadcast to the mesh when its

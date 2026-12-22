@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! When the CPU may light sleep: C++ `PowerFSM` states DARK, LS and NB
 //! (`PowerFSM.cpp`, `lsIdle()`), on boards that can light sleep (ESP32).
 //!

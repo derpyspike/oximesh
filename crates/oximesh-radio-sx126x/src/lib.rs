@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! SX126x-family radio driver.
 //!
 //! Phase 0 implements the SPI command layer and the async TX/RX loop. This

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Heltec WiFi LoRa 32 V3: ESP32-S3 + SX1262 + SSD1306.
 #
 # Pin values come from the Nexus v2.8.202 variant files:

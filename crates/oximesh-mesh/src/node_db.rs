@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Node database types and the bounded peer table.
 //!
 //! The C++ firmware keeps up to `MAX_NUM_NODES` records and persists them in
@@ -91,6 +93,9 @@ pub struct NodeRecord {
     pub is_key_manually_verified: bool,
     /// Last observation carried a valid XEdDSA signature.
     pub has_xeddsa_signed: bool,
+    /// Fingerprint of the LoRa settings the node was last heard on over our
+    /// own radio ([`crate::region::slot_fingerprint`]), or `None`.
+    pub heard_slot: Option<u16>,
 }
 
 impl NodeRecord {
@@ -111,6 +116,7 @@ impl NodeRecord {
             is_muted: false,
             is_key_manually_verified: false,
             has_xeddsa_signed: false,
+            heard_slot: None,
         }
     }
 
@@ -172,6 +178,8 @@ impl NodeRecord {
             is_muted: lite.bitfield & (1 << 1) != 0,
             is_key_manually_verified: lite.bitfield & 1 != 0,
             has_xeddsa_signed: lite.bitfield & (1 << 9) != 0,
+            heard_slot: (lite.bitfield & (1 << 11) != 0)
+                .then_some((lite.bitfield >> 12 & 0xFFF) as u16),
         }
     }
 
@@ -208,8 +216,30 @@ impl NodeRecord {
         bits |= u32::from(self.user.is_unmessagable().is_some()) << 8;
         bits |= u32::from(self.has_xeddsa_signed) << 9;
         bits |= 1 << 10;
-        bits |= 1 << 11;
+        // C++ HAS_RF_HEAR and the slot (bits 12-23).
+        if let Some(slot) = self.heard_slot {
+            bits |= 1 << 11 | u32::from(slot & 0xFFF) << 12;
+        }
         bits
+    }
+
+    /// Seconds since the node was last heard, `None` when nothing tells
+    /// (loaded from flash and no clock).
+    pub fn seconds_since_heard(&self, now: Millis, epoch: Option<u32>) -> Option<u32> {
+        match (self.last_heard, self.last_heard_epoch, epoch) {
+            (Some(heard), ..) => Some(now.elapsed_since(heard) / 1000),
+            (None, Some(heard), Some(epoch)) => Some(epoch.saturating_sub(heard)),
+            _ => None,
+        }
+    }
+
+    /// A direct neighbour heard lately (C++ `NEXTHOP_NEIGHBOR_FRESH_SECS`).
+    pub fn is_fresh_neighbour(&self, now: Millis, epoch: Option<u32>) -> bool {
+        const FRESH_SECS: u32 = 2 * 60 * 60;
+        self.hops_away == Some(0)
+            && self
+                .seconds_since_heard(now, epoch)
+                .is_some_and(|age| age < FRESH_SECS)
     }
 
     /// Records the wall-clock epoch for the last observation when one is known.
@@ -258,6 +288,11 @@ pub unsafe fn slots_in(start: *mut u8, bytes: usize) -> &'static mut [NodeSlot] 
     let align = core::mem::align_of::<NodeSlot>();
     let skip = start.align_offset(align).min(bytes);
     let count = (bytes - skip) / core::mem::size_of::<NodeSlot>();
+    // A region too small for one slot gives no slots: an empty slice from
+    // a pointer that may not be aligned would be UB (review H-13).
+    if count == 0 {
+        return &mut [];
+    }
     // SAFETY: the caller hands over the region; it is aligned above, and
     // every slot is written before the slice exists.
     unsafe {
@@ -295,6 +330,11 @@ pub unsafe fn satellite_slots_in<T>(
     let align = core::mem::align_of::<SatelliteSlot<T>>();
     let skip = start.align_offset(align).min(bytes);
     let count = (bytes - skip) / core::mem::size_of::<SatelliteSlot<T>>().max(1);
+    // A region too small for one slot gives no slots: an empty slice from
+    // a pointer that may not be aligned would be UB (review H-13).
+    if count == 0 {
+        return &mut [];
+    }
     // SAFETY: the caller hands over the region; it is aligned above, and
     // every slot is written before the slice exists.
     unsafe {
@@ -1009,6 +1049,27 @@ mod tests {
             false,
         );
         assert_eq!(table.len(), 1);
+    }
+
+    #[test]
+    fn the_heard_slot_and_freshness_survive_the_file() {
+        let mut record = NodeRecord::new(NodeNum::from_u32(0x1234_5678));
+        assert_eq!(NodeRecord::from_lite(&record.to_lite()).heard_slot, None);
+        record.heard_slot = Some(0xABC);
+        record.hops_away = Some(0);
+        record.last_heard_epoch = Some(1_700_000_000);
+        let record = NodeRecord::from_lite(&record.to_lite());
+        assert_eq!(record.heard_slot, Some(0xABC));
+        let now = Millis::from_millis(5_000);
+        assert!(record.is_fresh_neighbour(now, Some(1_700_007_199)));
+        assert!(!record.is_fresh_neighbour(now, Some(1_700_007_200)));
+        // Loaded from flash without a clock: nobody knows.
+        assert!(!record.is_fresh_neighbour(now, None));
+        let mut heard = record.clone();
+        heard.last_heard = Some(now);
+        assert!(heard.is_fresh_neighbour(now, None));
+        heard.hops_away = Some(1);
+        assert!(!heard.is_fresh_neighbour(now, None));
     }
 
     #[test]

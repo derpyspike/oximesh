@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The Meshtastic firewall, equivalent to C++ Nexus.
 //!
 //! Tag names and bit numbers are the C++ ones (`DROP` in NexusCommands.cpp,
@@ -675,12 +677,14 @@ pub fn check_private(
     let lists = &rules.private;
     let drop = |bit: u8| on(bit).then_some(Reason::Tag(bit));
 
-    if facts.relay_dropped {
-        return Some(Reason::Relay);
-    }
+    // FAV_BYPASS wins over every drop rule, RDROP and NIGN included, as in
+    // check_ingress (review H-09, Jenny, 2026-12-22).
     if on(bit::FAV_BYPASS) && (facts.from_favorite || (packet.to != BROADCAST && facts.to_favorite))
     {
         return None;
+    }
+    if facts.relay_dropped {
+        return Some(Reason::Relay);
     }
     if facts.from_ignored {
         return Some(Reason::Ignored);
@@ -1244,6 +1248,65 @@ mod tests {
         assert!(ingress(drop, &packet(port::TEXT_MESSAGE), &favourite).is_some());
         let drop = mask(&["TEXT", "FAV_BYPASS"]);
         assert_eq!(ingress(drop, &packet(port::TEXT_MESSAGE), &favourite), None);
+    }
+
+    /// Review H-09 (Jenny, 2026-12-22): FAV_BYPASS wins over RDROP and
+    /// NIGN, for decoded and undecodable packets alike.
+    #[test]
+    fn a_favourite_on_the_node_lists_passes_in_both_paths() {
+        let listed = Facts {
+            from_ignored: true,
+            relay_dropped: true,
+            ..facts()
+        };
+        let favourite = Facts {
+            from_favorite: true,
+            ..listed
+        };
+        let to_favourite = Facts {
+            to_favorite: true,
+            ..listed
+        };
+        let private = |drop: u64, packet: &Opaque, facts: &Facts| {
+            check_private(
+                &Rules::drops(drop),
+                &mut RateLimiter::new(),
+                0,
+                packet,
+                facts,
+            )
+        };
+        let text = packet(port::TEXT_MESSAGE);
+        let dm = Packet { to: US, ..text };
+        let other_mesh = opaque(0x5A, BROADCAST);
+        let foreign_dm = opaque(0x5A, PEER + 1);
+        let off = 0;
+        let on = mask(&["FAV_BYPASS"]);
+        // Without FAV_BYPASS the lists drop; RDROP first in check_private,
+        // NIGN first in check_ingress, as before.
+        assert_eq!(ingress(off, &text, &favourite), Some(Reason::Ignored));
+        assert_eq!(private(off, &other_mesh, &favourite), Some(Reason::Relay));
+        // With it, a favourite sender or recipient passes both.
+        assert_eq!(ingress(on, &text, &favourite), None);
+        assert_eq!(ingress(on, &dm, &to_favourite), None);
+        assert_eq!(private(on, &other_mesh, &favourite), None);
+        assert_eq!(private(on, &foreign_dm, &to_favourite), None);
+        // RDROP alone, and NIGN alone, for a favourite.
+        for facts in [
+            Facts {
+                from_ignored: false,
+                ..favourite
+            },
+            Facts {
+                relay_dropped: false,
+                ..favourite
+            },
+        ] {
+            assert_eq!(ingress(on, &text, &facts), None);
+            assert_eq!(private(on, &other_mesh, &facts), None);
+        }
+        // A broadcast to a "favourite" recipient is not a favourite's.
+        assert_eq!(private(on, &other_mesh, &to_favourite), Some(Reason::Relay));
     }
 
     #[test]

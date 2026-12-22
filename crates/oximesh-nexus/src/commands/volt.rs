@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `VOLT`/`VOLTAGE`: voltage rules, as C++ `volt_rules` and
 //! `runVoltageAutomations`. Four slots in the vault (RAM until `SAVE`),
 //! each `<mV> <HIGH|LOW> <CMD|HIB|WAKE> [BAT|CH1..3] [command]`.

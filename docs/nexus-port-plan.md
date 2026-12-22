@@ -152,10 +152,11 @@ RX restore.
 
 ### Phase 6 — personas and hardware-specific commands (open, `WIFIOTA` done)
 
-`TIER` mutations, `SPLIT`, `JENCORE`, `JRNODE`, `LR2021_SF`, `SETFSK`/`SETFLRC`,
+`TIER` mutations, `SPLIT`, `JENCORE`, `JRNODE`, `SETFSK`/`SETFLRC`,
 `G3`/`LNA`, `VOLT`/`PMGT`/`POWER`/`ENV`/`INALM`/`ACC`, `GPIO`, `PSRAM`, `JW`.
 Every name gets registered; unsupported hardware returns a clear `not
-supported on this build` response.
+supported on this build` response. `LR2021_SF` (`MULTISF`) is left out:
+`TIER` replaced it (Jenny, 2026-12-20).
 
 ### Phase 7 — automation and security depth (open)
 

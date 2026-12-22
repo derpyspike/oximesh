@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus `TRACE`: a traceroute whose result answers the command, as C++
 //! `TraceRouteModule::startTraceRoute` with `onNexusTraceResult`.
 
@@ -28,6 +30,8 @@ const UNKNOWN_SNR: i8 = oximesh_mesh::payload::UNKNOWN_SNR;
 
 struct Job {
     target: u32,
+    /// Our traceroute request's packet id: only its answer ends the trace.
+    id: u32,
     start_ms: u32,
     request: Request,
 }
@@ -68,10 +72,11 @@ pub fn start(target: u32, pin: Option<crate::split_tx::Pin>) -> TraceStart {
     let mut packet = MeshPacket::default();
     packet.set_to(target).set_channel(0).set_want_ack(true);
     packet.payload_variant = Some(MeshPacket_::PayloadVariant::Decoded(data));
+    // Our own id, so the answer can be told from other traces' answers.
+    let id = state::next_packet_id();
+    packet.set_id(id);
     if let Some(pin) = pin {
         // Queued but not sent yet: pin it before the radio picks it up.
-        let id = state::next_packet_id();
-        packet.set_id(id);
         crate::split_tx::pin(id, pin);
     }
     if state::RADIO_COMMANDS
@@ -84,6 +89,7 @@ pub fn start(target: u32, pin: Option<crate::split_tx::Pin>) -> TraceStart {
     critical_section::with(|cs| {
         JOB.borrow(cs).borrow_mut().set(Job {
             target,
+            id,
             start_ms: now,
             request,
         });
@@ -119,13 +125,18 @@ pub fn on_packet(
         return;
     }
     let is_response = data.request_id != 0;
+    // A route that does not decode leaves the trace running: the watchdog
+    // still answers the command.
+    let Ok(mut route) = oximesh_mesh::payload::decode_route_discovery(data) else {
+        return;
+    };
     let job = critical_section::with(|cs| {
         let mut job = JOB.borrow(cs).borrow_mut();
-        // Only the target's answer ends the trace (C++ also takes any
-        // traceroute request to us meanwhile, and reports its route).
-        let answers = job
-            .as_ref()
-            .is_some_and(|running| is_response && header.from.as_u32() == running.target);
+        // Only the target's answer to our own request ends the trace, not
+        // the answer to a trace the phone app sent it meanwhile.
+        let answers = job.as_ref().is_some_and(|running| {
+            is_response && header.from.as_u32() == running.target && data.request_id == running.id
+        });
         if answers {
             job.take()
         } else {
@@ -133,9 +144,6 @@ pub fn on_packet(
         }
     });
     let Some(job) = job else {
-        return;
-    };
-    let Ok(mut route) = oximesh_mesh::payload::decode_route_discovery(data) else {
         return;
     };
     // C++ fills the unknown hops and adds our SNR before reading the route.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Platform-neutral node state and shared runtime vocabulary.
 
 #![no_std]
@@ -31,7 +33,7 @@ pub const GIT_HASH: &str = env!("OT_GIT_HASH");
 ///
 /// The Meshtastic version prefix keeps the Android app's capability parser
 /// happy; the OxiMesh suffix identifies this firmware.
-pub const FIRMWARE_VERSION: &str = concat!("2.8.2-Oxi_", env!("OT_VERSION_ID"));
+pub const FIRMWARE_VERSION: &str = concat!("2.8.3-Oxi_", env!("OT_VERSION_ID"));
 
 /// The version the MeshCore app sees: no Meshtastic prefix there.
 pub const MESHCORE_VERSION: &str = concat!("Oxi_", env!("OT_VERSION_ID"));

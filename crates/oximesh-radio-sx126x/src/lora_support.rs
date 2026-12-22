@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Thin facade over the pinned `lora-phy` crate.
 //!
 //! The rest of the firmware should import SX126x/LR11x0 driver types through

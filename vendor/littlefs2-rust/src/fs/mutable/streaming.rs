@@ -78,10 +78,6 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
                 }
                 stream.blocks.push(current.block);
             }
-            StreamingBlockMode::ExistingTail => {
-                self.cache
-                    .prog(&mut self.device, current.block, 0, &current.bytes)?;
-            }
         }
         Ok(())
     }
@@ -277,7 +273,8 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
         let FileData::Ctz { head, size } = file.data else {
             return Ok(None);
         };
-        let blocks = self.ctz_blocks_from_device(head, size)?;
+        let mut blocks = self.ctz_blocks_from_device(head, size)?;
+        let mut allocator = self.allocator.clone();
         let full_len = ctz_full_len(blocks.len(), self.fs.cfg.block_size)?;
         if full_len < size as usize {
             return Ok(None);
@@ -301,16 +298,23 @@ impl<D: BlockDevice + 'static> FilesystemMut<D> {
             if off >= self.fs.cfg.block_size {
                 None
             } else {
+                // OxiMesh: the partial tail is copied to a fresh block, as C's
+                // lfs_ctz_extend, not programmed again in place: the nRF52's
+                // NVMC allows two writes per word between erases, and a power
+                // cut must leave the old file whole (review H-19).
+                let mut bytes = self.read_block_from_device(blocks[tail_index])?;
+                bytes[off..].fill(0xff);
+                blocks.pop();
                 Some(StreamingBlock {
-                    block: blocks[tail_index],
-                    bytes: alloc::vec![0xff; self.fs.cfg.block_size],
+                    block: allocator.alloc_block()?,
+                    bytes,
                     off,
-                    mode: StreamingBlockMode::ExistingTail,
+                    mode: StreamingBlockMode::New,
                 })
             }
         };
         Ok(Some(StreamingWrite {
-            allocator: self.allocator.clone(),
+            allocator,
             blocks,
             current,
             len: size as usize,

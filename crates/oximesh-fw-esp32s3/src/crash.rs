@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Crash record that survives the reset (ESP32-S3), as nRF `crash-capture`.
 //!
 //! A panic resets the chip (C++ does the same), and after the reset the boot

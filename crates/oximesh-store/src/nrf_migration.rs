@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The nRF52 filesystem layout, and moving older layouts into it.
 //!
 //! OxiMesh uses the region C++ Nexus uses (the Adafruit InternalFS, 28 KiB
@@ -112,13 +114,25 @@ pub fn mount_recovery(region: &[u8]) -> Recovery {
     }
 }
 
+/// The files holding the node's keys and identity, written back first so a
+/// power cut during the copy loses them last (review LOW-3h).
+const KEYS_FIRST: [&str; 3] = [
+    "/prefs/config.proto",
+    "/prefs/channels.proto",
+    "/prefs/meshcore_identity.bin",
+];
+
 /// Writes migrated files into a freshly formatted filesystem, creating their
-/// directories. Every write is read back.
+/// directories: the KEYS_FIRST files first, the rest in their order. Every
+/// write is read back.
 pub fn write_files<D: BlockDevice + 'static>(
     fs: &mut FilesystemMut<D>,
     files: &[StoredFile],
 ) -> Result<(), WriteError> {
-    for file in files {
+    let keys = |file: &&StoredFile| KEYS_FIRST.contains(&file.path.as_str());
+    let first = files.iter().filter(keys);
+    let rest = files.iter().filter(|file| !keys(file));
+    for file in first.chain(rest) {
         // Create each parent directory, e.g. "/prefs" for "/prefs/x.proto".
         for (index, _) in file.path.match_indices('/').skip(1) {
             match fs.create_dir(&file.path[..index]) {
@@ -180,6 +194,27 @@ mod tests {
         let mut fs = formatted(LAYOUT);
         write_files(&mut fs, &files).unwrap();
         assert_eq!(fs.read_file("/prefs/ble_bonds.bin").unwrap(), [7; 300]);
+    }
+
+    /// Review LOW-3h: the keys are back before anything else is tried, so
+    /// a copy cut short (here: a write that fails) still has them.
+    #[test]
+    fn the_key_files_are_written_back_first() {
+        let file = |path: &str, data: &[u8]| StoredFile {
+            path: path.try_into().unwrap(),
+            data: data.to_vec(),
+        };
+        let files = [
+            file("/a.bin/nodes.proto", b"nodes"),
+            file("/prefs/channels.proto", b"psk"),
+            file("/prefs/config.proto", b"key"),
+        ];
+        let mut fs = formatted(LAYOUT);
+        // "/a.bin" is a file, so the first file in the list cannot be written.
+        fs.write_file("/a.bin", b"x").unwrap();
+        assert!(write_files(&mut fs, &files).is_err());
+        assert_eq!(fs.read_file("/prefs/config.proto").unwrap(), b"key");
+        assert_eq!(fs.read_file("/prefs/channels.proto").unwrap(), b"psk");
     }
 
     #[test]

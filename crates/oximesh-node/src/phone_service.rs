@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Transport-neutral phone API session.
 //!
 //! Serial, BLE and WiFi differ only in how bytes reach the session and how
@@ -133,11 +135,19 @@ impl PhoneSession {
                         ours.from = state::our_num();
                         state::queue_phone_packet(ours);
                     }
+                    let (id, channel) = (outgoing.id, outgoing.channel);
                     if RADIO_COMMANDS
                         .try_send(RadioCommand::SendPacket(outgoing))
                         .is_err()
                     {
-                        logln!("phone: radio command queue full");
+                        // The app was told the packet was queued: a NAK
+                        // tells it the packet never went out.
+                        logln!("phone: radio command queue full, NAK id=0x{id:08X}");
+                        state::queue_phone_nak(
+                            id,
+                            channel,
+                            oximesh_proto::meshtastic::Routing_::Error::NoInterface,
+                        );
                     }
                 }
                 self.update_presence();

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The manifest: what an update is, and who signed it.
 
 use oximesh_crypto::{xeddsa_sign, xeddsa_verify, XEDDSA_SIGNATURE_LEN};

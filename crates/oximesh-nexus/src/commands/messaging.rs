@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Sending from the console, with the C++ texts: `TEXT`, `TEXTC`, `DM`,
 //! `DMTEST`, `DM-FORWARD`/`DMF`, `SENDSTATUS`, `STATUSPS`, `SENDPOS` and
 //! `SENDNODE`/`SENDMYNODE` (`SN`, `SMN`, `SMI` with C/H/M flags).

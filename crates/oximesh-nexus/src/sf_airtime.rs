@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Air time per spreading factor (Nexus 2.8.301 `NexusSfAirtime.h`), in the
 //! same windows as the totals: channel use (RX, TX and noise) over the last
 //! 60 s in 10 s buckets, TX over the last hour in 1 min buckets. Fed with the

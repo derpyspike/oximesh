@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! LittleFS-backed `/prefs` persistence on the nRF52840 internal flash.
 //!
 //! OxiMesh uses the region and geometry of the Adafruit InternalFS that C++
@@ -41,7 +43,7 @@ const BLE_BONDS_PATH: &str = "/prefs/ble_bonds.bin";
 const OLD_NEXUS_STATE_PATH: &str = "/prefs/nexus_state.bin";
 use oximesh_store::prefs;
 
-use crate::state::{self, SaveRequest, SAVE_REQUESTS};
+use crate::state::{self, SaveRequest};
 
 macro_rules! logln {
     ($($arg:tt)*) => {
@@ -800,11 +802,13 @@ impl Storage {
         self.fs.sync().map_err(StorageError::Filesystem)
     }
 
-    /// Backs up the preference files to `/prefs_backup`.
+    /// Backs up the preference files to `/prefs_backup`, over an earlier
+    /// backup (C++ ignores the mkdir result; review H-21).
     pub fn backup_preferences(&mut self) -> Result<(), StorageError> {
-        self.fs
-            .create_dir("/prefs_backup")
-            .map_err(StorageError::Filesystem)?;
+        match self.fs.create_dir("/prefs_backup") {
+            Ok(()) | Err(LfsError::AlreadyExists) => {}
+            Err(error) => return Err(StorageError::Filesystem(error)),
+        }
         for path in backup_files() {
             if let Ok(data) = self.fs.read_file(path) {
                 let name = path.trim_start_matches("/prefs/");
@@ -815,14 +819,21 @@ impl Storage {
         self.fs.sync().map_err(StorageError::Filesystem)
     }
 
-    /// Restores the preference files from `/prefs_backup`.
+    /// Restores the preference files from `/prefs_backup`. Without any
+    /// backed-up file it fails, so BLOAD answers "Backup not found" and
+    /// does not reboot (C++; review H-21).
     pub fn restore_preferences(&mut self) -> Result<(), StorageError> {
+        let mut restored = false;
         for path in backup_files() {
             let name = path.trim_start_matches("/prefs/");
             let source = alloc::format!("/prefs_backup/{name}");
             if let Ok(data) = self.fs.read_file(&source) {
                 write_verified(&mut self.fs, path, &data)?;
+                restored = true;
             }
+        }
+        if !restored {
+            return Err(StorageError::Filesystem(LfsError::NotFound));
         }
         self.fs.sync().map_err(StorageError::Filesystem)
     }
@@ -1048,7 +1059,7 @@ pub async fn storage_task(mut storage: Storage) {
     state::note_storage_usage(&mut storage.files());
     loop {
         oximesh_node::breadcrumb::mark(oximesh_node::breadcrumb::Spot::StorageDone);
-        let request = SAVE_REQUESTS.receive().await;
+        let request = state::next_save().await;
         oximesh_node::breadcrumb::mark(oximesh_node::breadcrumb::Spot::StorageSave);
         let started = embassy_time::Instant::now();
         let result = match request {
@@ -1138,7 +1149,7 @@ pub async fn storage_task(mut storage: Storage) {
                 state::run_xmodem(&mut storage.files());
                 Ok(())
             }
-            #[cfg(any(feature = "ble", feature = "ble-s140"))]
+            #[cfg(feature = "ble-s140")]
             SaveRequest::BleBonds => storage.save_ble_bonds(&state::ble_bonds()),
             SaveRequest::OxiBackup => write_oxi_backup(),
         };

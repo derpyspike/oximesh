@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Serialised `/prefs` writer.
 
-use crate::state::{self, SaveRequest, SAVE_REQUESTS};
+use crate::state::{self, SaveRequest};
 use crate::storage::{Storage, StorageError};
 
 /// Owns the mounted filesystem and applies save requests from the phone/admin
@@ -14,7 +16,7 @@ pub async fn run(mut storage: Storage) {
     oximesh_node::mc_companion::load(&mut storage.files());
     state::note_storage_usage(&mut storage.files());
     loop {
-        let request = SAVE_REQUESTS.receive().await;
+        let request = state::next_save().await;
         // The update engine gives its heap back for the save.
         #[cfg(feature = "radio-ota")]
         oximesh_node::ota_update::make_room().await;

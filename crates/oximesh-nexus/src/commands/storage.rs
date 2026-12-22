@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Vault and filesystem commands.
 
 use core::fmt::Write as _;
@@ -13,7 +15,7 @@ use crate::response::{Deferred, Response};
 /// `SAVE`.
 pub const SAVE: CommandSpec = CommandSpec {
     names: &["SAVE"],
-    usage: "SAVE",
+    usage: help_text!("SAVE"),
     summary: help_text!("Write /nexus.bin and verify it"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -34,7 +36,7 @@ fn save(
 /// `BD`.
 pub const BD: CommandSpec = CommandSpec {
     names: &["BD"],
-    usage: "BD [GET|SET <1..300>]",
+    usage: help_text!("BD [GET|SET <1..300>]"),
     summary: help_text!("Longest random delay for replies to broadcast commands"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -88,7 +90,9 @@ fn bd(
 /// `FREEZE`.
 pub const FREEZE: CommandSpec = CommandSpec {
     names: &["FREEZE"],
-    usage: "FREEZE [ON|OFF|STATUS|NODEFREEZE|WARMFREEZE|DEVICEFREEZE|CONFIGFREEZE|MC|HS [ON|OFF]]",
+    usage: help_text!(
+        "FREEZE [ON|OFF|STATUS|NODEFREEZE|WARMFREEZE|DEVICEFREEZE|CONFIGFREEZE|MC|HS [ON|OFF]]"
+    ),
     summary: help_text!("Stop writing /prefs files (read-only node); SAVE persists it"),
     category: Category::Storage,
     scope: Scope::Any,
@@ -98,7 +102,7 @@ pub const FREEZE: CommandSpec = CommandSpec {
 /// `DBFLUSH`.
 pub const DBFLUSH: CommandSpec = CommandSpec {
     names: &["DBFLUSH"],
-    usage: "DBFLUSH",
+    usage: help_text!("DBFLUSH"),
     summary: help_text!("Save the node database now, even while frozen"),
     category: Category::Storage,
     scope: Scope::Any,

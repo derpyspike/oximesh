@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Decoding and encoding of the C++ firmware's on-flash protobuf files.
 //!
 //! The C++ firmware stores its state in six protobuf files under `/prefs`.

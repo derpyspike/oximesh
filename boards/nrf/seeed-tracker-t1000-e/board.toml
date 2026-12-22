@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 # Seeed SenseCAP T1000-E: nRF52840 + LR1110 (TCXO 1.6 V, DIO5-8 RF switch)
 # + AG3335 GPS + buzzer, no screen.
 #

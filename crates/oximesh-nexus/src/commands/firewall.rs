@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `FIREWALL` / `FW` status and the output drops (`OUTDROP`, `UNOUTDROP`,
 //! `OUTDROPS`, `HEXOUTDROPS`, `SETHEXOUT`), with C++ Nexus texts.
 
@@ -15,7 +17,7 @@ use crate::response::Response;
 /// `FIREWALL` / `FW`.
 pub const FIREWALL: CommandSpec = CommandSpec {
     names: &["FIREWALL", "FW"],
-    usage: "FIREWALL [DROPS|OUTDROPS|INVALIDS]",
+    usage: help_text!("FIREWALL [DROPS|OUTDROPS|INVALIDS]"),
     summary: help_text!("Firewall status, or one section such as FW OUTDROPS"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -25,7 +27,7 @@ pub const FIREWALL: CommandSpec = CommandSpec {
 /// `OUTDROP`.
 pub const OUTDROP: CommandSpec = CommandSpec {
     names: &["OUTDROP"],
-    usage: "OUTDROP <NI|PO|TL|TR|AD|RO>",
+    usage: help_text!("OUTDROP <NI|PO|TL|TR|AD|RO>"),
     summary: help_text!("Stop sending our own packets of a kind"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -35,7 +37,7 @@ pub const OUTDROP: CommandSpec = CommandSpec {
 /// `UNOUTDROP`.
 pub const UNOUTDROP: CommandSpec = CommandSpec {
     names: &["UNOUTDROP"],
-    usage: "UNOUTDROP <NI|PO|TL|TR|AD|RO>",
+    usage: help_text!("UNOUTDROP <NI|PO|TL|TR|AD|RO>"),
     summary: help_text!("Send our own packets of a kind again"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -45,7 +47,7 @@ pub const UNOUTDROP: CommandSpec = CommandSpec {
 /// `OUTDROPS`.
 pub const OUTDROPS: CommandSpec = CommandSpec {
     names: &["OUTDROPS"],
-    usage: "OUTDROPS",
+    usage: help_text!("OUTDROPS"),
     summary: help_text!("List the active output drops"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -55,7 +57,7 @@ pub const OUTDROPS: CommandSpec = CommandSpec {
 /// `HEXOUTDROPS`.
 pub const HEXOUTDROPS: CommandSpec = CommandSpec {
     names: &["HEXOUTDROPS"],
-    usage: "HEXOUTDROPS",
+    usage: help_text!("HEXOUTDROPS"),
     summary: help_text!("Show the output drop mask as hex"),
     category: Category::Firewall,
     scope: Scope::Any,
@@ -65,7 +67,7 @@ pub const HEXOUTDROPS: CommandSpec = CommandSpec {
 /// `SETHEXOUT`.
 pub const SETHEXOUT: CommandSpec = CommandSpec {
     names: &["SETHEXOUT"],
-    usage: "SETHEXOUT <hex>",
+    usage: help_text!("SETHEXOUT <hex>"),
     summary: help_text!("Set the whole output drop mask from hex"),
     category: Category::Firewall,
     scope: Scope::Any,

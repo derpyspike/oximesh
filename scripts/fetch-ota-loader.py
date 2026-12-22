@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 """Fetch the pinned Meshtastic unified OTA loader for the Heltec V3.
 
 The OTA loader lives in app1. The release asset is pinned by version and

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! MeshCore remote admin of this node: people log in with the admin or the
 //! guest password from the MeshCore app (or `meshcore-cli`), as on an
 //! upstream or ZephCore repeater, and get its status, telemetry,
@@ -6,7 +8,8 @@
 //! Not in C++ Nexus; designed with Jenny (2026-12-12):
 //!
 //! - Two passwords, each with its enable bit, both off until set
-//!   (`JC ADMIN`, `JC GUEST`); saved in their own file at once.
+//!   (`JC ADMIN`, `JC GUEST`), and upstream v1.19's read-only one, on while
+//!   it is set (`JC READONLY`); saved in their own file at once.
 //! - Logins are answered whenever a bit is on, whatever the role.
 //! - The clients live in RAM: nothing is written on a login.
 //! - The command line takes upstream's repeater commands, and any Nexus
@@ -38,6 +41,7 @@ const REPLY_MAX: usize = 4 * MAX_TEXT;
 /// What a setting kept in the Nexus vault answers: it is the live value,
 /// and `SAVE` (a Nexus command, so it works from here) writes it.
 const UNTIL_REBOOT: &str = " - until reboot (SAVE keeps it)";
+const PASSWORDS_CLASH: &str = "Error, the passwords must differ";
 const TIER_READ_ONLY: &str = "ERR: read only with TIER (use Nexus commands)";
 
 type Text = String<REPLY_MAX>;
@@ -84,6 +88,7 @@ static LIVE: Mutex<RefCell<Live>> = Mutex::new(RefCell::new(Live {
         guest_enabled: false,
         admin_password: String::new(),
         guest_password: String::new(),
+        ro_password: String::new(),
     },
 }));
 
@@ -141,18 +146,36 @@ fn store_access(access: Access) {
     state::request_save(state::SaveRequest::JenCoreAdmin);
 }
 
+/// The command line's password changes: `access` with one of them changed,
+/// saved unless two are now the same (upstream v1.19).
+fn change_password(change: impl FnOnce(&mut Access)) -> bool {
+    let mut access = access();
+    change(&mut access);
+    let differ = access.passwords_differ();
+    if differ {
+        store_access(access);
+    }
+    differ
+}
+
+/// A command line our app sent another node (timestamp, flags, text). If
+/// that node is an admin here, the line must not run on us when somebody
+/// sends it back.
+pub fn note_sent(plain: &[u8]) {
+    with_existing(|session, _| session.server.note_sent(plain));
+}
+
 /// Boot: the saved passwords and enable bits.
 pub fn load(files: &mut dyn Files) {
     let mut file = [0u8; admin::FILE_LEN];
-    match files.read(ACCESS_FILE, &mut file) {
-        Some(admin::FILE_LEN) => match Access::decode(&file) {
-            Some(access) => {
-                critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().access = access);
-            }
-            None => state::log(format_args!("jencore: {ACCESS_FILE} rejected")),
-        },
-        Some(_) => state::log(format_args!("jencore: {ACCESS_FILE} invalid size")),
-        None => {}
+    let Some(len) = files.read(ACCESS_FILE, &mut file) else {
+        return;
+    };
+    match file.get(..len).and_then(Access::decode) {
+        Some(access) => {
+            critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().access = access);
+        }
+        None => state::log(format_args!("jencore: {ACCESS_FILE} rejected")),
     }
 }
 
@@ -202,11 +225,18 @@ pub fn handle_frame(frame: &[u8], info: &FrameInfo, snr: f32, rssi: i32) -> bool
     // The key exchange of a login runs before the lock, not in it.
     let anon_secret = admin::anon_secret(&private, &our_key, frame, info);
     let now_s = uptime_s();
-    let incoming = with_session(|session, access| {
-        session
-            .server
-            .receive(anon_secret.as_ref(), &our_key, access, frame, info, now_s)
+    let (incoming, limited) = with_session(|session, access| {
+        let incoming =
+            session
+                .server
+                .receive(anon_secret.as_ref(), &our_key, access, frame, info, now_s);
+        (incoming, session.server.logins.take_tripped())
     });
+    if limited {
+        state::log(format_args!(
+            "jencore admin: 4 wrong passwords, logins ignored for up to 180 s"
+        ));
+    }
     let Some(incoming) = incoming else {
         return false;
     };
@@ -509,12 +539,10 @@ fn run(command: Command) {
         }
         _ => ("", line),
     };
-    // A password never goes to the log.
-    if line.starts_with("password") || line.starts_with("set guest.password") {
-        state::log(format_args!("jencore admin: CLI (a password change)"));
-    } else {
-        state::log(format_args!("jencore admin: CLI {line}"));
-    }
+    // A password, PSK or key never goes to the log.
+    let (shown, cut) = crate::nexus::loggable(line);
+    let more = if cut { " ..." } else { "" };
+    state::log(format_args!("jencore admin: CLI {shown}{more}"));
     let mut reply = Reply {
         key: command.key,
         prefix: String::try_from(prefix).unwrap_or_default(),
@@ -675,10 +703,12 @@ fn write_clock(out: &mut Text, epoch: u32) {
 
 /// Upstream's `clock sync` and `time`: the clock only goes forward.
 fn set_clock(epoch: u32, out: &mut Text) -> bool {
-    if state::epoch_now().is_some_and(|now| epoch <= now) {
+    // 0 is `time <not a number>`: a clockless node was set to 1970 (review
+    // H-17c); upstream's clock starts at 15 May 2024, so it refuses 0 too.
+    if epoch == 0 || state::epoch_now().is_some_and(|now| epoch <= now) {
         return false;
     }
-    state::set_epoch_seconds(epoch);
+    state::set_wall_clock(state::ClockQuality::Ntp, epoch, true);
     push(out, "OK - clock set: ");
     write_clock(out, epoch);
     true
@@ -776,10 +806,11 @@ fn upstream_cli(line: &str, command: &Command, out: &mut Text) -> bool {
     } else if let Some(new) = line.strip_prefix("password ") {
         match admin::password(new).filter(|new| !new.is_empty()) {
             Some(new) => {
-                let mut access = access();
-                access.admin_password = new;
-                let _ = write!(out, "password now: {}", access.admin_password);
-                store_access(access);
+                if change_password(|access| access.admin_password = new.clone()) {
+                    let _ = write!(out, "password now: {new}");
+                } else {
+                    push(out, PASSWORDS_CLASH);
+                }
             }
             None => push(out, "Error, 1 to 15 characters"),
         }
@@ -892,6 +923,7 @@ fn get_text(name: &str, relay: bool, out: &mut Text) -> bool {
         "name" => push(out, &crate::jencore::advert_name()),
         "repeat" => push(out, if relay { "on" } else { "off" }),
         "guest.password" => push(out, &access().guest_password),
+        "ro.password" => push(out, &access().ro_password),
         "public.key" => {
             for byte in identity().map_or([0; 32], |(_, key)| key) {
                 let _ = write!(out, "{byte:02x}");
@@ -1003,12 +1035,20 @@ fn set(setting: &str, out: &mut Text) -> bool {
 /// radio ones (the node's LoRa config; refused with TIER).
 fn set_saved(name: &str, value: &str, out: &mut Text) -> bool {
     let reply = match name {
-        "guest.password" => match admin::password(value) {
+        "guest.password" | "ro.password" => match admin::password(value) {
             Some(new) => {
-                let mut access = access();
-                access.guest_password = new;
-                store_access(access);
-                "OK"
+                let changed = change_password(|access| {
+                    if name == "ro.password" {
+                        access.ro_password = new;
+                    } else {
+                        access.guest_password = new;
+                    }
+                });
+                if changed {
+                    "OK"
+                } else {
+                    PASSWORDS_CLASH
+                }
             }
             None => "Error, at most 15 characters",
         },
@@ -1097,6 +1137,7 @@ mod tests {
             let len = client
                 .anon_datagram(
                     &ours.public_key,
+                    &client.make_secret(&ours.public_key).unwrap(),
                     &plain[..4 + password.len()],
                     None,
                     0,
@@ -1115,6 +1156,7 @@ mod tests {
             guest_enabled: true,
             admin_password: admin::password("secreto").unwrap(),
             guest_password: String::new(),
+            ro_password: String::new(),
         });
         assert!(login(&client, 11, "secreto"));
         assert_eq!(clients(), 1);
@@ -1241,10 +1283,21 @@ mod tests {
         );
         assert_eq!(
             cli(&mut client, "nexus JC ADMIN"),
-            ["OM JENCORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | 1 client(s)"]
+            ["OM JENCORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | READONLY (password none) | 1 client(s)"]
         );
         assert_eq!(cli(&mut client, "frobnicate"), ["Unknown command"]);
         assert_eq!(cli(&mut client, "get frobnicate"), ["Unknown command"]);
+        assert_eq!(cli(&mut client, "set ro.password mirar"), ["OK"]);
+        assert_eq!(cli(&mut client, "get ro.password"), ["> mirar"]);
+        for clash in [
+            "password mirar",
+            "set guest.password mirar",
+            "set ro.password hola",
+        ] {
+            assert_eq!(cli(&mut client, clash), [PASSWORDS_CLASH]);
+        }
+        assert_eq!(cli(&mut client, "set ro.password "), ["OK"]);
+        assert!(access().ro_password.is_empty());
         // A long report comes as several messages, at most four.
         let lora = cli(&mut client, "LRS");
         assert!(lora[0].starts_with("OM LORA Status:"), "{}", lora[0]);
@@ -1270,6 +1323,40 @@ mod tests {
         body[1..].copy_from_slice(b"reboot");
         let (taken, _) = request(&mut visitor, 0x02, &body);
         assert!(!taken);
+
+        // From the radio: a frame whose header says it has no CRC is
+        // dropped, the same frame with one is a login.
+        let late = Identity::from_seed(&[110; 32]).unwrap();
+        let mut newcomer = Companion::new();
+        newcomer.set_identity(late.private_key(), late.public_key);
+        let mut out = [0u8; repeater::MAX_FRAME_LEN];
+        let len = newcomer
+            .anon_datagram(
+                &ours.public_key,
+                &newcomer.make_secret(&ours.public_key).unwrap(),
+                b"\x07\0\0\0hola",
+                None,
+                0,
+                &mut out,
+            )
+            .unwrap();
+        for no_crc in [true, false] {
+            let heard = crate::nexus::jctrace::Heard {
+                snr: 5.0,
+                rssi: -70,
+                frequency_error: 0.0,
+                coding_rate: Some(1),
+                no_crc,
+            };
+            let known = clients();
+            assert!(crate::jencore::handle_frame(
+                &out[..len],
+                &heard,
+                50,
+                || false
+            ));
+            assert_eq!(clients(), known + u8::from(!no_crc));
+        }
 
         // `JC ADMIN OFF` (any change from Nexus) logs everybody out.
         set_access(Access::default());

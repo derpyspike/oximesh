@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The resolved channel table.
 //!
 //! `/prefs/channels.proto` stores up to eight channel slots. This type turns
@@ -54,6 +56,52 @@ pub struct ChannelTable {
     primary: Option<usize>,
 }
 
+/// Puts a channel file in C++ order: all [`MAX_CHANNELS`] slots, slot `i` at
+/// position `i` with `index == i`, unused slots disabled (C++
+/// `Channels::initDefaults` + `fixupChannel`). A channel whose index is out of
+/// range keeps its position, as [`ChannelTable::from_file`] reads it; a second
+/// channel for a taken slot is dropped. Code that walks the list can then use
+/// the position as the channel index.
+// In place, without a second list of channels: a Channel is large, and the
+// copies cost flash on the nRF (2026-12-20).
+pub fn normalize(file: &mut ChannelFile) {
+    // Each channel to its slot; a second one for a taken slot goes.
+    let mut taken = 0u32;
+    let mut position = 0;
+    file.channels.retain_mut(|channel| {
+        let index = if (0..MAX_CHANNELS as i8).contains(&channel.index) {
+            channel.index as usize
+        } else {
+            position
+        };
+        position += 1;
+        if index >= MAX_CHANNELS || taken & (1 << index) != 0 {
+            return false;
+        }
+        taken |= 1 << index;
+        channel.index = index as i8;
+        true
+    });
+    // The free slots, disabled.
+    for index in 0..MAX_CHANNELS {
+        if taken & (1 << index) == 0 {
+            let channel = oximesh_proto::meshtastic::Channel {
+                index: index as i8,
+                role: Channel_::Role::Disabled,
+                ..Default::default()
+            };
+            let _ = file.channels.push(channel);
+        }
+    }
+    // The indexes are now 0..8 once each: swap each channel to its place.
+    for place in 0..file.channels.len() {
+        while file.channels[place].index as usize != place {
+            let index = file.channels[place].index as usize;
+            file.channels.swap(place, index);
+        }
+    }
+}
+
 impl ChannelTable {
     /// Resolves a decoded `/prefs/channels.proto` file. `unnamed` is the
     /// name a channel without one goes by (C++ `Channels::getName`: the
@@ -100,7 +148,9 @@ impl ChannelTable {
                 // Resolved after the primary is known.
                 ChannelKey::None
             } else {
-                expand_psk(psk).map_err(ChannelTableError::Crypto)?
+                expand_psk(psk)
+                    .map_err(ChannelTableError::Crypto)?
+                    .with_aead(settings.use_aead)
             };
 
             let hash = if empty_secondary {
@@ -156,7 +206,10 @@ impl ChannelTable {
             let entry = self.slots[index]
                 .as_mut()
                 .ok_or(ChannelTableError::MissingPrimaryForSecondary)?;
-            entry.key = primary_key.clone();
+            // The primary's key bytes, on this channel's own AEAD setting
+            // (C++ `getKey` borrows the key, `isAEADEnabled` reads the
+            // channel's flag).
+            entry.key = primary_key.clone().with_aead(entry.settings.use_aead);
             // C++ `getName`: an empty name is the preset's, here too
             // (review CR-07).
             let name = match entry.settings.name.as_str() {
@@ -210,6 +263,29 @@ mod tests {
     use super::{ChannelTable, ChannelTableError};
     use crate::channel::{channel_hash, expand_psk};
 
+    #[test]
+    fn normalize_puts_every_channel_at_its_index() {
+        // A fresh node given channel 3 first, then channel 1.
+        let mut file = ChannelFile::default();
+        for channel in [
+            channel(0, "", &[1], Channel_::Role::Primary),
+            channel(3, "three", &[1], Channel_::Role::Secondary),
+            channel(1, "one", &[1], Channel_::Role::Secondary),
+        ] {
+            file.channels.push(channel).unwrap();
+        }
+        super::normalize(&mut file);
+        assert_eq!(file.channels.len(), 8);
+        for (position, channel) in file.channels.iter().enumerate() {
+            assert_eq!(channel.index as usize, position);
+        }
+        assert_eq!(file.channels[1].settings().unwrap().name.as_str(), "one");
+        assert_eq!(file.channels[3].settings().unwrap().name.as_str(), "three");
+        assert_eq!(file.channels[2].role, Channel_::Role::Disabled);
+        // The table reads the same channels before and after.
+        assert!(ChannelTable::from_file(&file, "LongFast").is_ok());
+    }
+
     fn channel(index: i8, name: &str, psk: &[u8], role: Channel_::Role) -> Channel {
         let mut settings = ChannelSettings::default();
         settings
@@ -252,7 +328,9 @@ mod tests {
         );
 
         let explicit_entry = table.get(2).unwrap();
-        assert!(matches!(explicit_entry.key, ChannelKey::Aes128(_)));
+        // use_aead: the same AES-128 key, sealed with AES-CCM.
+        assert!(matches!(explicit_entry.key, ChannelKey::Aes128Ccm(_)));
+        assert!(!borrowed_entry.key.is_aead());
         assert_eq!(
             explicit_entry.hash,
             channel_hash("Third", &[2], true).unwrap()

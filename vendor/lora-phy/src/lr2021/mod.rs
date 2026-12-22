@@ -50,8 +50,8 @@ use embedded_hal_async::spi::{Operation, SpiDevice};
 
 use radio_kind_params::*;
 pub use radio_kind_params::{
-    irq, rf_switch, PaTable, PaTableEntry, RfSwitchDio, TcxoVoltage, Version, DEFAULT_PA_TABLE_HF, DEFAULT_PA_TABLE_LF,
-    EXPECTED_VERSION, PA_TABLE_LEN, PA_TABLE_LF_DATASHEET_915,
+    DEFAULT_PA_TABLE_HF, DEFAULT_PA_TABLE_LF, EXPECTED_VERSION, PA_TABLE_LEN, PA_TABLE_LF_DATASHEET_915, PaTable,
+    PaTableEntry, RfSwitchDio, TcxoVoltage, Version, irq, rf_switch,
 };
 
 use crate::mod_params::*;
@@ -155,6 +155,7 @@ pub struct Lr2021<SPI, IV> {
     main_sync: u8,
     /// Header coding rate of the last GetLoraPacketStatus
     rx_coding_rate: u8,
+    rx_no_crc: bool,
     /// Frequency error in Hz of the last GetLoraPacketStatus
     rx_freq_offset_hz: i32,
     /// FLRC while set: modulation and packet parameters program FLRC
@@ -170,6 +171,10 @@ pub struct Lr2021<SPI, IV> {
     tcxo_ready: bool,
     /// Settings the chip holds, so the same write again is skipped
     written: Written,
+    /// Bytes of the frame coming in already read out of the RX FIFO
+    rx_have: u16,
+    /// The RX FIFO threshold fired: read the frame out as it arrives
+    rx_streaming: bool,
 }
 
 /// Settings written to the chip since the last reset, sleep, TCXO setup or
@@ -191,6 +196,8 @@ struct Written {
     irq_mask: Option<u32>,
     /// The last SetPaConfig and SetTxParams
     pa: Option<([u8; 3], [u8; 2])>,
+    /// ConfigFifoIrq for FLRC receive is set
+    fifo_irq: bool,
 }
 
 impl<SPI, IV> Lr2021<SPI, IV>
@@ -208,6 +215,8 @@ where
             calibrated_hz: None,
             frequency_hz: None,
             written: Written::default(),
+            rx_have: 0,
+            rx_streaming: false,
             sides: [SideDetector::default(); 3],
             side_count: 0,
             main_sf: 0,
@@ -215,6 +224,7 @@ where
             rx_detector: 0,
             main_sync: 0,
             rx_coding_rate: 0,
+            rx_no_crc: false,
             rx_freq_offset_hz: 0,
             flrc: None,
             adsb: false,
@@ -334,6 +344,19 @@ where
         self.iv.wait_on_busy().await?;
         let irq = u32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
         Ok((buf[0], buf[1], irq))
+    }
+
+    /// ReadRxFifo: one transaction without status bytes
+    /// (LR2021_cmds_chip_control.cpp:11-17)
+    async fn read_rx_fifo(&mut self, into: &mut [u8]) -> Result<(), RadioError> {
+        if into.is_empty() {
+            return Ok(());
+        }
+        self.iv.wait_on_busy().await?;
+        let op = OpCode::ReadRxFifo.bytes();
+        let mut ops = [Operation::Write(&op), Operation::Read(into)];
+        self.spi.transaction(&mut ops).await.map_err(|_| RadioError::SPI)?;
+        self.iv.wait_on_busy().await
     }
 
     /// Status of the command just run, as RadioLib's paranoid SPI check
@@ -481,6 +504,9 @@ where
             if errors & SRC_SATURATION_CALIB_ERR == 0 {
                 break;
             }
+            // RadioLib waits a little before the next attempt, so a strong
+            // signal on air can pass (review M-17.7).
+            self.iv.delay_ms(CAL_RETRY_DELAY_MS).await;
         }
         result
     }
@@ -686,7 +712,7 @@ where
         &self,
         preamble_length: u16,
         implicit_header: bool,
-        payload_length: u8,
+        payload_length: u16,
         crc_on: bool,
         iq_inverted: bool,
         _modulation_params: &ModulationParams,
@@ -759,10 +785,17 @@ where
         _is_tx_prep: bool,
     ) -> Result<(), RadioError> {
         let high_freq = mdltn_params.map_or(self.high_freq, |m| m.frequency_in_hz > LF_CUTOFF_HZ);
+        let frequency_hz = mdltn_params.map(|m| m.frequency_in_hz).or(self.frequency_hz);
+        // A board's own LF table is calibrated for 500..=1000 MHz; at 433
+        // MHz RadioLib's default applies (C++ isLr20x0CustomLfPaBand;
+        // review H-23).
+        let custom_lf_band = frequency_hz.map_or(true, |hz| (500_000_000..=1_000_000_000).contains(&hz));
         let table = if high_freq {
             self.config.pa_table_hf.unwrap_or(&DEFAULT_PA_TABLE_HF)
-        } else {
+        } else if custom_lf_band {
             self.config.pa_table_lf.unwrap_or(&DEFAULT_PA_TABLE_LF)
+        } else {
+            &DEFAULT_PA_TABLE_LF
         };
         let (pa_config, tx_params) = pa_params(output_power, high_freq, table);
         if self.written.pa == Some((pa_config, tx_params)) {
@@ -814,7 +847,7 @@ where
         let params = lora_packet_params(
             pkt_params.preamble_length,
             pkt_params.implicit_header,
-            pkt_params.payload_length,
+            pkt_params.short_payload_length()?,
             pkt_params.crc_on,
             pkt_params.iq_inverted,
         );
@@ -853,8 +886,67 @@ where
     async fn set_payload(&mut self, payload: &[u8]) -> Result<(), RadioError> {
         // The FIFO appends, so drop anything an aborted TX left behind
         self.command(OpCode::ClearTxFifo, &[]).await?;
-        self.execute_command_with_payload(&OpCode::WriteTxFifo.bytes(), payload)
+        // What fits; feed_tx sends the rest of a longer frame while it goes out
+        let first = &payload[..payload.len().min(FIFO_LEN)];
+        self.execute_command_with_payload(&OpCode::WriteTxFifo.bytes(), first)
             .await
+    }
+
+    async fn feed_tx(&mut self, payload: &[u8]) -> Result<(), RadioError> {
+        // FIFO streaming (datasheet 5.3.2): top the FIFO up as it empties.
+        // Writes wait for room of a quarter FIFO (or the end) so the SPI
+        // isn't kept busy byte by byte.
+        let mut rest = payload.get(FIFO_LEN..).unwrap_or(&[]);
+        let mut polls = 0;
+        while !rest.is_empty() {
+            polls += 1;
+            if polls > FIFO_POLLS {
+                return Err(RadioError::TransmitTimeout);
+            }
+            let mut level = [0u8; 2];
+            self.read(&OpCode::GetTxFifoLevel.bytes(), &mut level).await?;
+            let room = FIFO_LEN.saturating_sub(usize::from(u16::from_be_bytes(level)));
+            if room < rest.len().min(FIFO_LEN / 4) {
+                continue;
+            }
+            let (now, later) = rest.split_at(room.min(rest.len()));
+            self.execute_command_with_payload(&OpCode::WriteTxFifo.bytes(), now)
+                .await?;
+            rest = later;
+        }
+        Ok(())
+    }
+
+    async fn drain_rx(&mut self, receiving_buffer: &mut [u8]) -> Result<(), RadioError> {
+        // FIFO streaming (datasheet 5.3.1): the threshold fired, so read the
+        // frame out as it comes in, until it ends (RxDone, CRC error or
+        // timeout; get_rx_payload reads the rest then).
+        if !self.rx_streaming {
+            return Ok(());
+        }
+        self.rx_streaming = false;
+        // So the threshold fires again for the next frame
+        self.command(OpCode::ClearFifoIrqFlags, &[0xFF, 0x00]).await?;
+        for _ in 0..FIFO_POLLS {
+            let (_, _, flags) = self.read_status().await?;
+            let mut level = [0u8; 2];
+            self.read(&OpCode::GetRxFifoLevel.bytes(), &mut level).await?;
+            let level = usize::from(u16::from_be_bytes(level));
+            let have = usize::from(self.rx_have);
+            if level > 0 && flags & irq::RX_DONE == 0 {
+                let Some(into) = receiving_buffer.get_mut(have..have + level) else {
+                    self.rx_have = 0;
+                    self.command(OpCode::ClearRxFifo, &[]).await?;
+                    return Err(RadioError::PayloadSizeMismatch(have + level, receiving_buffer.len()));
+                };
+                self.read_rx_fifo(into).await?;
+                self.rx_have += level as u16;
+            }
+            if flags & (irq::RX_DONE | irq::CRC_ERROR | irq::TIMEOUT) != 0 {
+                break;
+            }
+        }
+        Ok(())
     }
 
     async fn do_tx(&mut self) -> Result<(), RadioError> {
@@ -885,6 +977,8 @@ where
         // A frame left in the FIFO would be read as the start of the next one
         // (Nexus LR20x0Interface.cpp:1000-1004)
         self.command(OpCode::ClearRxFifo, &[]).await?;
+        self.rx_have = 0;
+        self.rx_streaming = false;
         // Nexus applyReceiveConfig (LR20x0Interface.cpp:976-1043) on every
         // RX arm, after the modulation params: the main detector's sync word
         // first ("keep RX on the main word every arm"), then the side
@@ -924,7 +1018,7 @@ where
         };
         // Checked before the chip changes modem
         let modulation = flrc_modulation_params(&params)?;
-        let packet = flrc_packet_params(params.preamble_bits, u8::MAX)?;
+        let packet = flrc_packet_params(params.preamble_bits, crate::mod_params::MAX_PAYLOAD_LENGTH as u16)?;
         // RadioLib beginFLRC (LR2021.cpp:203-243) after its reset: packet
         // type, modulation (bit rate, coding rate, shaping), packet
         // parameters (preamble, sync word length, variable length, 2-byte
@@ -1011,6 +1105,13 @@ where
             spreading_factor_value(mdltn_params.spreading_factor),
             mdltn_params.bandwidth.hz() / 1000,
         )?;
+        // Only SetLoraModulationParams turns side detectors off on the chip:
+        // with the table emptied, the next arm must write it even when the
+        // params match the cache (C++ configureSideDetectors num == 0;
+        // review H-22).
+        if sides.is_empty() && self.side_count != 0 {
+            self.written.modulation = None;
+        }
         self.sides[..sides.len()].copy_from_slice(sides);
         self.side_count = sides.len();
         Ok(true)
@@ -1020,11 +1121,15 @@ where
         self.rx_detector
     }
 
+    fn rx_no_crc(&self) -> bool {
+        self.rx_no_crc
+    }
+
     async fn get_rx_payload(
         &mut self,
         rx_pkt_params: &PacketParams,
         receiving_buffer: &mut [u8],
-    ) -> Result<u8, RadioError> {
+    ) -> Result<u16, RadioError> {
         // RadioLib getPacketLength/readData (LR2021.cpp:480-493, 566-616)
         let len = if rx_pkt_params.implicit_header {
             rx_pkt_params.payload_length as usize
@@ -1033,21 +1138,19 @@ where
             self.read(&OpCode::GetRxPktLength.bytes(), &mut buf).await?;
             u16::from_be_bytes(buf) as usize
         };
-        if len > receiving_buffer.len() || len > u8::MAX as usize {
+        // drain_rx may have read the start already
+        let have = usize::from(core::mem::take(&mut self.rx_have));
+        let streamed = core::mem::take(&mut self.rx_streaming) || have > 0;
+        if len > receiving_buffer.len() || len < have {
             self.command(OpCode::ClearRxFifo, &[]).await?;
             return Err(RadioError::PayloadSizeMismatch(len, receiving_buffer.len()));
         }
-
-        // ReadRxFifo is one transaction without status bytes
-        // (LR2021_cmds_chip_control.cpp:11-17)
-        self.iv.wait_on_busy().await?;
-        let op = OpCode::ReadRxFifo.bytes();
-        let mut ops = [Operation::Write(&op), Operation::Read(&mut receiving_buffer[..len])];
-        self.spi.transaction(&mut ops).await.map_err(|_| RadioError::SPI)?;
-        self.iv.wait_on_busy().await?;
-
+        self.read_rx_fifo(&mut receiving_buffer[have..len]).await?;
         self.command(OpCode::ClearRxFifo, &[]).await?;
-        Ok(len as u8)
+        if streamed {
+            self.command(OpCode::ClearFifoIrqFlags, &[0xFF, 0x00]).await?;
+        }
+        Ok(len as u16)
     }
 
     async fn get_rx_packet_status(&mut self) -> Result<PacketStatus, RadioError> {
@@ -1083,6 +1186,7 @@ where
         let rssi_raw = ((buf[3] as i16) << 1) | ((buf[5] as i16 & 0x02) >> 1);
         self.rx_detector = packet_detector(buf[5]);
         self.rx_coding_rate = buf[0] & 0x0F;
+        self.rx_no_crc = buf[0] & 0x10 == 0;
         self.rx_freq_offset_hz = packet_freq_offset([buf[6], buf[7], buf[8]]);
         Ok(PacketStatus {
             rssi: Rssi::from_quarter_dbm(-2 * rssi_raw),
@@ -1144,6 +1248,13 @@ where
             Some(RadioMode::ChannelActivityDetection) => irq::CAD,
             _ => 0,
         };
+        if mask == irq::FLRC_RX && !self.written.fifo_irq {
+            // RxFifo on FifoHigh at RX_FIFO_THRESHOLD; nothing for TX
+            // (feed_tx reads the level)
+            let [hi, lo] = RX_FIFO_THRESHOLD.to_be_bytes();
+            self.command(OpCode::ConfigFifoIrq, &[FIFO_HIGH, 0, hi, lo]).await?;
+            self.written.fifo_irq = true;
+        }
         self.set_dio_irq_config(mask).await
     }
 
@@ -1165,7 +1276,14 @@ where
         radio_mode: RadioMode,
         clear_interrupts: bool,
     ) -> Result<Option<IrqState>, RadioError> {
-        let flags = if clear_interrupts {
+        let flags = if clear_interrupts && radio_mode == RadioMode::ChannelActivityDetection {
+            // In CAD only the CAD bits: after CAD-to-RX the packet may already
+            // be done, and the receive that follows must still see it (review
+            // C-08; C++ LR20x0Interface clears CAD_DONE | CAD_DETECTED only).
+            let flags = self.read_status().await?.2;
+            self.clear_irq(flags & irq::CAD).await?;
+            flags
+        } else if clear_interrupts {
             // Read and clear in one command, so an IRQ that fires in between
             // can't be wiped unseen (LR2021_cmds_chip_control.cpp:238-243)
             let mut buf = [0u8; 4];
@@ -1179,6 +1297,10 @@ where
         // the start of the next one
         if matches!(radio_mode, RadioMode::Receive(_)) && flags & (irq::CRC_ERROR | irq::LORA_HDR_CRC_ERROR) != 0 {
             self.command(OpCode::ClearRxFifo, &[]).await?;
+            self.rx_have = 0;
+            self.rx_streaming = false;
+        } else if matches!(radio_mode, RadioMode::Receive(_)) && flags & irq::RX_FIFO != 0 {
+            self.rx_streaming = true;
         }
 
         Self::interpret_irq_flags(flags, radio_mode)

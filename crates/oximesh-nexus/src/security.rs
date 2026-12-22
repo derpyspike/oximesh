@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Nexus command security, as C++ `nexus_security_bitmask`, the replay
 //! ring and the trusted keys (admin keys, `SKEY` slots, build-time master
 //! keys).

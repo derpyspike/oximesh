@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 // Builds a synthetic littlefs v1.7 image like the Adafruit nRF52 InternalFS
 // (4 KiB blocks, 7 blocks) and prints each file's path, size and CRC-32.
 #include <stdio.h>

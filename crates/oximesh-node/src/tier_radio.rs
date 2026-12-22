@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! TIER on the radio (Nexus 2.8.301 on LR2021): the multi-SF side
 //! detectors from the vault's `multi_sf` table, as C++
 //! `LR2021Interface::applyMultiSFTiers`.
@@ -455,6 +457,21 @@ mod tests {
         let (link, _) = tier_tx(&catalonia, &TierChannels::default(), 0, &home).unwrap();
         assert_eq!(link.spreading_factor(), Some(7));
         assert_eq!(link.lora_sync_word(), Some(0x24B4)); // 0x2B, not 0x1B
+    }
+
+    #[test]
+    fn tx_main_keeps_meshtastic_on_the_main_link() {
+        // MADRID with a hybrid TRIPLESHARED main and TIER TX MAIN: no switch
+        // (tx_home then sends 0x2B on SF5); a TXCHANNEL side still wins.
+        let (mut config, home) = madrid_home();
+        config.main_protocol = oximesh_hybrid::multi_sf::protocol::TRIPLESHARED;
+        config.main_syncword = oximesh_hybrid::multi_sf::HYBRID_SYNCWORD;
+        config.meshtastic_tx_slot = oximesh_hybrid::multi_sf::MAIN_TX_SLOT;
+        assert!(tier_tx(&config, &TierChannels::default(), 0, &home).is_none());
+        let mut channels = TierChannels::default();
+        channels.set(2, 7);
+        let (link, _) = tier_tx(&config, &channels, 2, &home).unwrap();
+        assert_eq!(link.spreading_factor(), Some(7));
     }
 
     #[test]

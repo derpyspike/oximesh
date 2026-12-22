@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! `/nexus.bin`, the C++ Nexus settings vault.
 //!
 //! C++ stores the vault as one packed little-endian `NexusVault` struct

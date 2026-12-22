@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! Hardware and build information.
 
 use core::fmt::Write as _;
@@ -12,7 +14,7 @@ use crate::response::Response;
 /// `HW`.
 pub const HW: CommandSpec = CommandSpec {
     names: &["HW"],
-    usage: "HW",
+    usage: help_text!("HW"),
     summary: help_text!("Board, MCU and radio chip"),
     category: Category::System,
     scope: Scope::Any,
@@ -22,7 +24,7 @@ pub const HW: CommandSpec = CommandSpec {
 /// `MCUINFO` / `MCU`.
 pub const MCUINFO: CommandSpec = CommandSpec {
     names: &["MCUINFO", "MCU"],
-    usage: "MCUINFO",
+    usage: help_text!("MCUINFO"),
     summary: help_text!("MCU identity, device id, heap and uptime"),
     category: Category::System,
     scope: Scope::Any,
@@ -32,7 +34,7 @@ pub const MCUINFO: CommandSpec = CommandSpec {
 /// `COMPILATION` / `COMP`.
 pub const COMPILATION: CommandSpec = CommandSpec {
     names: &["COMPILATION", "COMP"],
-    usage: "COMPILATION",
+    usage: help_text!("COMPILATION"),
     summary: help_text!("Firmware build target and version"),
     category: Category::Help,
     scope: Scope::Any,
@@ -337,17 +339,17 @@ mod tests {
         let text = run(COMPILATION, "/nexus-local COMPILATION", &mut context);
         assert_eq!(
             text,
-            "OM COMPILATION:\nVer: 2.8.2-Oxi_7bddacf\nTgt: heltec-v3 (esp32)\nRepo: OxiMesh\nBuilt: 2026-11-27\nFlags: WIFI+OXICORE\n"
+            "OM COMPILATION:\nVer: 2.8.3-Oxi_7bddacf\nTgt: heltec-v3 (esp32)\nRepo: OxiMesh\nBuilt: 2026-11-27\nFlags: WIFI+OXICORE\n"
         );
     }
 
     #[test]
     fn a_release_names_its_commit_too() {
         let mut context = TestContext::default();
-        context.system.firmware_version = "2.8.2-Oxi_0.2.0";
+        context.system.firmware_version = "2.8.3-Oxi_0.2.0";
         let text = run(COMPILATION, "/nexus-local COMPILATION", &mut context);
         assert!(
-            text.starts_with("OM COMPILATION:\nVer: 2.8.2-Oxi_0.2.0\nCommit: 7bddacf\nTgt: "),
+            text.starts_with("OM COMPILATION:\nVer: 2.8.3-Oxi_0.2.0\nCommit: 7bddacf\nTgt: "),
             "{text}"
         );
     }

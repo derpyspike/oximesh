@@ -31,9 +31,9 @@ agreed with Jenny on 2026-12-01.
 
 | Topic | Decision |
 |---|---|
-| Contacts | OxiCore's list, shared with the Meshtastic bridge (32, least recently used evicted) |
+| Contacts | OxiCore's list, shared with the Meshtastic bridge when `JC BRIDGE` is ON (32, least recently used evicted) |
 | Channels | The app's own list (8 slots, `Public` preset in slot 0), saved in `/prefs/meshcore_app_channels.bin`; not the `JC:` channels |
-| Received channel texts | The Meshtastic app gets a channel's texts when it is a `JC:` channel; the MeshCore app when it is in the app's list (offline queue of 16, upstream's eviction, `MSG_WAITING` push). A secret in both lists: both apps. Only in the app's list: the MeshCore app alone |
+| Received channel texts | The Meshtastic app gets a channel's texts when it is a `JC:` channel and `JC BRIDGE` is ON (off by default); the MeshCore app when it is in the app's list (offline queue of 16, upstream's eviction, `MSG_WAITING` push). A secret in both lists: both apps. Only in the app's list: the MeshCore app alone |
 | Received direct texts | Both apps |
 | Name | OxiCore's own: `SET_ADVERT_NAME` sets it as `JC NAME <name>` does (31 bytes; the adverts show the first 29, 21 with a position, or 31 and 23 with `JC ADVTAG OFF`); without one the Meshtastic long name is shown |
 | BLE PIN | The Meshtastic one |
@@ -167,6 +167,11 @@ choices of 2026-12-11):
 | 57 | `SEND_ANON_REQ` | an `ANON_REQ`; a node that is no contact becomes one (no name, kind none, zero hop) |
 | 52 | `SEND_PATH_DISCOVERY_REQ` | a flooded telemetry request for base data; the answer (in a PATH) as `PATH_DISCOVERY_RESPONSE` with both paths. That path is not kept for the contact (upstream) |
 | 2 | `SEND_TXT_MSG` CLI data/command | the command line as a text datagram, no ACK expected (`SENT` with 0) |
+
+A server that still floods its answer although we have a path to it does
+not know the way back: it is sent the path that answer came along (direct,
+3 s later; upstream `handleReturnPathRetry`), and can answer direct from
+then on.
 
 Requests go along the contact's learned path, else flood with the app's
 scope; text messages (and CLI command lines) always flood. Only the newest

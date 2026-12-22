@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The part of MQTT 3.1.1 the C++ firmware's PubSubClient uses: CONNECT
 //! with optional username and password, PUBLISH at QoS 0, SUBSCRIBE,
 //! PINGREQ and DISCONNECT out; CONNACK, PUBLISH (QoS 0 or 1, which gets a
@@ -226,6 +228,10 @@ pub fn decode(bytes: &[u8]) -> Result<(Incoming<'_>, usize), Error> {
         2 => Incoming::ConnAck(*body.get(1).ok_or(Error::Malformed)?),
         3 => {
             let qos = (first >> 1) & 0x03;
+            // QoS 3 is reserved: MQTT 3.1.1 section 3.3.1.2 calls it malformed.
+            if qos == 3 {
+                return Err(Error::Malformed);
+            }
             let topic_len = usize::from(u16::from_be_bytes([
                 *body.first().ok_or(Error::Malformed)?,
                 *body.get(1).ok_or(Error::Malformed)?,
@@ -348,5 +354,13 @@ mod tests {
                 packet_id: Some(9)
             }
         );
+    }
+
+    /// Review M-10a: QoS 3 is reserved, so a PUBLISH with both QoS bits set
+    /// is malformed (the reader skips it), not a QoS 1 message.
+    #[test]
+    fn publish_with_reserved_qos_3_is_malformed() {
+        let qos3 = [0x36, 7, 0, 1, b't', 0, 9, b'h', b'i'];
+        assert_eq!(decode(&qos3), Err(Error::Malformed));
     }
 }
