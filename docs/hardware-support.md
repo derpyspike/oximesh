@@ -22,6 +22,7 @@ means it compiles and links but nobody has run it yet.
 | Seeed XIAO ESP32-S3 NiceRF LR2021 | LR2021 (TIER) | SSD1306 | — | ✅ | 8 MB | ✅ (Javi) |
 | CutreTech ESP32-S3 | SX1262 | — | — | ✅ | 8 MB | ✅ |
 | CutreTech ESP32-S3 LR2021 (also `derpywatt-s3`) | LR2021 (TIER) | SSD1306 | — | ✅ | 8 MB | ✅ |
+| Seeed Wio-LR2021 Dev Kit (also `wio-lr2021`) | LR2021 (TIER) | CH1116 (SH1106) | — | ✅ | 16 MB | ✅ (2026-12-22; expander, radio and panel verified, LED and battery not wired) |
 
 All of them have Wi-Fi and BLE. Boards with PSRAM keep their NodeDB there
 (200 or 250 nodes, as C++); the V3 keeps 50 in internal RAM.

@@ -604,9 +604,7 @@ fn pins_of(manifest: &Table, family: Family, path: &Path) -> Vec<Pin> {
     let mut pins = Vec::new();
     let mut add = |key: String, value: &Value| {
         let (key, field, number) = match (family, value) {
-            (Family::Esp, Value::Integer(gpio)) => {
-                (key, format!("GPIO{gpio}"), Some(*gpio as u8))
-            }
+            (Family::Esp, Value::Integer(gpio)) => (key, format!("GPIO{gpio}"), Some(*gpio as u8)),
             (Family::Nrf, Value::String(name)) => {
                 let (port, pin) = name
                     .strip_prefix('P')

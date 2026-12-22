@@ -544,9 +544,9 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
     // not a GPIO: the expander holds the radio in reset from `pca9535::init`
     // until this releases it, one I2C write per level change.
     #[cfg(oximesh_pin = "radio_reset_pca9535-p13")]
-    let reset = oximesh_fw_esp32s3::pca9535::RadioReset::new(shared_i2c.expect(
-        "the expander sits on the board's OLED I2C bus",
-    ));
+    let reset = oximesh_fw_esp32s3::pca9535::RadioReset::new(
+        shared_i2c.expect("the expander sits on the board's OLED I2C bus"),
+    );
     #[cfg(not(oximesh_pin = "radio_reset_pca9535-p13"))]
     let reset = Output::new(
         board_pin!(peripherals, radio_reset),
@@ -561,7 +561,10 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
         Level::Low,
         OutputConfig::default(),
     ));
-    #[cfg(all(not(oximesh_pin = "radio_rxen"), oximesh_pin = "radio_reset_pca9535-p13"))]
+    #[cfg(all(
+        not(oximesh_pin = "radio_rxen"),
+        oximesh_pin = "radio_reset_pca9535-p13"
+    ))]
     let rxen: Option<oximesh_fw_esp32s3::pca9535::RadioReset> = None;
     #[cfg(all(
         not(oximesh_pin = "radio_rxen"),

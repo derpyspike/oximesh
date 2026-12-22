@@ -104,7 +104,8 @@ impl RadioReset {
             } else {
                 latch &= !P1_RADIO_RESET;
             }
-            bus.write(ADDRESS, &[OUTPUT_P1, latch]).map_err(|_| ResetError)
+            bus.write(ADDRESS, &[OUTPUT_P1, latch])
+                .map_err(|_| ResetError)
         })
     }
 }
