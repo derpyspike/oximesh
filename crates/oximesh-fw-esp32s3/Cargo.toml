@@ -121,6 +121,7 @@ firmware = [
     "dep:embassy-futures",
     "dep:embassy-sync",
     "dep:embassy-time",
+    "dep:embedded-hal",
     "dep:embedded-hal-async",
     "dep:embedded-hal-bus",
     "dep:esp-backtrace",
@@ -167,6 +168,7 @@ embassy-futures = { workspace = true, optional = true }
 embassy-net = { workspace = true, optional = true }
 embassy-sync = { workspace = true, optional = true }
 embassy-time = { version = "0.5", features = ["defmt"], optional = true }
+embedded-hal = { version = "1", optional = true }
 embedded-hal-async = { version = "1", optional = true }
 embedded-hal-bus = { version = "0.3", features = ["async"], optional = true }
 # No `panic-handler`: the firmware has its own, which keeps a crash record

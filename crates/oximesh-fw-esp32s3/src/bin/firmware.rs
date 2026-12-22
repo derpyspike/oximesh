@@ -245,7 +245,7 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
     let oled_reset: Option<Output<'static>> = None;
 
     #[cfg(oximesh_pin = "i2c_oled_sda")]
-    {
+    let shared_i2c: Option<&'static oximesh_fw_esp32s3::SharedI2c> = {
         let i2c = I2c::new(
             peripherals.I2C0,
             I2cConfig::default().with_frequency(Rate::from_khz(400)),
@@ -258,6 +258,14 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
             esp_hal::delay::Delay::new().delay_millis(50);
         }
         let mut i2c = i2c;
+        // The Wio-LR2021 Dev Kit's OLED and radio resets sit behind its
+        // PCA9535 expander on this same bus: bring them up before the
+        // scan, so the panel answers and the radio stays in reset until
+        // the driver releases it.
+        #[cfg(oximesh_pin = "radio_reset_pca9535-p13")]
+        if let Err(error) = oximesh_fw_esp32s3::pca9535::init(&mut i2c).await {
+            esp_println::println!("pca9535: expander init failed: {error:?}");
+        }
         oximesh_i2c::scan::scan(&mut i2c, oximesh_fw_esp32s3::state::add_i2c_device);
         static I2C_BUS: StaticCell<oximesh_fw_esp32s3::SharedI2c> = StaticCell::new();
         let i2c_bus = I2C_BUS.init(critical_section::Mutex::new(RefCell::new(i2c)));
@@ -267,7 +275,13 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
         );
         #[cfg(any(feature = "sensor-bme280", feature = "sensor-ina"))]
         spawner.spawn(oximesh_fw_esp32s3::sensor_task::run(i2c_bus).expect("sensor task"));
-    }
+        Some(i2c_bus)
+    };
+    #[cfg(not(oximesh_pin = "i2c_oled_sda"))]
+    let shared_i2c: Option<&'static oximesh_fw_esp32s3::SharedI2c> = None;
+    // Only the expander's radio reset reads the bus a second time.
+    #[cfg(not(oximesh_pin = "radio_reset_pca9535-p13"))]
+    let _ = shared_i2c;
     #[cfg(not(oximesh_pin = "i2c_oled_sda"))]
     let _ = (vext, oled_reset);
 
@@ -526,6 +540,14 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
 
     log_heap();
 
+    // The Wio-LR2021 Dev Kit's radio reset is the PCA9535 expander's P13,
+    // not a GPIO: the expander holds the radio in reset from `pca9535::init`
+    // until this releases it, one I2C write per level change.
+    #[cfg(oximesh_pin = "radio_reset_pca9535-p13")]
+    let reset = oximesh_fw_esp32s3::pca9535::RadioReset::new(shared_i2c.expect(
+        "the expander sits on the board's OLED I2C bus",
+    ));
+    #[cfg(not(oximesh_pin = "radio_reset_pca9535-p13"))]
     let reset = Output::new(
         board_pin!(peripherals, radio_reset),
         Level::Low,
@@ -539,7 +561,12 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
         Level::Low,
         OutputConfig::default(),
     ));
-    #[cfg(not(oximesh_pin = "radio_rxen"))]
+    #[cfg(all(not(oximesh_pin = "radio_rxen"), oximesh_pin = "radio_reset_pca9535-p13"))]
+    let rxen: Option<oximesh_fw_esp32s3::pca9535::RadioReset> = None;
+    #[cfg(all(
+        not(oximesh_pin = "radio_rxen"),
+        not(oximesh_pin = "radio_reset_pca9535-p13")
+    ))]
     let rxen: Option<Output<'static>> = None;
     let interface =
         GenericSx126xInterfaceVariant::new(reset, dio1, busy, rxen, None).expect("radio interface");
@@ -652,7 +679,20 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
 /// The board's radio, one concrete type per board (an embassy task cannot
 /// be generic).
 type RadioSpi = ExclusiveDevice<Spi<'static, esp_hal::Async>, Output<'static>, Delay>;
-#[cfg(not(oximesh_frontend = "gc1109-kct8103l"))]
+// The Wio-LR2021 Dev Kit's reset is the expander's P13 line, driven over
+// the shared I2C bus; every other board's is a GPIO.
+#[cfg(all(
+    not(oximesh_frontend = "gc1109-kct8103l"),
+    oximesh_pin = "radio_reset_pca9535-p13"
+))]
+type RadioIv = oximesh_radio_sx126x::BoundedBusy<
+    GenericSx126xInterfaceVariant<oximesh_fw_esp32s3::pca9535::RadioReset, Input<'static>>,
+    Delay,
+>;
+#[cfg(all(
+    not(oximesh_frontend = "gc1109-kct8103l"),
+    not(oximesh_pin = "radio_reset_pca9535-p13")
+))]
 type RadioIv = oximesh_radio_sx126x::BoundedBusy<
     GenericSx126xInterfaceVariant<Output<'static>, Input<'static>>,
     Delay,

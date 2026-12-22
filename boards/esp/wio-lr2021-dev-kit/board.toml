@@ -1,0 +1,103 @@
+# Seeed Wio-LR2021 Dev Kit: the ESP32-S3R8 (8 MB octal PSRAM, 16 MB QIO
+# flash, native USB) with Seeed's Wio-LR2021 module: an LR2021 with a 32 MHz
+# TCXO and its RF switch inside the module, so no DIO lines reach the MCU.
+#
+# Pins come from Seeed's Zephyr board definition (boards/seeed/
+# wio_lr2021_dev_kit, commit 6535dc58) and its wiki, cross-checked on
+# hardware in GATE0's board documentation (docs/wio-lr2021-board.md). The
+# kit puts the radio and OLED resets, the OLED/camera/audio rails and the
+# user LED behind a PCA9535 I2C expander at 0x21 (all lines come up as
+# inputs), so `reset` names the expander line instead of a GPIO number, and
+# the display runs without a GPIO reset line.
+
+name = "wio-lr2021-dev-kit"
+display_name = "Seeed Wio-LR2021 Dev Kit"
+aliases = ["wio-lr2021"]
+mcu = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+firmware_crate = "oximesh-fw-esp32s3"
+flash_tool = "espflash"
+# C++ HW_VENDOR meshtastic_HardwareModel_PRIVATE_HW, as GATE0's variant.
+hw_model = "PrivateHw"
+cpp_env = "wio-lr2021-dev-kit"
+flash_size = "16mb"
+# QIO at 80 MHz, as the factory image (SDK v5.5.4) and GATE0's builds.
+flash_mode = "qio"
+flash_freq = "80mhz"
+# Native USB only: the USB Serial/JTAG console (UART0 goes to the Grove port).
+console = "usb"
+ble = "nimble"
+# A 128x64 CH1116 at 0x3D, driven as the SH1106 the Wio L1 panel is: page
+# addressing with the two-column RAM offset (Seeed's Zephyr drives it the
+# same way). Its rail and reset are expander lines, so the panel is detected
+# at boot and the driver gets no reset GPIO.
+display = "sh1106"
+display_detect = true
+# No GPS on the kit.
+gps = false
+# USER on GPIO46: 10k pull-up, pressed = low, and a strapping pin (holding
+# it while resetting enters download mode).
+button_active_high = false
+# Octal (OPI) PSRAM. The node table lives there: 200 nodes, as C++ on an
+# 8 MB ESP32-S3.
+psram = true
+psram_mode = "octal"
+psram_nodes = 200
+external_flash = false
+features = ["nodes-50", "nodes-in-psram", "psram-buffers", "tier"]
+
+[radio]
+kind = "lr2021"
+cs = 40
+sck = 4
+mosi = 6
+miso = 5
+# Not a GPIO: the module's NRESET is the PCA9535 expander's P13, active low.
+reset = "pca9535-p13"
+busy = 7
+dio1 = 45
+# The module routes its IRQ from DIO8, the only DIO the kit wires out
+# (GPIO45, a strapping pin: input from boot).
+irq_dio = 8
+# The module's TCXO runs from the radio's VTCXO at 3.3 V (3 ms startup).
+tcxo_voltage_mv = 3300
+dcdc = true
+rx_boost = true
+# LR2021_MAX_POWER: +22 dBm sub-GHz (the 2.4 GHz side, 12 dBm, is not used).
+max_power = 22
+
+[pins]
+# USER button. No led_power: the user LED is the expander's P06 (active low),
+# and no battery pin is wired yet (the divider is the expander's P10 into
+# GPIO8).
+button = 46
+
+[[i2c]]
+name = "oled"
+sda = 47
+scl = 48
+frequency_hz = 400000
+
+[[i2c.devices]]
+kind = "pca9535"
+name = "EXP"
+address = 0x21
+
+[[i2c.devices]]
+kind = "sh1106"
+name = "OLED"
+address = 0x3D
+
+# Release images (`cargo xtask release`, `build-oximesh.sh`): the main
+# image's features and its subvariants. As the other LR2021 ESP32-S3 boards
+# with PSRAM: everything in one image.
+[release]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb", "xmodem", "module-mesh-beacon", "mcapp-full", "oxicore-repeater-admin", "oxicore-room-server", "persona-rnode"]
+
+# The satellite NodeDBs, as the Nexus C++ env: per-list caps
+# (MAX_SATELLITE_NODES); ESP32-S3 with BOARD_HAS_PSRAM: MEM_CLASS_LARGE,
+# 250 per list, in PSRAM.
+[satellites]
+positions = 250
+telemetry = 250
+environment = 250
