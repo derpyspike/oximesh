@@ -43,5 +43,8 @@ toggles the radio reset over the shared I2C bus instead of through a GPIO.
 
 ## Status
 
-- 2026-12-22: board added; radio, OLED and expander bring-up to be verified
-  on hardware.
+- 2026-12-22: brought up on hardware (build df3f218, the `-spain` release
+  image). The expander init, the LR2021 behind the PCA9535 reset (SFNarrow
+  RX/TX on 869.618 MHz), the CH1116 as an SH1106 and the USB and BLE phone
+  APIs all run; the phone API answers `meshtastic --info` over USB. Not
+  wired yet: the user LED (P06) and the battery divider (P10 into GPIO8).
