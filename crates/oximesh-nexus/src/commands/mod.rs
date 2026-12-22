@@ -166,6 +166,10 @@ pub static COMMANDS: &[CommandSpec] = &[
     scan::NOISE,
     #[cfg(not(feature = "no-cmd-noise"))]
     scan::FREQSCAN,
+    #[cfg(not(feature = "no-cmd-presetscan"))]
+    scan::PRESETSCAN,
+    #[cfg(not(feature = "no-cmd-presetscan"))]
+    scan::PRESETSWEEP,
     channels::CHASH,
     nodes::NODES,
     nodes::FNODE,

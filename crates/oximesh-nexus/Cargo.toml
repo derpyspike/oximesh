@@ -51,6 +51,7 @@ no-cmd-clientscan = []
 no-cmd-watch = []
 # `NOISE` and `FREQSCAN`.
 no-cmd-noise = []
+no-cmd-presetscan = []
 # `LNA` and `SETLNA`: boards without a LoRa front-end module, where they
 # only answer NO_FEM.
 no-cmd-lna = []

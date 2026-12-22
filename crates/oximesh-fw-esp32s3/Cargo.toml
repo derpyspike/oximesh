@@ -100,6 +100,7 @@ no-cmd-relaystats = ["oximesh-node/no-cmd-relaystats"]
 no-cmd-clientscan = ["oximesh-node/no-cmd-clientscan"]
 no-cmd-watch = ["oximesh-node/no-cmd-watch"]
 no-cmd-noise = ["oximesh-node/no-cmd-noise"]
+no-cmd-presetscan = ["oximesh-node/no-cmd-presetscan"]
 no-cmd-lna = ["oximesh-node/no-cmd-lna"]
 thin-mobile = ["oximesh-node/thin-mobile"]
 # XModem file transfer with the phone app (C++ `xmodem.cpp`).

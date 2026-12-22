@@ -89,11 +89,13 @@ texts go.
 | `no-cmd-clientscan` | `CLIENTSCAN` | 432 B |
 | `no-cmd-watch` | `WATCH` | 3,976 B |
 | `no-cmd-noise` | `NOISE`, `FREQSCAN` | 752 B |
+| `no-cmd-presetscan` | `PRESETSCAN`, `PRESETSWEEP` | 5,256 B² |
 | `no-cmd-lna` | `LNA`, `SETLNA` (boards without a front-end module) | 928 B¹ |
 | `thin-mobile` | the first four, as C++ `NEXUS_THIN_MOBILE` | 16,232 B |
 
 The savings are measured on the X1's `-oxicore` image (2026-12-17 at
-`364c352`; ¹ on its `-oxicore-rnode-all` image, 2026-12-20). Only the
+`364c352`; ¹ on its `-oxicore-rnode-all` image, 2026-12-20;
+² on the ProMicro NiceRF LR2021 image, 2026-12-22 at `6d396fc`). Only the
 X1's `-oxicore-rnode-all` image uses any: `no-cmd-help`, `no-cmd-lna` and
 `no-cmd-zerohop`.
 

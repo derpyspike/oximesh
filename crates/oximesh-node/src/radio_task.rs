@@ -1419,6 +1419,21 @@ where
                     crate::adsb::received(&frame[..len], info.rssi_dbm, state::now_ms());
                 }
                 Err(RadioError::Corrupt) if crate::adsb::active() => crate::adsb::bad_frame(),
+                // PRESETSCAN: counted, and nothing on the mesh hears it.
+                heard @ (Ok(Some(_)) | Err(RadioError::Corrupt))
+                    if crate::preset_scan::listening() =>
+                {
+                    idle_wakes = 0;
+                    preamble_hold.clear();
+                    let info = heard.ok().flatten();
+                    let len = info.map_or(0, |info| info.len.min(frame.len()));
+                    let frame = &frame[..len];
+                    crate::preset_scan::received(
+                        info.as_ref(),
+                        frame,
+                        decodes_on_our_channels(frame),
+                    );
+                }
                 Ok(Some(info)) => {
                     idle_wakes = 0;
                     preamble_hold.clear();
@@ -1452,7 +1467,9 @@ where
                 // path until it ends (C++ isActivelyReceiving).
                 Ok(None) => {
                     RX_WAKES.fetch_add(1, Ordering::Relaxed);
-                    preamble_hold.hold(now_millis(), &state::link_config());
+                    let heard_on = crate::preset_scan::link().unwrap_or_else(state::link_config);
+                    crate::preset_scan::frame_arriving();
+                    preamble_hold.hold(now_millis(), &heard_on);
                     // A line that stays high with nothing to clear would wake
                     // us forever: that many wakes inside a second is a chip in
                     // trouble (stray preambles spread over hours are not).
@@ -1561,25 +1578,32 @@ where
             }) => send_ota(queue, to, channel, payload),
             Either4::Second(RadioCommand::ReloadLink) => {
                 let link = state::link_config();
-                if let Err(error) = radio.set_convolutional(crate::convolutional::raw()).await {
+                // PRESETSCAN listens to plain LoRa.
+                let scanning = crate::preset_scan::listening();
+                let convolutional = if scanning {
+                    0
+                } else {
+                    crate::convolutional::raw()
+                };
+                if let Err(error) = radio.set_convolutional(convolutional).await {
                     logln!("radio: convolutional coding failed: {error:?}");
                 }
-                if crate::adsb::active() {
+                if scanning || crate::adsb::active() || crate::rnode::standalone() {
+                    // Not on our mesh: one detector, on the scan's preset,
+                    // 1090 MHz or the RNode host's link.
+                    let away = crate::tier_radio::rx_link(link);
+                    preamble_hold.clear();
                     let _ = radio.set_side_detectors(&[]).await;
-                    if let Err(error) = radio.set_link(&crate::adsb::link()).await {
-                        logln!("radio: ADS-B link failed: {error:?}");
-                    }
-                } else if let Some(host) = crate::rnode::standalone_link() {
-                    // OxiRNode STANDALONE: one detector on the host's link.
-                    let _ = radio.set_side_detectors(&[]).await;
-                    match radio.set_link(&host).await {
+                    let taken = radio.set_link(&away).await;
+                    crate::preset_scan::arrived(taken.is_ok());
+                    match taken {
                         Ok(()) => logln!(
-                            "radio: RNode host link {} Hz SF{} BW{}",
-                            host.frequency_hz,
-                            host.spreading_factor().unwrap_or(0),
-                            host.bandwidth_hz().unwrap_or(0) / 1000
+                            "radio: away on {} Hz SF{} BW{}",
+                            away.frequency_hz,
+                            away.spreading_factor().unwrap_or(0),
+                            away.bandwidth_hz().unwrap_or(0) / 1000
                         ),
-                        Err(error) => logln!("radio: RNode host link failed: {error:?}"),
+                        Err(error) => logln!("radio: away link failed: {error:?}"),
                     }
                 } else if let Err(error) = radio.set_link(&crate::tier_radio::rx_link(link)).await {
                     logln!("radio: reload link failed: {error:?}");
@@ -1623,18 +1647,21 @@ where
                 if let Some(job) = crate::nexus::scan::take_noise() {
                     if crate::adsb::active() {
                         logln!("radio: noise scan skipped, ADS-B has the radio");
+                        crate::nexus::scan::finish_noise(job, None, 0, 0.0, 0);
                     } else {
                         run_noise_job(&mut radio, job).await;
                     }
                 }
+                crate::preset_scan::tick(state::now_ms());
                 let tick_now = now_millis();
                 let link = state::link_config();
                 // Not on 1090 MHz: the mesh's noise floor stays the mesh's.
                 if !crate::adsb::active() {
+                    let heard_on = crate::preset_scan::link().unwrap_or(link);
                     crate::radio_stats::sample(
                         &mut radio,
                         state::now_ms(),
-                        !preamble_hold.active(tick_now, &link),
+                        !preamble_hold.active(tick_now, &heard_on),
                         receiver_off,
                     )
                     .await;

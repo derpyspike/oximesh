@@ -178,6 +178,10 @@ pub fn rx_link(link: LinkConfig) -> LinkConfig {
     if let Some(link) = crate::rnode::standalone_link() {
         return link;
     }
+    // PRESETSCAN: away on another preset.
+    if let Some(link) = crate::preset_scan::link() {
+        return link;
+    }
     match active() {
         Some(config) => with_sync_byte(link, config.main_syncword),
         None => crate::jencore::rx_link(link),

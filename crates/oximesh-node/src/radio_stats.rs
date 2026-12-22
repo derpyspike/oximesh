@@ -84,8 +84,14 @@ where
             stats.last_chip_ms = Some(now_ms);
         });
     }
-    if noise_due && receiving && !asleep {
+    // Away on a PRESETSCAN every reading is the scan's.
+    let scanning = crate::preset_scan::listening();
+    if (noise_due || scanning) && receiving && !asleep {
         let reading = radio.instant_rssi().await.ok().flatten();
+        if scanning {
+            crate::preset_scan::noise(reading.unwrap_or(0));
+            return;
+        }
         with(|stats| {
             stats.last_noise_ms = Some(now_ms);
             // C++ skips -128 (invalid), anything >= 0 and below -127.

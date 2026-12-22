@@ -15,7 +15,7 @@ use oximesh_store::nexus_vault::fields;
 use crate::args::{atof, atoi, skip_token};
 #[cfg(not(feature = "no-cmd-lna"))]
 use crate::context::LnaControl;
-use crate::context::{LoraStage, NexusContext};
+use crate::context::{LoraStage, NexusContext, ScanPreset};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
 use crate::response::Response;
@@ -411,6 +411,18 @@ struct Params {
     region: Region,
 }
 
+impl Params {
+    fn to_scan(self, name: &'static str) -> ScanPreset {
+        ScanPreset {
+            name,
+            sf: self.sf,
+            bw: self.bw,
+            cr: self.cr,
+            freq_mhz: self.freq,
+        }
+    }
+}
+
 const fn p(sf: u8, bw: u16, cr: u8, freq: f32, region: Region) -> Params {
     Params {
         sf,
@@ -690,9 +702,8 @@ const PRESETS: &[(&[&str], Target)] = &[
     ),
 ];
 
-/// A `PRESET` name's SF, bandwidth (kHz code), CR and frequency (MHz),
-/// with band presets resolved for `on_24` (SPLIT's targets).
-pub(crate) fn preset_link(name: &str, on_24: bool) -> Option<(u8, u16, u8, f32)> {
+/// The `PRESET` of that name, with band presets resolved for `on_24`.
+fn find_preset(name: &str, on_24: bool) -> Option<Params> {
     PRESETS
         .iter()
         .find(|(names, _)| {
@@ -710,7 +721,87 @@ pub(crate) fn preset_link(name: &str, on_24: bool) -> Option<(u8, u16, u8, f32)>
                 }
             }
         })
-        .map(|params| (params.sf, params.bw, params.cr, params.freq))
+}
+
+/// A `PRESET` name's SF, bandwidth (kHz code), CR and frequency (MHz),
+/// with band presets resolved for `on_24` (SPLIT's targets).
+pub(crate) fn preset_link(name: &str, on_24: bool) -> Option<(u8, u16, u8, f32)> {
+    find_preset(name, on_24).map(|params| (params.sf, params.bw, params.cr, params.freq))
+}
+
+/// Why `radio` cannot take a preset, if it cannot.
+fn preset_refusal(radio: &str, params: &Params) -> Option<&'static str> {
+    let (cap_24, cap_sub, no_mini) = bands(radio);
+    let on_24 = params.region == Region::Lora24;
+    if on_24 && !cap_24 {
+        Some("OM: Cannot set 2.4GHz preset on this single-band radio.")
+    } else if !on_24 && !cap_sub {
+        Some("OM: Cannot set Sub-GHz preset on this single-band radio.")
+    } else if params.bw == 31 && no_mini {
+        Some("OM: Mini presets (BW 31.25 kHz) are not supported on this radio.")
+    } else {
+        None
+    }
+}
+
+/// `PRESETSCAN`'s target: the preset of that name, or why not.
+#[cfg(not(feature = "no-cmd-presetscan"))]
+pub(crate) fn scan_preset(
+    name: &str,
+    region: u32,
+    radio: &str,
+) -> Result<Option<ScanPreset>, &'static str> {
+    let Some(params) = find_preset(name, region == Region::Lora24.code()) else {
+        return Ok(None);
+    };
+    if let Some(refusal) = preset_refusal(radio, &params) {
+        return Err(refusal);
+    }
+    let known = PRESETS
+        .iter()
+        .flat_map(|(names, _)| names.iter())
+        .find(|candidate| name.eq_ignore_ascii_case(candidate));
+    Ok(known.map(|name| params.to_scan(name)))
+}
+
+/// The `index`th preset of a `PRESETSWEEP` on `radio`: every link of the
+/// table the radio can take, once. Many names share one link; the first
+/// row stands for it. The coding rate does not count: a receiver reads it
+/// from each frame's header.
+pub fn sweep_preset(radio: &str, index: usize) -> Option<ScanPreset> {
+    let mut left = index;
+    for at in 0..2 * PRESETS.len() {
+        let Some(link) = table_link(at) else {
+            continue;
+        };
+        let seen = (0..at).filter_map(table_link).any(|earlier| {
+            (earlier.sf, earlier.bw) == (link.sf, link.bw)
+                && earlier.freq.to_bits() == link.freq.to_bits()
+        });
+        if seen || preset_refusal(radio, &link).is_some() {
+            continue;
+        }
+        if left == 0 {
+            // The row's first name, or the second where the first is a
+            // short code (`P1` is SFNARROW).
+            let names = PRESETS[at / 2].0;
+            return Some(link.to_scan(names[usize::from(names[0].len() < 4)]));
+        }
+        left -= 1;
+    }
+    None
+}
+
+/// A link of the preset table: two places per row, its 2.4 GHz link or only
+/// one, then the sub-GHz one of a band preset.
+#[inline(never)]
+fn table_link(at: usize) -> Option<Params> {
+    match (PRESETS[at / 2].1, at % 2) {
+        (Target::Fixed(params), 0) => Some(params),
+        (Target::Fixed(_), _) => None,
+        (Target::Band { ghz24, .. }, 0) => Some(ghz24),
+        (Target::Band { sub_ghz, .. }, _) => Some(sub_ghz),
+    }
 }
 
 /// What the radio chip can do (C++ `radioType`), by board radio name.
@@ -736,44 +827,13 @@ fn preset(
         return Ok(());
     }
     let on_24 = context.lora().region == Region::Lora24.code();
-    let target = PRESETS
-        .iter()
-        .find(|(names, _)| {
-            names
-                .iter()
-                .any(|candidate| name.eq_ignore_ascii_case(candidate))
-        })
-        .map(|(_, target)| match *target {
-            Target::Fixed(params) => params,
-            Target::Band { ghz24, sub_ghz } => {
-                if on_24 {
-                    ghz24
-                } else {
-                    sub_ghz
-                }
-            }
-        });
+    let target = find_preset(name, on_24);
     let Some(target) = target else {
         write!(out, "OM: Unknown Preset '{name}'")?;
         return Ok(());
     };
-    let (cap_24, cap_sub, no_mini) = bands(context.system().board.radio);
-    let target_24 = target.region == Region::Lora24;
-    if target_24 && !cap_24 {
-        write!(
-            out,
-            "OM: Cannot set 2.4GHz preset on this single-band radio."
-        )?;
-    } else if !target_24 && !cap_sub {
-        write!(
-            out,
-            "OM: Cannot set Sub-GHz preset on this single-band radio."
-        )?;
-    } else if target.bw == 31 && no_mini {
-        write!(
-            out,
-            "OM: Mini presets (BW 31.25 kHz) are not supported on this radio."
-        )?;
+    if let Some(refusal) = preset_refusal(context.system().board.radio, &target) {
+        write!(out, "{refusal}")?;
     } else {
         context.stage_lora(LoraStage::Manual {
             sf: target.sf,

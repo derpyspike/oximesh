@@ -366,7 +366,7 @@ fn answer(request: &Request, title: &str, header: &str, lines: &[String<64>]) {
     super::deferred::deliver(request.route.clone(), &response);
 }
 
-fn answer_text(request: &Request, text: &str) {
+pub(crate) fn answer_text(request: &Request, text: &str) {
     let mut response = Response::new();
     response.set_bare();
     let _ = response.write_str(text);

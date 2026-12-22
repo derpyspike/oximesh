@@ -1001,6 +1001,34 @@ pub struct SignalEntry {
     pub age_secs: u32,
 }
 
+/// A `PRESET` as `PRESETSCAN` and `PRESETSWEEP` listen on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScanPreset {
+    /// Its name.
+    pub name: &'static str,
+    /// Spreading factor.
+    pub sf: u8,
+    /// Bandwidth, kHz code (62 is 62.5).
+    pub bw: u16,
+    /// Coding rate denominator.
+    pub cr: u8,
+    /// Frequency in MHz.
+    pub freq_mhz: f32,
+}
+
+/// How a `PRESETSCAN` or `PRESETSWEEP` request went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetScanStart {
+    /// The radio leaves once the reply is out; the result answers later.
+    Started,
+    /// One is running already.
+    Busy,
+    /// ADS-B or the RNode host has the radio.
+    RadioTaken,
+    /// Not on this node.
+    Unsupported,
+}
+
 /// How a scan request went (`NETSCAN`, `CLIENTSCAN`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanStart {
@@ -1489,6 +1517,23 @@ pub trait NexusContext {
     /// `NOISE` (`scan` `None`) or `FREQSCAN` (MHz, kHz): samples the noise
     /// and answers later; false while sampling already.
     fn start_noise(&mut self, _scan: Option<(f32, u16)>) -> bool {
+        false
+    }
+
+    /// `PRESETSCAN` (`total` `None`) or `PRESETSWEEP` (over `total`
+    /// presets, `preset` the first): listens there for `minutes`, sending
+    /// nothing, and answers later.
+    fn start_preset_scan(
+        &mut self,
+        _preset: ScanPreset,
+        _minutes: u8,
+        _total: Option<u8>,
+    ) -> PresetScanStart {
+        PresetScanStart::Unsupported
+    }
+
+    /// `PRESETSCAN CANCEL`: false when none runs.
+    fn cancel_preset_scan(&mut self) -> bool {
         false
     }
 

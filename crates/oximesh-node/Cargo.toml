@@ -96,6 +96,7 @@ no-cmd-relaystats = ["oximesh-nexus/no-cmd-relaystats"]
 no-cmd-clientscan = ["oximesh-nexus/no-cmd-clientscan"]
 no-cmd-watch = ["oximesh-nexus/no-cmd-watch"]
 no-cmd-noise = ["oximesh-nexus/no-cmd-noise"]
+no-cmd-presetscan = ["oximesh-nexus/no-cmd-presetscan"]
 no-cmd-lna = ["oximesh-nexus/no-cmd-lna"]
 thin-mobile = ["oximesh-nexus/thin-mobile"]
 # XModem file transfer with the phone app and the file list in the

@@ -494,6 +494,19 @@ impl NexusContext for NodeContext {
         super::scan::start_noise(scan)
     }
 
+    fn start_preset_scan(
+        &mut self,
+        preset: oximesh_nexus::context::ScanPreset,
+        minutes: u8,
+        total: Option<u8>,
+    ) -> oximesh_nexus::context::PresetScanStart {
+        crate::preset_scan::start(preset, minutes, total)
+    }
+
+    fn cancel_preset_scan(&mut self) -> bool {
+        crate::preset_scan::cancel()
+    }
+
     #[cfg(feature = "persona-rnode")]
     fn rnode(&self) -> Option<oximesh_nexus::context::RNodeView> {
         Some(crate::rnode::view())

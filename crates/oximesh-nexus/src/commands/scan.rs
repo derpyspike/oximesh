@@ -9,7 +9,8 @@
         feature = "no-cmd-clientscan",
         feature = "no-cmd-netscan",
         feature = "no-cmd-noise",
-        feature = "no-cmd-packetstats"
+        feature = "no-cmd-packetstats",
+        feature = "no-cmd-presetscan"
     ),
     allow(dead_code, unused_imports)
 )]
@@ -17,7 +18,10 @@
 use core::fmt::Write as _;
 
 use crate::args::atoi;
-use crate::context::{NexusContext, ScanStart, SignalEntry};
+#[cfg(not(feature = "no-cmd-presetscan"))]
+use crate::commands::radio::setters::scan_preset;
+use crate::commands::radio::setters::sweep_preset;
+use crate::context::{NexusContext, PresetScanStart, ScanStart, SignalEntry};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
 use crate::response::Response;
@@ -90,6 +94,26 @@ command!(
     "FREQSCAN <MHz> <kHz>",
     "Noise snapshot on another frequency (deaf 15 s)",
     freqscan
+);
+#[cfg(not(feature = "no-cmd-presetscan"))]
+command!(
+    PRESETSCAN,
+    ["PRESETSCAN"],
+    Sigint,
+    "PRESETSCAN <preset> [minutes] | CANCEL",
+    "Listen on a preset (default 5 min, no TX): noise and packets by protocol",
+    presetscan,
+    Targeted
+);
+#[cfg(not(feature = "no-cmd-presetscan"))]
+command!(
+    PRESETSWEEP,
+    ["PRESETSWEEP"],
+    Sigint,
+    "PRESETSWEEP [minutes] | CANCEL",
+    "PRESETSCAN on every preset in turn, 5 min at home after each",
+    presetsweep,
+    Targeted
 );
 
 fn rssilog(
@@ -349,6 +373,117 @@ fn freqscan(
     Ok(())
 }
 
+/// Minutes a `PRESETSCAN` listens without saying, and at most.
+#[cfg(not(feature = "no-cmd-presetscan"))]
+const SCAN_MINUTES: u8 = 5;
+#[cfg(not(feature = "no-cmd-presetscan"))]
+const MAX_SCAN_MINUTES: u8 = 60;
+/// Minutes at home between two presets of a `PRESETSWEEP`: time to hear a
+/// `CANCEL`.
+pub const SWEEP_HOME_MINUTES: u8 = 5;
+
+/// Both commands: `CANCEL`, or a scan of the named preset, or of every one.
+#[cfg(not(feature = "no-cmd-presetscan"))]
+fn start_scan(
+    sweep: bool,
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let radio = context.system().board.radio;
+    let (first, rest) = invocation
+        .args
+        .trim()
+        .split_once(' ')
+        .unwrap_or((invocation.args.trim(), ""));
+    if first.eq_ignore_ascii_case("CANCEL") {
+        out.write_str(if context.cancel_preset_scan() {
+            "OM: Preset scan cancelled."
+        } else {
+            "OM: No preset scan running."
+        })?;
+        return Ok(());
+    }
+    let time = if sweep { first } else { rest.trim() };
+    let minutes = if time.is_empty() {
+        SCAN_MINUTES
+    } else {
+        // Out of range is as wrong as no number at all.
+        u8::try_from(atoi(time)).unwrap_or(0)
+    };
+    if !(1..=MAX_SCAN_MINUTES).contains(&minutes) || (first.is_empty() && !sweep) {
+        out.write_str(
+            "OM: Usage: PRESETSCAN <preset> [1-60 min], PRESETSWEEP [1-60 min] | CANCEL",
+        )?;
+        return Ok(());
+    }
+    let preset = if sweep {
+        Ok(sweep_preset(radio, 0))
+    } else {
+        scan_preset(first, context.lora().region, radio)
+    };
+    let preset = match preset {
+        Ok(Some(preset)) => preset,
+        Ok(None) => {
+            write!(out, "OM: Unknown Preset '{first}'")?;
+            return Ok(());
+        }
+        Err(refusal) => {
+            out.write_str(refusal)?;
+            return Ok(());
+        }
+    };
+    let mut total = 0;
+    if sweep {
+        while sweep_preset(radio, usize::from(total)).is_some() {
+            total += 1;
+        }
+    }
+    let refusal = match context.start_preset_scan(preset, minutes, sweep.then_some(total)) {
+        PresetScanStart::Started if sweep => {
+            let all = u32::from(total) * u32::from(minutes + SWEEP_HOME_MINUTES);
+            write!(
+                    out,
+                    "OM: PresetSweep START: {total} presets, {minutes} min each, {SWEEP_HOME_MINUTES} min home between: ~{}h{:02}. Stop with PRESETSWEEP CANCEL while home.",
+                    all / 60,
+                    all % 60
+                )?;
+            ""
+        }
+        PresetScanStart::Started => {
+            write!(
+                out,
+                "OM: PresetScan {} START. Off the mesh for {minutes} min.",
+                preset.name
+            )?;
+            ""
+        }
+        PresetScanStart::Busy => "OM: Preset scan already running (CANCEL stops it).",
+        PresetScanStart::RadioTaken => "OM: Radio busy (ADS-B or RNode STANDALONE).",
+        PresetScanStart::Unsupported => "OM: Preset scan not supported here.",
+    };
+    out.write_str(refusal)?;
+    Ok(())
+}
+
+#[cfg(not(feature = "no-cmd-presetscan"))]
+fn presetscan(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    start_scan(false, invocation, context, out)
+}
+
+#[cfg(not(feature = "no-cmd-presetscan"))]
+fn presetsweep(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    start_scan(true, invocation, context, out)
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -465,5 +600,50 @@ mod tests {
             run(&mut context, "/nexus-local FREQSCAN 433 125"),
             "🟢 OM: Radio busy."
         );
+    }
+
+    #[cfg(not(feature = "no-cmd-presetscan"))]
+    #[test]
+    fn a_sweep_takes_every_link_once() {
+        let names = |radio: &str| {
+            (0..)
+                .map_while(|index| sweep_preset(radio, index))
+                .collect::<std::vec::Vec<_>>()
+        };
+        let sub_ghz = names("SX1262");
+        assert_eq!(sub_ghz.len(), 38);
+        assert!(sub_ghz.iter().all(|preset| preset.freq_mhz < 1_000.0));
+        assert_eq!(names("LR2021").len(), 48);
+        assert!(sub_ghz.iter().any(|preset| preset.name == "SFNARROW"));
+        assert!(sub_ghz.iter().all(|preset| preset.name.len() > 3));
+        for (at, preset) in sub_ghz.iter().enumerate() {
+            assert!(!sub_ghz[..at].iter().any(|earlier| {
+                (earlier.sf, earlier.bw, earlier.freq_mhz.to_bits())
+                    == (preset.sf, preset.bw, preset.freq_mhz.to_bits())
+            }));
+        }
+    }
+
+    #[cfg(not(feature = "no-cmd-presetscan"))]
+    #[test]
+    fn preset_scan_checks_its_arguments_and_who_asks() {
+        let mut context = TestContext::default();
+        for (text, answer) in [
+            ("PRESETSCAN", "OM: Usage: PRESETSCAN"),
+            ("PRESETSCAN NOPE", "OM: Unknown Preset 'NOPE'"),
+            ("PRESETSCAN SFNARROW 0", "OM: Usage: PRESETSCAN"),
+            ("PRESETSCAN SFNARROW 61", "OM: Usage: PRESETSCAN"),
+            ("PRESETSCAN CANCEL", "OM: No preset scan running."),
+            ("PRESETSWEEP cancel", "OM: No preset scan running."),
+            ("PRESETSWEEP x", "OM: Usage: PRESETSCAN"),
+            ("PRESETSCAN SFNARROW", "OM: Preset scan not supported here."),
+        ] {
+            let reply = run(&mut context, &std::format!("/nexus-local {text}"));
+            assert!(reply.contains(answer), "{text}: {reply}");
+        }
+        for spec in [&PRESETSCAN, &PRESETSWEEP] {
+            assert!(!spec.scope.permits(Origin::Mesh, false));
+            assert!(spec.scope.permits(Origin::Mesh, true));
+        }
     }
 }

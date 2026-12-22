@@ -3166,9 +3166,12 @@ fn ble_name_for(short_name: &str, node_num: u32) -> String<22> {
     name
 }
 
-/// True when LoRa transmission is enabled in the configuration.
+/// True when LoRa transmission is enabled in the configuration, and the
+/// radio is not away on a `PRESETSCAN`.
 pub fn tx_enabled() -> bool {
-    config().lora().map(|lora| lora.tx_enabled).unwrap_or(true) && !region_unset()
+    !crate::preset_scan::listening()
+        && config().lora().map(|lora| lora.tx_enabled).unwrap_or(true)
+        && !region_unset()
 }
 
 /// True when outgoing packets should carry the OK-to-MQTT bit.

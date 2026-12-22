@@ -94,6 +94,7 @@ pub mod notification_pins;
 pub mod phone_data;
 pub mod phone_service;
 pub mod position;
+pub mod preset_scan;
 pub mod radio_stats;
 pub mod radio_task;
 pub mod raw_tunnel;
