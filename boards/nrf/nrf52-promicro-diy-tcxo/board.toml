@@ -96,11 +96,8 @@ features = ["meshcore-app", "mcapp-full", "no-cmd-help"]
 # it at 3db3012; Jenny, 2026-12-20).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-# `LNA`/`SETLNA` out too (1,152 B over at 4ed6208; Jenny, 2026-12-22).
-# External notification out as well (still 224 B over at ead4817; Jenny,
-# 2026-12-22).
 features = ["meshcore-app", "mcapp-full", "persona-rnode", "no-cmd-help"]
-without = ["module-mesh-beacon", "module-external-notification"]
+without = ["module-mesh-beacon"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).
