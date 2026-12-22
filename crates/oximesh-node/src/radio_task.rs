@@ -3353,7 +3353,10 @@ fn answer_requests(
                 let reply = crate::admin::handle(&request);
                 let refusal = reply.as_ref().and_then(routing_error_in);
                 pending.note_outcome(header.from.as_u32(), header.id.as_u32(), refusal);
-                if let Some(reply) = reply {
+                if let Some(mut reply) = reply {
+                    if reply.hop_limit == 0 {
+                        reply.hop_limit = state::hop_limit();
+                    }
                     state::queue_phone_packet(reply.clone());
                     send_phone_packet(reply, pending, queue)?;
                     replied = true;
@@ -4377,7 +4380,9 @@ fn send_local_packet(
     };
 
     let to = NodeNum::from_u32(packet.to);
-    let hop_limit = if packet.hop_limit == 0 && !injected {
+    // 0 with an ACK wanted: the app has no preference. 0 without one is a
+    // real zero-hop packet (C++ `Router::sendLocal`).
+    let hop_limit = if packet.hop_limit == 0 && packet.want_ack && !injected {
         state::hop_limit()
     } else {
         packet.hop_limit.min(HopLimit::MAX)
@@ -5910,6 +5915,34 @@ mod tests {
             tracked(&pending),
             "a DM reply wants an ACK and gets retries"
         );
+    }
+
+    #[test]
+    fn an_app_packet_with_zero_hops_stays_zero_hop_unless_it_wants_an_ack() {
+        use oximesh_proto::meshtastic::{Data, MeshPacket, MeshPacket_, PortNum};
+        let _lock = crate::state::node_test_lock();
+        let hops = |asked: u8, want_ack: bool| {
+            let mut data = Data::default();
+            data.set_portnum(PortNum::PrivateApp);
+            data.set_payload(heapless::Vec::from_slice(b"hi").unwrap());
+            let packet = MeshPacket {
+                to: u32::MAX,
+                hop_limit: asked,
+                want_ack,
+                payload_variant: Some(MeshPacket_::PayloadVariant::Decoded(data)),
+                ..MeshPacket::default()
+            };
+            let mut queue = TxQueue::new();
+            let mut pending = super::PendingAcks::new();
+            super::send_local_packet(packet, false, &mut pending, &mut queue).unwrap();
+            // The header's flags byte: hop limit in bits 0-2, hop start in 5-7.
+            let flags = queue.pop_front().expect("queued").frame[12];
+            (flags & 7, flags >> 5)
+        };
+        let default = crate::state::hop_limit();
+        assert_eq!(hops(0, false), (0, 0));
+        assert_eq!(hops(2, false), (2, 2));
+        assert_eq!(hops(0, true), (default, default));
     }
 
     /// Frames queued after the phone sends `text` as a broadcast.

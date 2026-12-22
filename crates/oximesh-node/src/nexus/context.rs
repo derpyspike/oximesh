@@ -821,7 +821,11 @@ impl NexusContext for NodeContext {
         data.set_payload(Vec::from_slice(text.as_bytes()).unwrap_or_default());
         let id = state::next_packet_id();
         let mut packet = MeshPacket::default();
-        packet.set_to(to).set_channel(channel).set_id(id);
+        packet
+            .set_to(to)
+            .set_channel(channel)
+            .set_id(id)
+            .set_hop_limit(state::hop_limit());
         packet.payload_variant = Some(MeshPacket_::PayloadVariant::Decoded(data));
         // Queued but not sent yet: pin it before the radio picks it up.
         crate::split_tx::pin(id, pin);
@@ -1864,7 +1868,8 @@ fn send_local(to: u32, channel: u8, want_ack: bool, data: oximesh_proto::meshtas
     packet
         .set_to(to)
         .set_channel(channel)
-        .set_want_ack(want_ack);
+        .set_want_ack(want_ack)
+        .set_hop_limit(state::hop_limit());
     packet.payload_variant = Some(MeshPacket_::PayloadVariant::Decoded(data));
     let _ = state::RADIO_COMMANDS.try_send(state::RadioCommand::SendPacket(packet));
 }
