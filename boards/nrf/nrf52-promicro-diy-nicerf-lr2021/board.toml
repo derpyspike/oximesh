@@ -72,9 +72,10 @@ gps_enable = "P0_24"
 led = "P0_15"
 
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
-# image's features and its subvariants.
+# image's features and its subvariants. No `LNA`/`SETLNA`: no ProMicro DIY
+# board has a switchable LNA (Jenny, 2026-12-22).
 [release]
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin"]
+features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin", "no-cmd-lna"]
 
 # The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
 # the full app (repeater and room-server management); repeater admin of this

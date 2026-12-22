@@ -46,7 +46,7 @@ as `-spain` (SFNarrow built in, see [`../defaults/README.md`](../defaults/README
 | Mesh-Tracker X1 | environment telemetry (SPA06), contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` (without the Nexus `HELP` command: flash) |
 | ProMicro NiceRF LR2021 | repeater admin, ADS-B | `-oxicore`, `-oxicore-rnode-all` |
 | ProMicro SX1262 (and no-screen) | repeater admin | `-oxicore`, `-oxicore-rnode-all` |
-| ProMicro TCXO | repeater admin | `-oxicore`, `-oxicore-rnode-all` (without MeshBeacon: flash) |
+| ProMicro TCXO | repeater admin | `-oxicore` (without `HELP`: flash), `-oxicore-rnode-all` (also without MeshBeacon) |
 | T1000-E, WisMesh Tag, RAK3401 1W | | `-oxicore`, `-oxicore-rnode-all` |
 | XIAO nRF52840 Kit | contacts on QSPI flash | `-oxicore`, `-oxicore-rnode-all` |
 | XIAO nRF52840 NiceRF LR2021 | contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` |
