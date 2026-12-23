@@ -44,6 +44,10 @@ pub enum Kind {
     HardFault,
     /// The watchdog fired: the executor stopped feeding it.
     Watchdog,
+    /// An assertion inside the S140 SoftDevice failed.
+    SoftDeviceAssert,
+    /// The app touched memory or a peripheral that belongs to the S140.
+    SoftDeviceMemory,
 }
 
 #[repr(C)]
@@ -73,7 +77,8 @@ pub struct Report {
     pub kind: Kind,
     /// Program counter of the interrupted code (zero for a panic).
     pub pc: u32,
-    /// Link register of the interrupted code (zero for a panic).
+    /// Link register of the interrupted code (zero for a panic; the S140's
+    /// `info` for its faults).
     pub lr: u32,
     /// Panic message and location, truncated to [`MESSAGE_LEN`]. ASCII only.
     pub message: heapless::String<MESSAGE_LEN>,
@@ -119,6 +124,8 @@ fn store(kind: Kind, pc: u32, lr: u32, message: &Truncating) {
             Kind::Panic => 1,
             Kind::HardFault => 2,
             Kind::Watchdog => 3,
+            Kind::SoftDeviceAssert => 4,
+            Kind::SoftDeviceMemory => 5,
         },
         pc,
         lr,
@@ -157,6 +164,22 @@ pub fn record_hard_fault(pc: u32, lr: u32) {
     store(Kind::HardFault, pc, lr, &Truncating::new());
 }
 
+/// Records a fault the S140 reported. Call from its fault handler, then
+/// reset. That handler runs inside a HardFault: nothing here may panic.
+///
+/// `info` (Nordic's: 0 = RAM, else the PREGION bits) goes where LR would.
+pub fn record_softdevice(assert: bool, pc: u32, info: u32) {
+    if !enter() {
+        return;
+    }
+    let kind = if assert {
+        Kind::SoftDeviceAssert
+    } else {
+        Kind::SoftDeviceMemory
+    };
+    store(kind, pc, info, &Truncating::new());
+}
+
 /// Records where the CPU was when the watchdog fired.
 ///
 /// Call from the watchdog interrupt. The chip resets about 60 microseconds
@@ -193,6 +216,8 @@ pub fn take() -> Option<Report> {
         1 => Kind::Panic,
         2 => Kind::HardFault,
         3 => Kind::Watchdog,
+        4 => Kind::SoftDeviceAssert,
+        5 => Kind::SoftDeviceMemory,
         _ => return None,
     };
     let len = (record.len as usize).min(MESSAGE_LEN);

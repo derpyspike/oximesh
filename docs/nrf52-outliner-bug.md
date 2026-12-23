@@ -79,8 +79,11 @@ Two traps on the way:
   before it. The message is encoded once before it is signed, to see whether
   it still fits.
 
-## Still open
+## Why there was no crash record
 
-`crash-capture` recorded nothing: the chip reset with `LOCKUP` and even a
-HardFault handler that uses no stack never ran. Why is not known. Until it
-is, a `LOCKUP` without a record says nothing about the cause.
+The runaway code wrote to memory of the SoftDevice. The SoftDevice's memory
+watch saw it and called our fault handler, from inside a HardFault. That
+handler was a `panic!`, and since `a9c6c26` (2026-11-29) a panic is a trap:
+a trap inside a HardFault is a `LOCKUP`, before anything is recorded. Now the
+handler (`oximesh_softdevice_fault`) writes the record and resets, without a
+panic. The next boot says `S140 memory pc=...`.

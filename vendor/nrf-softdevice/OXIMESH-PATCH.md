@@ -61,3 +61,8 @@ Regenerating (`gen.sh`) needs, besides the README's setup:
 
 With that setup the generator reproduces the committed 7.3.0 bindings item
 for item (only the order of items differs, from directory walk order).
+
+- `softdevice.rs`: the fault handler calls `oximesh_softdevice_fault`, which
+  the application defines, instead of `panic!`. The SoftDevice calls it from
+  inside a HardFault, where our panics (traps) lock the CPU up without a
+  crash record.

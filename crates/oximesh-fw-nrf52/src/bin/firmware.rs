@@ -148,6 +148,26 @@ unsafe fn HardFault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
     crash_exit(10)
 }
 
+/// The S140 found a fault: its own assertion, or our code in its memory.
+/// It calls this from inside a HardFault, so no `panic!` (a trap there is a
+/// `LOCKUP` without a record).
+#[cfg(feature = "ble-s140")]
+#[no_mangle]
+fn oximesh_softdevice_fault(id: u32, pc: u32, info: u32) -> ! {
+    #[cfg(feature = "crash-capture")]
+    oximesh_fw_nrf52::crash::record_softdevice(
+        id == nrf_softdevice::raw::NRF_FAULT_ID_SD_ASSERT,
+        pc,
+        info,
+    );
+    #[cfg(not(feature = "crash-capture"))]
+    let _ = (id, pc, info);
+    #[cfg(any(feature = "panic-led", feature = "crash-capture"))]
+    crash_exit(5);
+    #[cfg(not(any(feature = "panic-led", feature = "crash-capture")))]
+    cortex_m::peripheral::SCB::sys_reset()
+}
+
 // WDT interrupt trampoline. The nRF52 watchdog raises it shortly before the
 // reset; the trampoline passes the interrupted stack pointer to wdt_capture.
 #[cfg(feature = "crash-capture")]
@@ -311,10 +331,11 @@ fn report_previous_run(spawner: Spawner, reason: &'static str) {
             let _ = write!(text, "boot: reset={reason} after panic:");
         }
         Some(report) => {
-            let what = if report.kind == Kind::HardFault {
-                "HardFault"
-            } else {
-                "hang"
+            let what = match report.kind {
+                Kind::HardFault => "HardFault",
+                Kind::SoftDeviceAssert => "S140 assert",
+                Kind::SoftDeviceMemory => "S140 memory",
+                _ => "hang",
             };
             let _ = write!(
                 text,

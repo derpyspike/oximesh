@@ -65,6 +65,8 @@ first lines after the reboot are one of:
 |------|---------|
 | `boot: reset=software after panic:` followed by the message | A Rust panic. The message names the file and line, or the MPSL or controller assertion |
 | `boot: reset=software HardFault pc=0x... lr=0x...` | A CPU fault at that address |
+| `boot: reset=software S140 memory pc=0x... lr=0x...` | Our code at `pc` touched memory or a peripheral of the SoftDevice, often a runaway pointer. `lr` is not the link register here: 0 is RAM or flash, else the peripheral bits (PREGION) |
+| `boot: reset=software S140 assert pc=0x... lr=0x...` | An assertion inside the SoftDevice failed at `pc`; most often interrupts were off too long |
 | `boot: reset=watchdog hang pc=0x... lr=0x...` | The executor stopped running; this is where the CPU was |
 | `boot: reset=watchdog, no hang record` | The watchdog fired but its interrupt could not run: the CPU was stuck inside a critical section, with interrupts off, or in another priority-0 interrupt handler |
 | `boot: reset=power-on` or `pin`, nothing else | No crash was recorded |
@@ -97,9 +99,12 @@ What a hang address tells you:
 
 ## Caveats
 
-- **`LOCKUP` and no record** can be any crash, not only a stack overflow: see
-  [nrf52-outliner-bug.md](nrf52-outliner-bug.md) (2026-12-23), also for how to
-  find the place without a record.
+- **`LOCKUP` and no record**: a fault inside the fault handling, such as a
+  stack that is used up. In images from `a9c6c26` (2026-11-29) up to
+  2026-12-23 it was also every fault the SoftDevice reports: it calls our
+  handler from inside a HardFault, and that handler was a `panic!`, which is
+  a trap in these builds. How to find the place without a record:
+  [nrf52-outliner-bug.md](nrf52-outliner-bug.md).
 - **The watchdog cannot be stopped** and survives a soft reset. It keeps
   counting during sleep, and during an admin-triggered reboot into the
   bootloader. Whether the bootloader feeds it in DFU mode was not checked,
