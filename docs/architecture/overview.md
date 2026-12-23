@@ -180,7 +180,7 @@ The real feature flags live in each firmware crate's `Cargo.toml`
   `busy-led-smoke`, `panic-led`, and the flash tools `fs-dump` and
   `fs-restore`.
 
-The Nexus-style gates (`jencore`, `jentag`, `microreticulum`, `jenwan`,
+The Nexus-style gates (`jentag`, `microreticulum`, `jenwan`,
 per-radio `sx126x`/`lr2021`/`sx128x`, `display-ssd1306`) do not exist as
 Cargo features. OxiCore and OxiRNode personas are always compiled into
 `oximesh-node`.

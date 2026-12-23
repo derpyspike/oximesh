@@ -13,7 +13,7 @@ plain Markdown so it can be updated as the work teaches us something.
 
 Replace the C++ Nexus firmware with a Rust firmware that is:
 
-- wire-compatible with Meshtastic, JenCore/MeshCore, RNode/Reticulum and
+- wire-compatible with Meshtastic, MeshCore, RNode/Reticulum and
   LoRaWAN peers;
 - compatible with the existing on-flash configuration, identity and vaults;
 - maintainable by a small team, with small crates and readable code;
@@ -69,7 +69,7 @@ source into this tree and we do not modify it.
 - Full TFT/touch UI, keyboard, games.
 
 Moved into scope since (see `parity-plan.md`): MQTT (done 2026-11-28), the
-Wi-Fi OTA upload (done both ways, plus A/B), JenCore/OxiCore and OxiRNode,
+Wi-Fi OTA upload (done both ways, plus A/B), OxiCore and OxiRNode,
 TIER and LR2021 multi-SF on the Seeed Mesh-Tracker-X1, the I2C sensors that
 matter.
 - Portduino, RP2040/RP2350, STM32WL, nRF54, other ESP32 variants.
@@ -120,7 +120,7 @@ oximesh-radio          radio traits and modulation-neutral configuration types
 oximesh-radio-sx126x   SX1262/SX1268/LR11x0 facade over vendored lora-phy
 oximesh-mesh           MeshPacket, channels, NodeDB, C++ relay rules and packet
                        history, route health
-oximesh-meshcore       MeshCore/JenCore frame and group-text codecs
+oximesh-meshcore       MeshCore frame and group-text codecs
 oximesh-module         module ingress/send contract
 oximesh-node           platform-neutral state, admin, radio task and phone data (the hub)
 oximesh-nexus          Rust Nexus command parser and status rendering
@@ -315,7 +315,7 @@ work list in [`../TODO.md`](../TODO.md).
 - [x] Persona seam: `oximesh-persona` (`Persona`, `PersonaSet`,
   `PersonaAction`, `HostLink`), `MeshtasticPersona` in `radio_task`, CORE and
   RNODE tabs (9382c26).
-- [ ] MeshCore/JenCore persona and phone channel bridge. `OxiCorePersona` is
+- [ ] MeshCore persona and phone channel bridge. `OxiCorePersona` is
   raw-frame only; no group decode or phone bridge yet.
 - [ ] RNode/Reticulum persona with KISS TCP and NUS BLE. KISS over TCP 7633 on
   ESP32-S3 behind `persona-rnode` (3bc60a4), not verified on hardware; NUS BLE
@@ -331,7 +331,7 @@ work list in [`../TODO.md`](../TODO.md).
 
 1. Finish position and telemetry (GPS, battery, environment).
 2. Nexus command layer and vault.
-3. JenCore/MeshCore and hybrid sync.
+3. MeshCore and hybrid sync.
 4. JenRNode/KISS and Reticulum interop.
 5. JenWAN and JenTag.
 6. LR2021/TIER/Madrid and Seeed X1/RAK3401.

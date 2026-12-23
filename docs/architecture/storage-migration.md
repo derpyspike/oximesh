@@ -46,7 +46,7 @@ Planned, not implemented:
 - The atomic write helper (§5): `oximesh-store` declares `write_atomic` and
   `temp_path()`, but nothing implements or calls them.
 - The "imported from C++" mark and a wider degraded mode (§4, §7).
-- The JenCore files (`/jencore.bin`, `/prefs/jencore_*.bin`, legacy
+- The OxiCore files (`/jencore.bin`, `/prefs/jencore_*.bin`, legacy
   `meshcore_*.bin`), `/jenwan.bin`, `warm.dat`, `transmit_history.dat` and
   the message store are not read yet. On ESP32 they stay on disk untouched;
   on nRF the migration carries every file it finds.
@@ -75,7 +75,7 @@ From the oracle (`src/mesh/NodeDB.h`, `src/modules/NexusModule.*`,
 | `/prefs/uiconfig.proto` | `DeviceUIConfig` |
 | `/prefs/cannedConf.proto`, `/prefs/ringtone.proto` | canned messages, ringtone |
 | `/nexus.bin` | Nexus vault, versioned image |
-| `/jencore.bin` | JenCore vault |
+| `/jencore.bin` | OxiCore vault |
 | `/jenwan.bin` | JenWAN keys and session |
 
 The event-profile variants (`event-config.proto`, `event-channels.proto`) are

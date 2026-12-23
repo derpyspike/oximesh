@@ -45,14 +45,14 @@ protocols at once, on one radio:
 - **Meshtastic.** The full node: routing, NodeDB, PKI direct messages,
   telemetry, MQTT, admin and the phone API over USB, BLE and Wi-Fi. The
   upstream Meshtastic apps work unchanged.
-- **MeshCore (OxiCore).** A MeshCore/JenCore repeater and client,
-  interoperable on air with C++ JenCore and MeshCore. Works integrated in
-  the Meshtastic app, and **MeshCore phone apps** connect to the node too.
+- **MeshCore (OxiCore).** A MeshCore repeater and client, interoperable on
+  air with MeshCore. Works integrated in the Meshtastic app, and **MeshCore
+  phone apps** connect to the node too.
   You can also use the [Jentastic Android App](https://github.com/derpyspike/nexus-android).
 - **RNode (OxiRNode).** The node works as an RNode for Reticulum hosts
   (`rnsd`, Sideband, NomadNet).
 - **TIER.** Several spreading factors on one LR2021 radio at once, each
-  protocol on its own tier.
+  protocol or protocols on its own tier.
 - **ADS-B.** On LR2021 boards the radio can be switched to 1090 MHz to
   receive aircraft position broadcasts (`/nexus-local SETADSB ON`); whole
   Mode S frames go to the phone over the raw tunnel. The mesh pauses while
@@ -62,20 +62,6 @@ And around them the **Nexus console** (`/nexus …`): firewall, node lists,
 storage and vault, OTA, TIER, relay statistics and much more, with the same
 replies as C++.
 
-New in 0.2.0:
-
-- **MeshCore apps do more.** They manage other repeaters and room servers,
-  an OxiMesh node can be logged in to as a repeater
-  ([repeater admin](docs/oxicore-repeater-admin.md)), and boards with PSRAM
-  can host a [room](docs/oxicore-room-server.md) with an identity of its own.
-- **Three images per nRF52 board**: plain, `-oxicore` and
-  `-oxicore-rnode-all`; ESP32-S3 boards with PSRAM carry everything in one.
-- **Updates.** A/B slots with fallback next to the Wi-Fi OTA loader
-  (`OTAMODE AB`), and signed updates in checked blocks over USB and the
-  radio (build feature `radio-ota`, in no release image yet):
-  [plan](docs/ota-plan.md), [protocol](docs/ota-protocol.md).
-- **Clock from NTP** on Wi-Fi nodes, screens that always time out, and the
-  [LEDs explained](docs/leds.md).
 
 ## Start here
 
@@ -167,7 +153,7 @@ crates/
   oximesh-node/                 the platform-neutral node
   oximesh-nexus/                the Nexus console
   oximesh-firewall/             drops, lists, rate limits
-  oximesh-meshcore/             MeshCore / JenCore frames and relay
+  oximesh-meshcore/             MeshCore frames and relay
   oximesh-meshcore-companion/   the MeshCore companion (app) protocol
   oximesh-rnode/                RNode KISS framing
   oximesh-hybrid/               TIER: the multi-SF table and classifier
@@ -203,7 +189,7 @@ docs/                           plans, architecture, ADRs, bring-up notes
 - [`docs/ota-plan.md`](docs/ota-plan.md) and
   [`docs/ota-protocol.md`](docs/ota-protocol.md): A/B updates and signed
   updates over the radio.
-- [`docs/oxicore.md`](docs/oxicore.md): OxiCore, the MeshCore/JenCore
+- [`docs/oxicore.md`](docs/oxicore.md): OxiCore, the MeshCore
   persona, and every `JC` command.
 - [`docs/oxicore-room-server.md`](docs/oxicore-room-server.md): a MeshCore
   room hosted on the node, with an identity of its own (boards with PSRAM).
@@ -225,9 +211,9 @@ keep their licence files under [`vendor/`](vendor/).
 | --- | --- | --- | --- | --- |
 | Nexus / Jentastic firmware | <https://github.com/derpyspike/jentastic> | Jenny (`derpyspike`) and contributors | AGPLv3 | The C++ firmware OxiMesh rewrites, and its specification |
 | Meshtastic firmware | <https://github.com/meshtastic/firmware> | Meshtastic project and contributors | GPL-3.0 | Upstream firmware base |
-| Meshtacore firmware | <https://github.com/xejarque/meshtacore-firmware> | Xavi (`xejarque`) and contributors | GPL-3.0 + AGPL-3.0 mix | Basis for JenCore; itself a fork of Jentastic |
-| MeshCore | <https://github.com/meshcore-dev/MeshCore> | Scott Powell / rippleradios.com; MeshCore project | MIT | JenCore protocol and implementation reference; the companion protocol for the MeshCore apps |
-| Dutch-MeshCore MeshCore | <https://github.com/Dutch-MeshCore/MeshCore> | Scott Powell / rippleradios.com; Dutch-MeshCore | MIT | JenCore reference fork for certain features. |
+| Meshtacore firmware | <https://github.com/xejarque/meshtacore-firmware> | Xavi (`xejarque`) and contributors | GPL-3.0 + AGPL-3.0 mix | Basis for the C++ Nexus MeshCore code that OxiCore is ported from; itself a fork of Jentastic |
+| MeshCore | <https://github.com/meshcore-dev/MeshCore> | Scott Powell / rippleradios.com; MeshCore project | MIT | Protocol and implementation reference for OxiCore; the companion protocol for the MeshCore apps |
+| Dutch-MeshCore MeshCore | <https://github.com/Dutch-MeshCore/MeshCore> | Scott Powell / rippleradios.com; Dutch-MeshCore | MIT | Reference fork for certain OxiCore features. |
 | ZephCore | <https://github.com/liquidraver/ZephCore> | `liquidraver` and ZephCore contributors | MIT | OxiCore reference: the adaptive relay timing (`ContentionTracker`) and some MeshCore companion behaviour |
 | microReticulum | <https://github.com/attermann/microReticulum> | Chad Attermann (`attermann`) and contributors | Apache-2.0 | C++ Reticulum stack used for JenRNode |
 | microReticulum_Firmware | <https://github.com/attermann/microReticulum_Firmware> | Chad Attermann (`attermann`) and contributors | GPL-3.0 | RNode firmware reference for JenRNode |
@@ -250,7 +236,7 @@ keep their licence files under [`vendor/`](vendor/).
 ## Licence
 
 AGPL-3.0-or-later. OxiMesh is a derivative work of the AGPL-licensed Nexus
-and Meshtastic firmware. See [`LICENSE`](LICENSE).
+and indirectly of the variously licenced references above. See [`LICENSE`](LICENSE).
 
 ### Additional permission (AGPL §7)
 

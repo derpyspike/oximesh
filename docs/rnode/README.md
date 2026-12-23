@@ -70,14 +70,14 @@ node still answers 1.85 and follows that version.
 ## Radio paths
 
 - **SX1262 with the hybrid sync word** (`0x14B4`): nothing but the frame
-  tells RNode from Meshtastic or JenCore. A frame shaped like RNode's (header
+  tells RNode from Meshtastic or OxiCore. A frame shaped like RNode's (header
   bits 1..3 clear, at least 20 bytes, hop count <= 128) or the second half
-  of a waiting split packet goes to OxiRNode **first**, then JenCore and
+  of a waiting split packet goes to OxiRNode **first**, then OxiCore and
   Meshtastic carry on as before (Jenny, 2026-12-03). An RNode header byte
   can pass as a MeshCore one, hence first.
 - **Pure `0x1424`**: non-MeshCore frames are RNode's, as before.
 - **LR2021 TIER**: the `RNODE` tier's detector says RNode; on shared tiers
-  frames that are not JenCore's and not ours go to RNode (C++ order).
+  frames that are not OxiCore's and not ours go to RNode (C++ order).
 - **TX**: on the tier carrying RNode with TIER on, else on our link with
   sync `0x1424` and RNode's preamble (24 ms, at least 18 symbols). The two
   frames of a split packet are queued one after
@@ -103,7 +103,7 @@ node still answers 1.85 and follows that version.
   host sends while its radio is off are dropped (a real RNode sends
   nothing), with a `READY`. TIER (LR2021 side
   detectors) is off meanwhile; everything heard goes to the host; queued
-  Meshtastic frames are dropped and JenCore does not relay. When the host
+  Meshtastic frames are dropped and OxiCore does not relay. When the host
   leaves or turns its radio off, OxiMesh's link and TIER come back.
 - `MICRORETICULUM`: C++ only; answered "not compiled in".
 

@@ -14,7 +14,7 @@ For how to use the protocols, see [`quick-start.md`](quick-start.md).
 | | ESP32-S3 release images | nRF52840 release images |
 |---|---|---|
 | Meshtastic (routing, NodeDB, PKI DMs, telemetry, admin, phone API) | ✅ USB, BLE, Wi-Fi (TCP 4403), MQTT | ✅ USB, BLE; MQTT through the phone app's proxy |
-| OxiCore (MeshCore / JenCore relay, `JC` channels and DMs) | ✅ every image | ✅ every image |
+| OxiCore (MeshCore relay, `JC` channels and DMs) | ✅ every image | ✅ every image |
 | MeshCore phone apps | ✅ every image: BLE (Nordic UART) and Wi-Fi (TCP 5000) | in the `-oxicore` and `-oxicore-rnode-all` images, BLE |
 | The full MeshCore app: managing other repeaters and room servers (`mcapp-full`) | ✅ every image | in the `-oxicore` and `-oxicore-rnode-all` images |
 | OxiCore repeater admin: logging in to this node as to a MeshCore repeater | ✅ every image | the ProMicro boards' plain images; the `-oxicore` and `-oxicore-rnode-all` images |
@@ -141,7 +141,7 @@ out). OxiRNode costs about 9 KB.
 | Meshtastic core: routing, NodeDB, PKI DMs, traceroute, position, device telemetry, admin, HopScaling | ✅ 50 nodes | ✅ 50 nodes |
 | MQTT (through the phone app's proxy) | ✅ | ✅ |
 | Nexus console, firewall, `/nexus FAULTS` | ✅ | ✅ |
-| OxiCore (MeshCore / JenCore relay, `JC` channels and DMs) | ✅ | ✅ |
+| OxiCore (MeshCore relay, `JC` channels and DMs) | ✅ | ✅ |
 | MeshCore phone apps over BLE | in the `-oxicore…` images | in the `-oxicore…` images |
 | OxiRNode | in the `-oxicore-rnode-all` image (which has no MeshBeacon: flash) | in the `-oxicore-rnode-all` image |
 | Phone API over BLE and USB | ✅ | ✅ |

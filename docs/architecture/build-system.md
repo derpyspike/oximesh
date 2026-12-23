@@ -69,7 +69,7 @@ intended shape is:
 
 ```toml
 # profiles/jenny.toml
-features = ["jencore", "rnode", "display"]
+features = ["persona-oxicore", "rnode", "display"]
 ```
 
 `xtask build --board heltec-v4 --profile jenny` would merge the board manifest

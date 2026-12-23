@@ -110,7 +110,7 @@ storage commands. Verified on the V3, with a second Nexus-aware node on the
 mesh channel. Still read-only and open: `FNODE`, `NODES28`, `FIXMYINFO`,
 `ADMINS`, `METRICS`, `MODULES`, `FULLCONFIGDUMP`, `VAULT DIFF`, the
 hop, packet, channel, relay, transport, signature, verify and MQTT stats,
-`TM`, and the `JENCORE`/`JRNODE` status.
+`TM`, and the `JC`/`JRNODE` status.
 
 ### Phase 1 — C++-style phone backlog and live TX (done, except DM echo)
 
@@ -152,7 +152,7 @@ RX restore.
 
 ### Phase 6 — personas and hardware-specific commands (open, `WIFIOTA` done)
 
-`TIER` mutations, `SPLIT`, `JENCORE`, `JRNODE`, `SETFSK`/`SETFLRC`,
+`TIER` mutations, `SPLIT`, `JC`, `JRNODE`, `SETFSK`/`SETFLRC`,
 `G3`/`LNA`, `VOLT`/`PMGT`/`POWER`/`ENV`/`INALM`/`ACC`, `GPIO`, `PSRAM`, `JW`.
 Every name gets registered; unsupported hardware returns a clear `not
 supported on this build` response. `LR2021_SF` (`MULTISF`) is left out:

@@ -98,7 +98,7 @@ Where things stand (2026-11-28):
 - nRF52: OxiMesh converts the C++ LittleFS v1 image once into littlefs v2 in
   the same region and geometry (verified on the Wio). Going back to C++ means
   a fresh filesystem; this one-way conversion is a decision, not a gap.
-- `/jencore.bin` and the other JenCore files are not used yet.
+- `/jencore.bin` and the other OxiCore files are not used yet.
 
 See `storage-migration.md`.
 
@@ -134,7 +134,7 @@ Rules:
 | Wi-Fi OTA | C++ Nexus ↔ OxiMesh | verified both ways with `meshtastic --ota-update` |
 | MQTT downlink/uplink | broker via phone proxy | verified; direct mode connects to Pixie |
 | Nexus console replies | C++ Nexus captures | compared with `scripts/nexus-oracle.py` per command |
-| JenCore text/path | MeshCore companion | post-v1 |
+| OxiCore text/path | MeshCore companion | post-v1 |
 | RNode | `rnsd` / Sideband / Columba | post-v1 |
 | LoRaWAN | TTN | post-v1 |
 

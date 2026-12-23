@@ -21,7 +21,7 @@ checked against source, not docs. [`TODO.md`](../TODO.md) stays the fine-grained
      names with aliases, counted from `handleNexusCommand`
      (`src/modules/NexusCommands.cpp:571-11160`). OxiMesh has 178 / 281
      (2026-11-28), about 171 of the C++ primary commands.
-  3. **JenCore ↔ OxiCore parity:** OxiCore behaves like JenCore on air and
+  3. **MeshCore parity:** OxiCore behaves like C++ Nexus on air and
      towards the phone.
   4. **Drop-in storage:** OxiMesh flashed over a Nexus board keeps its state,
      by reading the same files or by converting them once. On nRF the
@@ -62,8 +62,8 @@ Sizes are rough relative effort: **S** about a day, **M** a few days,
 | MQTT | C++ uplink/downlink; direct over Wi-Fi (connected to Pixie) and through the phone proxy on every board (HW end to end); map reports; RAW gateway |
 | Updates | Wi-Fi OTA both ways C++ ↔ OxiMesh with the stock CLI (HW); OxiMesh A/B mode with health check and ROLLBACK (HW) |
 | Nexus console | 178 commands / 281 names (2026-11-28), about 171 of the 177 C++ primary commands; framework (roots, `-local`, OM paging, signed jittered replies) HW |
-| JenCore/OxiCore | Relay (flood/direct, regions, discovery, TRACE/PING, signed ADVERTs), hybrid receive, companion (`JC:` channel texts and DMs, contacts, delivery reports, `jc_*` phone fields) and the `JC` commands; checked on air against C++ on the V3 (2026-11-29). Not yet run on an nRF52; with TIER the MeshCore tier's frames come and go on its side SF (2026-12-01, not on air yet). Raw tunnel (JRAW) both ways since `40f3386` (2026-12-02). Sending needs a valid time, as C++ |
-| Storage | ESP `/prefs` and `/nexus.bin` drop-in both ways (HW); nRF converts the C++ LittleFS v1 image one-way (HW on the Wio); `/oximesh.bin` for OxiMesh-only settings; JenCore files not used yet; backups and BLE bonds in OxiMesh formats (below) |
+| OxiCore | Relay (flood/direct, regions, discovery, TRACE/PING, signed ADVERTs), hybrid receive, companion (`JC:` channel texts and DMs, contacts, delivery reports, `jc_*` phone fields) and the `JC` commands; checked on air against C++ on the V3 (2026-11-29). Not yet run on an nRF52; with TIER the MeshCore tier's frames come and go on its side SF (2026-12-01, not on air yet). Raw tunnel (JRAW) both ways since `40f3386` (2026-12-02). Sending needs a valid time, as C++ |
+| Storage | ESP `/prefs` and `/nexus.bin` drop-in both ways (HW); nRF converts the C++ LittleFS v1 image one-way (HW on the Wio); `/oximesh.bin` for OxiMesh-only settings; OxiCore files not used yet; backups and BLE bonds in OxiMesh formats (below) |
 | Hybrid/TIER | The C++ `MultiSFConfig` table and the full `TIER` command, stored in the vault as C++ (2026-11-28); the LR2021 driver with side detectors steers the radio (2026-12-01, row below); RX/TX and `TIER MADRID` on hardware on Delcatty, a CutreTech LR2021 (b66a6fd, 2026-12-07). Hybrid RX `0x14B4` on SX1262 is on whenever OxiCore is built in |
 | Boards | V3 and Wio HW (both with a 50-node NodeDB, as their Nexus builds); V4, XIAO S3, ProMicro build only |
 
@@ -83,7 +83,7 @@ Do these first; later phases build on them.
 ## Phase 1: drop-in storage (pillar 4)
 
 Goal: flash OxiMesh over Nexus and keep owner, channels, config, NodeDB,
-Nexus vault and JenCore identity. Flashing Nexus back keeps them on ESP32;
+Nexus vault and OxiCore identity. Flashing Nexus back keeps them on ESP32;
 on nRF the conversion is one-way.
 
 | Item | Size | Notes |
@@ -99,7 +99,7 @@ on nRF the conversion is one-way.
 | `/jencore.bin`, `/prefs/jencore_identity.bin`, `/prefs/jencore_contacts.bin` (and legacy `meshcore_*.bin`) | M | Preserve on day one, even before OxiCore uses them (Phase 4). |
 | `/jenwan.bin` | S | Preserve untouched until JenWAN exists. |
 | `/prefs/warm.dat`, `/prefs/transmit_history.dat` | S–M | Upstream files; read or at least preserve. |
-| `/Messages_<label>.msgs` (upstream `MessageStore`), `/prefs/hopScalingState.bin` (HopScaling histogram), legacy `/prefs/meshcore_identity.bin` + `/prefs/meshcore_contacts.bin` (C++ `JenCoreStore` migrates them into `/jencore.bin`) | S each | Found on the C++ V3 dump. Preserve from day one; read the JenCore legacy pair when OxiCore starts. The message store goes with Phase 2 text history. |
+| `/Messages_<label>.msgs` (upstream `MessageStore`), `/prefs/hopScalingState.bin` (HopScaling histogram), legacy `/prefs/meshcore_identity.bin` + `/prefs/meshcore_contacts.bin` (C++ `JenCoreStore` migrates them into `/jencore.bin`) | S each | Found on the C++ V3 dump. Preserve from day one; read the OxiCore legacy pair when OxiCore starts. The message store goes with Phase 2 text history. |
 | BLE bonds | M | C++ Bluefruit/NimBLE bonds are in their own formats; OxiMesh uses `/prefs/ble_bonds.bin`. Either convert or accept one re-pair (and say so). |
 | Wio external QSPI flash | S | C++ provisions `/ext` and `/secondary` but routes no data there; preserve, do not format. |
 
@@ -152,15 +152,15 @@ lands with oracle text-diff tests (Phase 0) and updates
 | 3i Security/trust | SECURITY bits (REQUIRE_SIG, ALLOW_DM, SILENT_LOG, AUTO_FAV_*, BYPASS_RP), SKEY (4 keys), CHECKSIG, FEATURES, compile-time master keys `NEXUS_MASTER_KEY_1..4`, replay ring | L | Vault; trust model in C++ `docs/manual.md`. Master keys come in at build time like `build-nexus.sh` (sourced from `nexus-keys-lib.sh`), never stored in the repo. |
 | 3j Messaging/alerts | TEXT, TEXTC, DM, DMTEST, DMF, SENDSTATUS, STATUSPS, SENDPOS, TRACE, PPING, TA, MA, BELL, PLAY, STARWARS | M | Buzzer only where a board has one |
 | 3k Telemetry/hardware | TELEMETRY (full), ENV, POWER, PMGT, METRICS, POS (full), VOLT (4 rules), SENSORS, GPIO, ACC, INALM, TM | M | Sensors (Phase 2) |
-| 3l Automation | ALIAS (16), MACRO (4), GROUP (4), CRON (8) | M | Vault. Fix the C++ alias bug: `MC` goes to JenCore; MACRO keeps `MACRO` and `MR` (run). Note it in the docs as a deliberate difference. |
+| 3l Automation | ALIAS (16), MACRO (4), GROUP (4), CRON (8) | M | Vault. Fix the C++ alias bug: `MC` goes to OxiCore; MACRO keeps `MACRO` and `MR` (run). Note it in the docs as a deliberate difference. |
 | 3m Vault/filesystem | SAVE/LOAD on `/nexus.bin`, VAULT, VAULT DIFF, **FREEZE** (production nodes run read-only; on nRF this also avoids the 4 KiB copy-erase-rewrite on every save), DBFLUSH, BSAVE, BLOAD, LS, RM, CAT, FS, EXT, NODEDB, DBINFO | M | Done except VAULT DIFF, BSAVE/BLOAD and EXT. SAVE also writes `/oximesh.bin`. |
 | 3n OTA | WIFIOTA/OTA/OTAINFO | S | Done 2026-11-28, plus OxiMesh `OTAMODE` and `ROLLBACK` (A/B). |
-| 3o Persona commands | JENCORE/JC (+22 subcommands), JRNODE, RNS, JENWAN, JENTAG | per persona | Phases 4 and 5 |
+| 3o Persona commands | JC (+22 subcommands), JRNODE, RNS, JENWAN, JENTAG | per persona | Phases 4 and 5 |
 
-## Phase 4: OxiCore ↔ JenCore (pillar 3)
+## Phase 4: OxiCore (pillar 3)
 
-JenCore is the MeshCore over-air protocol plus a bridge into the Meshtastic
-phone app (`src/mesh/JenCoreRepeater.*`, `JenCoreCompanion.*`).
+OxiCore is the MeshCore over-air protocol plus a bridge into the Meshtastic
+phone app (C++: `src/mesh/JenCoreRepeater.*`, `JenCoreCompanion.*`).
 
 | Item | Size | Notes |
 |---|---|---|
@@ -169,7 +169,7 @@ phone app (`src/mesh/JenCoreRepeater.*`, `JenCoreCompanion.*`).
 | Repeater/sniffer/relay: flood relay, path hash size 1–3, flood limits, advert intervals, regions (home, unscoped), discovery, trace observer | L | |
 | Companion bridge, group text: `JC:`/`MC:` channels, GRP_TXT AES-128 + 2-byte HMAC, `#hashtag` keys = SHA256("#name")[:16] | M | Group codec already exists in `oximesh-meshcore`. |
 | Companion bridge, direct messages: TXT_MSG over ECDH shared secret, ACK/PATH_ACK, adverts, pseudo-nodes (`0x4D430001`) | L | |
-| Phone metadata: `jc_flags`/`jc_relay_node`/`jc_path` (MeshPacket tags 65–67) | S | Proto regeneration. Nexus 2.8.301: `jc_path` 24 → 20 bytes, its 4 bytes to `rx_sf_tier` (tag 68, SF low nibble, TIER high nibble, phone and MQTT only). Done 2026-12-01; OxiMesh receives on the main detector only, so the tier is always 0. `rx_frequency_error` (63, Hz) and `rx_coding_rate` (64, raw header CR) added the same day, as C++ sets them on phone, MQTT, JenCore companion and implicit-ACK packets. SX1262: the undocumented FEI register 0x076B (RadioLib scaling, now with the exact bandwidth: 62.5 kHz was taken as 62) and the CR register; LR2021: `freq_offset` and CR from the one GetLoraPacketStatus read, now 9 bytes (datasheet Rev 2.2; C++ 2.8.301 reports 0 there). 🔴 LR2021 `freq_offset` layout and sign, and whether its CR is the frame's own, need a bench check. Also fixed: MQTT and JenCore companion packets never encoded `rx_rssi` (explicit presence not set). |
+| Phone metadata: `jc_flags`/`jc_relay_node`/`jc_path` (MeshPacket tags 65–67) | S | Proto regeneration. Nexus 2.8.301: `jc_path` 24 → 20 bytes, its 4 bytes to `rx_sf_tier` (tag 68, SF low nibble, TIER high nibble, phone and MQTT only). Done 2026-12-01; OxiMesh receives on the main detector only, so the tier is always 0. `rx_frequency_error` (63, Hz) and `rx_coding_rate` (64, raw header CR) added the same day, as C++ sets them on phone, MQTT, OxiCore companion and implicit-ACK packets. SX1262: the undocumented FEI register 0x076B (RadioLib scaling, now with the exact bandwidth: 62.5 kHz was taken as 62) and the CR register; LR2021: `freq_offset` and CR from the one GetLoraPacketStatus read, now 9 bytes (datasheet Rev 2.2; C++ 2.8.301 reports 0 there). 🔴 LR2021 `freq_offset` layout and sign, and whether its CR is the frame's own, need a bench check. Also fixed: MQTT and OxiCore companion packets never encoded `rx_rssi` (explicit presence not set). |
 | Policy ("DerpyCore"): trace alert, name override, block trace/ping/discovery, 8 burner aliases, route-intervene | M | |
 | Raw tunnel "JRAW" (MeshCore/RNode frames in the MeshPacket `encrypted` field to/from the phone) | M | Done `40f3386` (2026-12-02), both ways, as C++. OxiMesh adds type 3, batches of ADS-B frames to the phone (`SETADSB`, `crates/oximesh-node/src/adsb.rs`). |
 | JC console subcommands (ADVERT … STATUS, 22 of them) | M | With 3o. |
@@ -184,7 +184,7 @@ deferred.
 | Item | Size | Notes |
 |---|---|---|
 | **TIER config and command (all boards):** the full C++ surface (`STATUS`, `MAIN`, `SIDE`, `TX`, `TXCHANNEL`, `APPLY`, `MADRID`, `CAT`, `EU868`, `OFF`), `validateMultiSF`, stored as `multiSFConfig` + `tier_channels` in `/nexus.bin` (vault v73) | M | **Done 2026-11-28** (radio actions wait for the LR2021 driver). On a board without an LR2021, C++ does not compile `TIER` at all (`#if USE_LR2021`) and answers `JT: Unknown command 'TIER STATUS'` (seen on the C++ V3); we do the same but keep the stored config. |
-| **LR2021 driver and multi-SF RX** (main + 3 side detectors, frame tier from the detector, raw TX on the right SF/syncword) | XL | **Done 2026-12-01; on hardware since 2026-12-07** (Delcatty, CutreTech LR2021: RX/TX and `TIER MADRID`; Jenny: the whole TIER system at once). Radio: the LR2021 kind in our `lora-phy` takes up to 3 side detectors with RadioLib's checks (0x0224/0x0225) and writes them after every SetRx as Nexus `startReceive` does (parked while the main SF is at or above a side SF); GetLoraPacketStatus names the detector. While TIER is on: the main detector listens with the table's main sync word (`effectiveMainSyncword`); a frame's detector picks its protocol (Meshtastic, RNode persona, JenCore/MeshCore; shared tiers by content, DOUBLESHARED drops Meshtastic); `rx_sf_tier` carries the detector as the tier; Meshtastic (our frames and relays) goes out on the channel's tier (TXCHANNEL, TX slot, first Meshtastic side) with its sync word and power; replies to a request (want_response/ACK to us, or `/nexus`) go back on its tier; JenCore and persona frames on the tier carrying their protocol; RX and TX air time at the real SF, per SF for `CHUTIL`; `TEXTSF`/`TEXTCSF`; a MADRID-style preset with bridges turns JenCore on. Not ported: the RNode engine's BRIDGE mode (OxiMesh's RNode is a persona without modes, and not in the X1 build). C++'s 301 CAD-handoff re-arm is not needed: the radio loop re-arms RX on every pass. Bench: Seeed SenseCAP Mesh-Tracker-X1 (ADR 0005). |
+| **LR2021 driver and multi-SF RX** (main + 3 side detectors, frame tier from the detector, raw TX on the right SF/syncword) | XL | **Done 2026-12-01; on hardware since 2026-12-07** (Delcatty, CutreTech LR2021: RX/TX and `TIER MADRID`; Jenny: the whole TIER system at once). Radio: the LR2021 kind in our `lora-phy` takes up to 3 side detectors with RadioLib's checks (0x0224/0x0225) and writes them after every SetRx as Nexus `startReceive` does (parked while the main SF is at or above a side SF); GetLoraPacketStatus names the detector. While TIER is on: the main detector listens with the table's main sync word (`effectiveMainSyncword`); a frame's detector picks its protocol (Meshtastic, RNode persona, MeshCore; shared tiers by content, DOUBLESHARED drops Meshtastic); `rx_sf_tier` carries the detector as the tier; Meshtastic (our frames and relays) goes out on the channel's tier (TXCHANNEL, TX slot, first Meshtastic side) with its sync word and power; replies to a request (want_response/ACK to us, or `/nexus`) go back on its tier; OxiCore and persona frames on the tier carrying their protocol; RX and TX air time at the real SF, per SF for `CHUTIL`; `TEXTSF`/`TEXTCSF`; a MADRID-style preset with bridges turns OxiCore on. Not ported: the RNode engine's BRIDGE mode (OxiMesh's RNode is a persona without modes, and not in the X1 build). C++'s 301 CAD-handoff re-arm is not needed: the radio loop re-arms RX on every pass. Bench: Seeed SenseCAP Mesh-Tracker-X1 (ADR 0005). |
 | Drop the SX1262 slot rotation idea | S | C++ has no TIER on SX1262, and a single demodulator rotating SF would miss frames. SX1262 keeps what C++ has instead: per-protocol TX syncword (done: persona frames carry their own link) and the hybrid RX syncword `0x14B4`. Done: `HybridScheduler`/`TierTable` (and `next_rx`) were removed when TIER moved to the vault (2026-11-28). |
 | **Hybrid RX `0x14B4` on SX1262** | S | **Done.** With OxiCore built in the radio listens on `0x14B4` (`jencore::rx_link`, `JC HYBRID ON/OFF`, on by default), as C++ `hybridSyncEnabled`. Measured on the Wio (2026-12-04): it decodes RNode at SF5 and SF8 and MeshCore at SF8 as well as the exact `0x1424`. A build without OxiCore stays on `0x24B4`. |
 | **OxiRNode completion:** modes OFF/BRIDGE/STANDALONE, BLE NUS on ESP and nRF (second peripheral link on nRF), host backpressure, hardware test on TCP 7633 | L | **In scope.** |
@@ -201,7 +201,7 @@ deferred.
 | Seeed XIAO S3, nRF52 ProMicro DIY | M each | Build only. |
 | OTA: nRF UF2 drag-drop and DFU on hardware; BLE DFU from the app | M | ESP32 Wi-Fi OTA is done both ways with the stock CLI, and A/B mode exists (2026-11-28). |
 | S140: store bond sys attrs (CCCD, Service Changed) like Bluefruit; exercise long writes | M | Today's workaround: BLE address tied to `GATT_LAYOUT_VERSION`. |
-| **Seeed Mesh-Tracker-X1** (C++ env `seeed_mesh_tracker_X1`, `-hybrid` adds JenCore + RNode): nRF52840 + S140 like the Wio, LR2021 (TCXO 1.6 V on DIO3, BUSY on DIO2, `rfswitch.h`), QSPI external flash, Airoha GNSS, DRV2605 haptic, no screen | L | **In scope** as the LR2021/TIER board. Reuses the Wio's S140 and storage work. |
+| **Seeed Mesh-Tracker-X1** (C++ env `seeed_mesh_tracker_X1`, `-hybrid` adds OxiCore + RNode): nRF52840 + S140 like the Wio, LR2021 (TCXO 1.6 V on DIO3, BUSY on DIO2, `rfswitch.h`), QSPI external flash, Airoha GNSS, DRV2605 haptic, no screen | L | **In scope** as the LR2021/TIER board. Reuses the Wio's S140 and storage work. |
 | More Nexus targets (Station G2/G3, T1000-E, RAK3401 1W, WisMeshTag, XIAO nRF52840 kit, Vision Master E290) | per board | Out of scope for now (decided 2026-11-27). |
 | Cutretech ESP32-S3 LR2021 | M | When Jenny has them; reuses the X1's LR2021 driver. |
 
@@ -213,7 +213,7 @@ deferred.
 3. **Phase 3a + 3b + 3m**, then **3c/3i** on top of the vault: the console
    framework, cheap read commands, then firewall and trust.
 4. **Phase 2** items in parallel, by what the bench needs.
-5. **Phase 4** (OxiCore ↔ JenCore).
+5. **Phase 4** (OxiCore).
 6. Remaining Phase 3 groups, OxiRNode completion and TIER (Phase 5),
    Phase 6.
 7. The explicit no-op answers.
@@ -227,7 +227,7 @@ deferred.
 3. nRF storage conversion may be one-way (Nexus → OxiMesh).
 4. Compile-time master keys use the same mechanism as `build-nexus.sh` (keys
    from `nexus-keys-lib.sh` at build time).
-5. Fix the `MC` alias: it goes to JenCore, not MACRO.
+5. Fix the `MC` alias: it goes to OxiCore, not MACRO.
 6. No boards beyond V3, V4, Wio, XIAO S3 and ProMicro for now, except the
    Mesh-Tracker-X1 for LR2021/TIER (Jenny has one); cutretech LR2021 boards
    when they arrive.

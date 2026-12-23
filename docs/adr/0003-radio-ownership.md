@@ -5,7 +5,7 @@
 
 ## Context
 
-Nexus can run several personas on one radio: Meshtastic, JenCore, RNode and
+Nexus can run several personas on one radio: Meshtastic, OxiCore, RNode and
 LoRaWAN. Historically each persona could reconfigure the radio directly. That
 produced races, especially around multi-SF side detectors, syncword changes and
 TX/RX arming.

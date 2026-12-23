@@ -1,11 +1,11 @@
-# OxiCore: MeshCore and JenCore
+# OxiCore: MeshCore on OxiMesh
 
-OxiCore is OxiMesh's MeshCore persona: the node becomes a MeshCore (JenCore)
+OxiCore is OxiMesh's MeshCore persona: the node becomes a MeshCore
 repeater and client next to Meshtastic, on the same radio. It relays floods
 and routed frames, sends adverts, answers discovery, traces and pings,
 honours regions, and carries channel texts and DMs, interoperable with
-upstream MeshCore and C++ JenCore. It is the Rust port of C++ Nexus'
-JenCore; its command is `JENCORE`, short `JC`.
+upstream MeshCore. It is the Rust port of the MeshCore side of C++ Nexus;
+its command is `JC`.
 
 - **In every image**, ESP32-S3 and nRF52, and **off by default**.
 - **The MeshCore phone apps** can use the node as a companion: every
@@ -30,7 +30,7 @@ preferred one.**
    node passes every MeshCore frame it hears to the app as heard, and sends
    the frames the app gives it, inside the Meshtastic link
    ([quick-start: JRAW](quick-start.md#9-the-raw-tunnel-jraw)). The app's
-   JenCore tab then shows the raw packets (channel texts decrypted when it
+   MeshCore tab then shows the raw packets (channel texts decrypted when it
    has the key), MeshCore contacts, trace and ping, repeater discovery,
    repeater and room admin, and a virtual MeshCore companion for DMs and
    channels. The app's companion has **its own MeshCore identity**, kept in
@@ -70,7 +70,7 @@ before.
 `JC` takes the same prefixes as every Nexus command (`/nexus-local` on
 your own node, `/nexus` and the targeted forms over the mesh; see
 [`quick-start.md`](quick-start.md)). `HELP JC` lists the subcommands.
-The names `JENCORE`, `JC`, `JEN_CORE`, `MESHCORE` and `MCORE` are the same
+The names `JC`, `JENCORE`, `JEN_CORE`, `MESHCORE` and `MCORE` are the same
 command, and subcommands are not case sensitive.
 
 ## One radio, three protocols
@@ -80,7 +80,7 @@ node's radio with Meshtastic (and OxiRNode) in one of these ways:
 
 - **Hybrid sync word (SX1262, the default).** The radio listens on
   `0x14B4`, which hears both words on the node's frequency and SF. Each
-  frame is sorted by its shape (RNode first, then MeshCore/JenCore, then
+  frame is sorted by its shape (RNode first, then MeshCore, then
   Meshtastic) and each protocol sends with its own word. `JC HYBRID OFF`
   listens on Meshtastic's word alone, until the next reboot.
 - **TIER (LR2021).** Each protocol can have its own spreading factor, all
@@ -229,15 +229,15 @@ messaged. Sending needs the node's clock set.
 
 Images without these features answer that they are not built in.
 
-## Differences from C++ JenCore
+## Differences from C++ Nexus
 
 - `JC BLOCK TRACE ON` answers `block TRACE ON (saved)` (C++ echoes the
   value twice), and `JC CONTACTS` puts one contact per line.
 - Regions as upstream MeshCore: with no regions, scoped floods are not
-  relayed (C++ JenCore relayed every flood), and the companion sees frames
+  relayed (C++ Nexus relayed every flood), and the companion sees frames
   outside our regions.
 - Learned contacts are written at most once a day (C++: every 10 minutes).
 - The contacts file is version 3 (with the kind, the path and the advert);
   C++ reads only version 1, so back up before going back to C++ Nexus.
-- `ADVTAG`, `ADVTYPE` and `BRIDGE` are OxiMesh's own. C++ JenCore always
+- `ADVTAG`, `ADVTYPE` and `BRIDGE` are OxiMesh's own. C++ Nexus always
   bridges; OxiMesh does only with `JC BRIDGE ON`.

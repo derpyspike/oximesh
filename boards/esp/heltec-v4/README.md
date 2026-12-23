@@ -40,7 +40,7 @@ GPS · Wi-Fi and BLE (NimBLE).
   app or `meshtastic --port /dev/ttyACM0` connects there.
 - PSRAM (2 MiB, quad) is brought up at boot with a self-test and shown by
   `RAM`. It holds the node table (250 nodes like C++, `psram_nodes`; ~56 KB)
-  and, once JenCore is on, the OxiCore repeater and companion with its
+  and, once OxiCore is on, the OxiCore repeater and companion with its
   contacts (~10 KB). It is not part of the heap (atomics do not work in
   ESP32-S3 PSRAM); only plain data is placed there. Should PSRAM fail, the
   table falls back to 16 internal slots.

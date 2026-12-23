@@ -105,12 +105,12 @@ Done:
 | 11, 12 | `SET_RADIO_PARAMS`, `SET_RADIO_TX_POWER` | see Design |
 | 17 | `EXPORT_CONTACT` | ourselves, or a contact: its last ADVERT (kept in RAM, one per contact, and saved in the contacts file), as a flood with no path |
 | 16 | `SHARE_CONTACT` | that ADVERT sent zero-hop (transport codes 0, as upstream); `TABLE_FULL` when none is kept |
-| 14 | `SET_ADVERT_LATLON` | kept in `/prefs/meshcore_app_position.bin`; `SELF_INFO` shows it before the node's own position. Our ADVERTs carry it only when `SET_OTHER_PARAMS` shares the location (opt-in, off by default, as C++ JenCore's none). Only this manually entered position is ever shared, never the node's own (it may be GPS) |
+| 14 | `SET_ADVERT_LATLON` | kept in `/prefs/meshcore_app_position.bin`; `SELF_INFO` shows it before the node's own position. Our ADVERTs carry it only when `SET_OTHER_PARAMS` shares the location (opt-in, off by default; C++ Nexus' adverts never carry one). Only this manually entered position is ever shared, never the node's own (it may be GPS) |
 | 37 | `SET_DEVICE_PIN` | the Meshtastic BLE PIN (shared): a six-digit PIN is FIXED_PIN, 0 the Meshtastic default; taken at the next boot, as upstream |
-| 61 | `SET_PATH_HASH_MODE` | JenCore's path hash size (mode + 1 bytes, as `JC PATHSIZE`), saved with the vault |
+| 61 | `SET_PATH_HASH_MODE` | OxiCore's path hash size (mode + 1 bytes, as `JC PATHSIZE`), saved with the vault |
 | 21, 43 | `SET`/`GET_TUNING_PARAMS` | `ERR_CODE_UNSUPPORTED_CMD` on purpose: the relay timing is ZephCore's adaptive one, not configurable yet (logged) |
 | 23 | `EXPORT_PRIVATE_KEY` | |
-| 24 | `IMPORT_PRIVATE_KEY` | upstream's `validatePrivateKey` (public key not 0x00/0xFF, a key exchange with upstream's test pair agrees and is not zero), else `ILLEGAL_ARG`; live at once (relay and contacts' secrets), saved as a 64-byte `/prefs/jencore_identity.bin`, which C++ JenCore cannot read (it reads the 32-byte seed) |
+| 24 | `IMPORT_PRIVATE_KEY` | upstream's `validatePrivateKey` (public key not 0x00/0xFF, a key exchange with upstream's test pair agrees and is not zero), else `ILLEGAL_ARG`; live at once (relay and contacts' secrets), saved as a 64-byte `/prefs/jencore_identity.bin`, which C++ Nexus cannot read (it reads the 32-byte seed) |
 | 25 | `SEND_RAW_DATA` | `RAW_CUSTOM` along the app's path (4 bytes at least); a flood path is `UNSUPPORTED_CMD`, as upstream |
 | 55 | `SEND_CONTROL_DATA` | first byte with bit 7 set: `CONTROL`, zero hop |
 | 54 | `SET_FLOOD_SCOPE_KEY` | as upstream, in RAM until reboot: mode 0 with a 16-byte key scopes the app's own floods (texts, channel texts) with that key; a shorter frame or an all-zero key goes back to the default scope (OxiCore's home region); mode 1 sends them unscoped. OxiCore's own floods and the Meshtastic bridge's keep the home region (Jenny, 2026-12-11) |
@@ -229,7 +229,7 @@ Unscoped floods (no transport code, or code 0) are relayed unless
 `JC REGION UNSCOPED OFF`, which also works with no regions. Regions gate
 relaying only: our companion (and the apps) still sees every frame. Before,
 no regions meant every flood was relayed, and a frame outside our regions
-was hidden from the companion too (C++ JenCore).
+was hidden from the companion too (C++ Nexus).
 
 ## Contacts file
 

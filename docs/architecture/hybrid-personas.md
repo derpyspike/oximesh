@@ -3,7 +3,7 @@
 Status: **persona seam implemented; MeshCore and RNode personas are first
 slices**. Last updated: 2026-11-28.
 
-This document fixes the boundaries that let Meshtastic, MeshCore/JenCore,
+This document fixes the boundaries that let Meshtastic, MeshCore,
 Reticulum/RNode, JenWAN and future companion apps share one firmware without a
 later rewrite. It was written before MeshCore or Reticulum support landed, so those
 implementations fill interfaces instead of reshaping the core.
@@ -13,7 +13,7 @@ and MQTT work):
 
 - `oximesh-persona` defines `Persona`, `PersonaSet`, `PersonaAction`
   (`Transmit(TxFrame)`, `HostData`, `Log`), a bounded `ActionQueue`, the
-  `HostLink` trait, and two personas: `OxiCorePersona` (MeshCore/JenCore) and
+  `HostLink` trait, and two personas: `OxiCorePersona` (MeshCore) and
   `OxiRNodePersona` (RNode KISS).
 - Meshtastic is `MeshtasticPersona` inside `oximesh-node::radio_task`. It
   still queues its replies directly; the other personas return actions that
@@ -30,7 +30,7 @@ and MQTT work):
  persona phone layer     Meshtastic PhoneAPI, MeshCore companion, KISS
         |
         v
- protocol personas       Meshtastic, MeshCore/JenCore, RNode/Reticulum, JenWAN
+ protocol personas       Meshtastic, MeshCore, RNode/Reticulum, JenWAN
         |
         v
  packet policy           oximesh-firewall (Nexus drop masks, lists, rate limits),
@@ -130,7 +130,7 @@ The channel table resolves all eight slots. `radio_task` selects a key by the
 incoming header hash and uses the phone packet's channel index for TX; UI
 channel selection and per-channel histories are implemented.
 
-## 5. MeshCore / JenCore persona
+## 5. MeshCore persona
 
 Target compatibility from the C++ Nexus notes:
 
@@ -279,7 +279,7 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
   as v77. **Firmware that knows only v77 ignores a v78 vault completely**: end
   the splits and `SAVE` before going back to it.
 - The radio side (a preset's main LoRa link, `APPLY`, clearing the side
-  detectors, turning the RNode/JenCore bridges on) goes through
+  detectors, turning the RNode/OxiCore bridges on) goes through
   `NexusContext::tier_radio`, a stub until the LR2021 driver exists.
 - The SX1262 has no TIER (one demodulator). Its hybrid sync quirk stays a
   radio-driver capability and must not leak into personas.
@@ -324,7 +324,7 @@ Porting order:
 
 1. Read-only status: system, radio, channels, nodes, firewall, telemetry, stats.
 2. Safety controls: firewall add/remove/clear, channel selection.
-3. Persona controls: RNODE MODE/TCP/BLE/TIER, JENCORE HYBRID/RELAY.
+3. Persona controls: RNODE MODE/TCP/BLE/TIER, JC HYBRID/RELAY.
 4. Persistence: the C++ vault is read and written (done; TIER fields not
    mapped yet).
 5. Everything else, checked against the Nexus command audit.
@@ -426,7 +426,7 @@ address = 0x40
    scheduler still does not steer the radio).
 6. Nexus-RS command layer: 178 commands, mesh and phone paths, C++ vault
    persistence (done for the current set).
-7. MeshCore/JenCore persona and phone bridge (persona seam and raw-frame
+7. MeshCore persona and phone bridge (persona seam and raw-frame
    persona done; phone bridge not started).
 8. RNode/Reticulum persona and KISS/NUS transports (KISS over TCP 7633 behind
    `persona-rnode`, unverified on hardware; NUS not started).

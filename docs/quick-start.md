@@ -9,7 +9,7 @@ top and is off until you turn it on.
 - [2. Back up, flash, first boot](#2-back-up-flash-first-boot)
 - [3. The Nexus console](#3-the-nexus-console)
 - [4. One radio, several protocols](#4-one-radio-several-protocols)
-- [5. OxiCore: MeshCore and JenCore](#5-oxicore-meshcore-and-jencore)
+- [5. OxiCore: MeshCore](#5-oxicore-meshcore)
 - [6. MeshCore phone apps](#6-meshcore-phone-apps)
 - [7. OxiRNode: Reticulum](#7-oxirnode-reticulum)
 - [8. ADS-B](#8-ads-b)
@@ -141,7 +141,7 @@ OxiMesh hears them together in two ways:
   listens on `0x14B4`, which hears both `0x2B` and `0x12` frames on the
   same frequency and SF, so all three share the node's frequency and SF.
   The node sorts each frame by its shape: RNode first, then
-  MeshCore/JenCore, then Meshtastic, and sends each protocol with its own
+  MeshCore, then Meshtastic, and sends each protocol with its own
   sync word. `JC HYBRID OFF` goes back to Meshtastic's word alone.
 - **TIER (LR2021 only).** The LR2021 listens on up to four spreading
   factors at once (a main detector and three side ones), and each protocol
@@ -151,15 +151,15 @@ OxiMesh hears them together in two ways:
   Mesh-Tracker X1, ProMicro NiceRF LR2021, CutreTech ESP32-S3 LR2021, XIAO
   ESP32-S3 NiceRF LR2021.
 
-## 5. OxiCore: MeshCore and JenCore
+## 5. OxiCore: MeshCore
 
-OxiCore makes the node a MeshCore (JenCore) repeater and client next to
+OxiCore makes the node a MeshCore repeater and client next to
 Meshtastic: flood and direct relay, adverts, discovery, trace and ping,
-regions, channel texts and DMs, interoperable with C++ JenCore and MeshCore.
+regions, channel texts and DMs, interoperable with MeshCore.
 It is in every image and **off by default**.
 
 ```text
-/nexus-local JC ON              turn it on (JC = JENCORE)
+/nexus-local JC ON              turn it on
 /nexus-local JC CHANNELS        add JC:Public, JC:#test and JC:#bot
 /nexus-local JC BRIDGE ON       only to see them in the Meshtastic app
 /nexus-local JC ADVERT          send an advert now
@@ -262,7 +262,7 @@ Sideband and NomadNet drive it as a stock RNode. Details and limits:
     the host to the node's frequency, bandwidth and SF.
   - `STANDALONE` (`JRNODE MODE STANDALONE`): while a host is connected
     with its radio on, the radio is the host's (its frequency, bandwidth,
-    SF, CR and power). Meshtastic and JenCore pause meanwhile and come back
+    SF, CR and power). Meshtastic and OxiCore pause meanwhile and come back
     when the host leaves.
   - `JRNODE TIER <5-12>`: the RNode tier's SF on LR2021 boards.
   - `JRNODE STATUS`: mode, links, packets, the last RSSI/SNR.
@@ -313,7 +313,7 @@ Reticulum packets while OxiRNode runs (type 2) and ADS-B batches (type 3,
 node to phone). Frames the phone sends back go out on the air as MeshCore
 or RNode. It is for custom apps, and off by default:
 `/nexus-local FEATURES RAW_TUNNEL ON`, then `SAVE`. Jentastic (the
-nexus-android app) uses it for its JenCore tab: raw packets, MeshCore
+nexus-android app) uses it for its MeshCore tab: raw packets, MeshCore
 contacts, trace, repeater admin and a MeshCore companion of its own (see
 [`oxicore.md`](oxicore.md#which-app-to-use)).
 

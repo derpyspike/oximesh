@@ -150,7 +150,7 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | FSIG | FSIG | 8 payload signatures (hex/base64/text, C++ detection quirks), last ingress rule. Identical to C++ |
 | FIREWALLSTATS | FIREWALLSTATS, FWS | C++ layout and totals; IDR counts since relay cancelling exists. Fwd Phone stays 0 (forwarding undecodable packets to the phone is not built). C++ v2.8.202 shows garbage in `Fwd Phone` (uninitialised counters, seen on Phantump: Opaque:1062121201) |
 | FREEZE / DBFLUSH | FREEZE, DBFLUSH | C++ flags and texts; DBFLUSH queues the save |
-| JENCORE | JENCORE, JC, JEN_CORE, MESHCORE, MCORE | OxiCore, the MeshCore/JenCore persona: every subcommand in [`oxicore.md`](oxicore.md) |
+| JC | JC, JENCORE, JEN_CORE, MESHCORE, MCORE | OxiCore, the MeshCore persona: every subcommand in [`oxicore.md`](oxicore.md) |
 | JRNODE | JRNODE, RNODE, JRN, RN | OxiRNode, the RNode persona for Reticulum hosts: [`rnode/README.md`](rnode/README.md). C++'s `RNS` alias is not registered |
 | BRIGHTNESS | BRIGHTNESS | OxiMesh-only: `BRIGHTNESS [1-255]` shows or sets the screen brightness |
 | FAULTS | FAULTS, HEALTH | OxiMesh-only: subsystems running degraded or failed (see the differences below) |
@@ -206,7 +206,7 @@ Registered and answering; what is still missing:
   FREEZE, and the Nexus vault is written only by `/nexus SAVE`. `TIER SAVE`
   therefore writes nothing ("OM TIER: not saved here; /nexus SAVE keeps the
   vault"); C++ saves the vault there. Two OxiMesh freezes join C++'s four in
-  the vault's freeze byte: `FREEZE MC` (0x10, JenCore policy, identity and
+  the vault's freeze byte: `FREEZE MC` (0x10, OxiCore policy, identity and
   contacts) and `FREEZE HS` (0x20, the hourly HopScaling state); `FREEZE
   ON/OFF` include them and `FREEZE STATUS` lists them (C++ ignores the bits
   and drops them if it saves the vault). An Oxi Backup restore with any
@@ -214,7 +214,7 @@ Registered and answering; what is still missing:
   and bonds back, never the vault. Freeze is opt-in: off by default.
 - Flash writes are kept to a minimum (Jenny, 2026-11-30): a file is only
   written when its contents change (an app resending the same settings
-  writes nothing); HopScaling state and JenCore contacts learned from
+  writes nothing); HopScaling state and OxiCore contacts learned from
   adverts at most once a day (C++: every hourly roll, every 10 minutes);
   all of them, and the NodeDB, before a graceful reboot.
 - NodeDB writes (Jenny, 2026-11-30): at most once an hour. Received
