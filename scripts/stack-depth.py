@@ -39,7 +39,8 @@ on Python's set order, 2026-12-08). Known boot-only edges are left out (see
 BOOT_ONLY).
 
 Usage: stack-depth.py --objdump X --nm Y firmware.elf [--min-margin BYTES]
-Exit status 1 when the worst task leaves less than --min-margin.
+Exit status 1 when the worst task leaves less than --min-margin, or when
+outlined Cortex-M code loses its return address (see `lost_returns`).
 (OxiMesh, Jenny 2026-12-07: after Cherubi's stack overflow; Cortex-M
 2026-12-08.)
 """
@@ -378,6 +379,36 @@ def track_loads(line, loads):
         loads.pop(reg, None)
 
 
+# What `lost_returns` found in the image (Cortex-M).
+LOST_RETURNS = []
+
+
+def lost_returns(dis):
+    """Outlined functions that call another function and then leave with a
+    tail call or `bx lr`, without having put LR back: they return to
+    garbage. LLVM's machine outliner made such code with
+    `-machine-outliner-reruns` (T1000-E boot loop, 2026-12-23)."""
+    lost, name, clobbered = [], None, False
+    for line in dis.splitlines():
+        m = re.match(r"^[0-9a-f]+ <(.*)>:$", line)
+        if m:
+            name = m.group(1) if m.group(1).startswith("OUTLINED_FUNCTION") else None
+            clobbered = False
+            continue
+        if name is None:
+            continue
+        if re.search(r"\sblx?\s", line):
+            clobbered = True
+        elif re.search(r"\s(pop|ldr|ldm)\S*\s.*\blr\b|\smov\s+lr,", line):
+            clobbered = False
+        elif clobbered:
+            tail = re.search(r"\sb(?:\.w)?\s+0x", line) and f"<{name}" not in line
+            if tail or re.search(r"\sbx\s", line):
+                lost.append(name)
+                name = None
+    return lost
+
+
 def load_arm(elf, data, objdump, nm):
     read32 = reader(data)
     frames, targets, starts, fn, values = {}, {}, {}, None, {}
@@ -388,6 +419,7 @@ def load_arm(elf, data, objdump, nm):
         text=True,
         check=True,
     ).stdout
+    LOST_RETURNS.extend(lost_returns(dis))
     for line in dis.splitlines():
         m = re.match(r"^([0-9a-f]+) <(.*)>:$", line)
         if m:
@@ -606,6 +638,10 @@ def main():
     for c in depth(root)[1][: args.chain]:
         total += cost[c]
         print(f"  {cost[c]:6d} {total:7d}  {describe(c)}")
+    if LOST_RETURNS:
+        names = ", ".join(LOST_RETURNS[:4])
+        print(f"FAIL: broken code, {len(LOST_RETURNS)} outlined function(s) lose the return address: {names}")
+        return 1
     if margin is not None and margin < args.min_margin:
         print(f"FAIL: margin {margin} B < {args.min_margin} B")
         return 1

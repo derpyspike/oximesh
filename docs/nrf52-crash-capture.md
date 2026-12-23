@@ -97,6 +97,9 @@ What a hang address tells you:
 
 ## Caveats
 
+- **`LOCKUP` and no record** can be any crash, not only a stack overflow: see
+  [nrf52-outliner-bug.md](nrf52-outliner-bug.md) (2026-12-23), also for how to
+  find the place without a record.
 - **The watchdog cannot be stopped** and survives a soft reset. It keeps
   counting during sleep, and during an admin-triggered reboot into the
   bootloader. Whether the bootloader feeds it in DFU mode was not checked,

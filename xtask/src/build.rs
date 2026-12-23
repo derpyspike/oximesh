@@ -229,11 +229,10 @@ fn build_command(board: &BoardManifest, features: &[String], release: bool) -> C
             if !flags.contains("--icf") {
                 flags.push_str(" -Clink-arg=--icf=all");
             }
-            // The outliner (on at `z`) looks again at what it left, up to
-            // four more times: about 0.7 KB on the ProMicro.
-            if !flags.contains("machine-outliner-reruns") {
-                flags.push_str(" -Cllvm-args=-machine-outliner-reruns=4");
-            }
+            // Never `-machine-outliner-reruns` (0.7 KB): the later passes put
+            // calls into outlined functions that end in a tail call without
+            // saving LR, so they return to garbage. It boot-looped the
+            // T1000-E (2026-12-23). `cargo xtask stack` refuses such an image.
             command.env("CARGO_UNSTABLE_BUILD_STD", "core,alloc");
             // core and alloc in their smaller forms (sorting, integer
             // printing, string search): about 6.7 KB on the X1, slower only
