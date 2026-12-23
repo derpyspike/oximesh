@@ -483,8 +483,7 @@ impl Upload {
         flash
             .erase(at, at + SECTOR)
             .map_err(|_| "ERR Flash Write")?;
-        flash
-            .write_nor(at, &self.sector)
+        crate::storage::write_through_internal(&mut flash, at, &self.sector)
             .map_err(|_| "ERR Flash Write")?;
         self.written += SECTOR;
         self.sector.clear();

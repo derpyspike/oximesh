@@ -136,8 +136,7 @@ pub fn write_from_state() -> Result<(), WriteError> {
     flash
         .erase(offset, offset + PAGE_LEN as u32)
         .map_err(|_| WriteError::Flash)?;
-    flash
-        .write_nor(offset, page.as_slice())
+    crate::storage::write_through_internal(&mut flash, offset, page.as_slice())
         .map_err(|_| WriteError::Flash)?;
     if !holds(offset, page.as_slice()).unwrap_or(false) {
         return Err(WriteError::Flash);

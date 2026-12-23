@@ -169,6 +169,30 @@ impl PartitionDevice {
     }
 }
 
+/// One flash page on the stack, word-aligned as the flash ROM wants it.
+#[repr(align(4))]
+struct InternalPage([u8; 256]);
+
+/// `write_nor`, copying `data` through internal RAM a page at a time: it may
+/// lie on the heap's PSRAM spill region, and the flash ROM would read it
+/// there itself while it owns the bus both chips share.
+pub(crate) fn write_through_internal(
+    flash: &mut FlashStorage<'_>,
+    offset: u32,
+    data: &[u8],
+) -> Result<(), esp_storage::FlashStorageError> {
+    let mut page = InternalPage([0; 256]);
+    for (at, chunk) in (offset..)
+        .step_by(page.0.len())
+        .zip(data.chunks(page.0.len()))
+    {
+        let copy = &mut page.0[..chunk.len()];
+        copy.copy_from_slice(chunk);
+        flash.write_nor(at, copy)?;
+    }
+    Ok(())
+}
+
 impl BlockDevice for PartitionDevice {
     fn config(&self) -> LfsConfig {
         self.config
@@ -191,10 +215,7 @@ impl BlockDevice for PartitionDevice {
         }
 
         let address = self.address(block, off);
-        self.flash
-            .get_mut()
-            .write_nor(address, data)
-            .map_err(|_| LfsError::Io)
+        write_through_internal(self.flash.get_mut(), address, data).map_err(|_| LfsError::Io)
     }
 
     fn erase(&mut self, block: u32) -> Result<(), LfsError> {
