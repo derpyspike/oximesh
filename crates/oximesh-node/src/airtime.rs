@@ -37,7 +37,10 @@ pub const POLITE_CHANNEL_UTIL_PERCENT: f32 = 25.0;
 /// constant of about 21 minutes.
 const EMA_DIVISOR: f32 = 128.0;
 
+/// Empty is all zeros, so the static costs no flash (as `crate::slot`).
 struct Airtime {
+    /// The buckets below are set (false before the first call).
+    started: bool,
     channel: [u32; CHANNEL_BUCKETS],
     channel_bucket: u32,
     /// C++ `channelUtilAvg`, `None` before the first bucket crossing.
@@ -49,17 +52,18 @@ struct Airtime {
 impl Airtime {
     const fn new() -> Self {
         Self {
+            started: false,
             channel: [0; CHANNEL_BUCKETS],
-            channel_bucket: u32::MAX,
+            channel_bucket: 0,
             smoothed: None,
             tx: [0; TX_BUCKETS],
-            tx_bucket: u32::MAX,
+            tx_bucket: 0,
         }
     }
 
     fn advance(&mut self, now_ms: u32) {
         let channel_bucket = now_ms / CHANNEL_BUCKET_MS;
-        if self.channel_bucket == u32::MAX {
+        if !self.started {
             self.channel_bucket = channel_bucket;
         } else {
             let crossed = channel_bucket.wrapping_sub(self.channel_bucket);
@@ -76,7 +80,7 @@ impl Airtime {
         }
 
         let tx_bucket = now_ms / TX_BUCKET_MS;
-        if self.tx_bucket == u32::MAX {
+        if !self.started {
             self.tx_bucket = tx_bucket;
         } else {
             let crossed = tx_bucket.wrapping_sub(self.tx_bucket);
@@ -87,6 +91,7 @@ impl Airtime {
             }
             self.tx_bucket = tx_bucket;
         }
+        self.started = true;
     }
 
     fn log_channel(&mut self, now_ms: u32, airtime_ms: u32) {

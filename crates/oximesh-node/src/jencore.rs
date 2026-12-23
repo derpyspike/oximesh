@@ -18,6 +18,7 @@ use oximesh_proto::meshtastic::Config_::DeviceConfig_::{RebroadcastMode, Role};
 use oximesh_radio::{LinkConfig, Modulation};
 use oximesh_store::lfs::Files;
 
+use crate::slot::Slot;
 use crate::state;
 
 /// The identity seed file.
@@ -60,16 +61,17 @@ impl Secret {
     }
 }
 
+/// Empty is all zeros, so the static costs no flash (see `Slot`).
 struct Live {
     /// Created on first use, never freed: in PSRAM on boards that have it.
     repeater: Option<&'static mut Repeater>,
     policy: Policy,
-    secret: Option<Secret>,
+    secret: Slot<Secret>,
     /// An imported key still to be written to the identity file.
     secret_unsaved: bool,
     identity_requested: bool,
-    /// C++ `hybridSyncEnabled`: on by default, not saved.
-    hybrid: bool,
+    /// C++ `hybridSyncEnabled`, inverted: on by default, not saved.
+    hybrid_off: bool,
     /// Automatic ADVERT deadlines (0 = off), armed on the first tick.
     next_local_advert: u32,
     next_flood_advert: u32,
@@ -87,10 +89,10 @@ static LIVE: Mutex<RefCell<Live>> = Mutex::new(RefCell::new(Live {
         burners: [[0; policy::BURNER_LEN]; policy::BURNER_SLOTS],
         fake_fixed: [[0; policy::BURNER_LEN]; policy::BURNER_SLOTS],
     },
-    secret: None,
+    secret: Slot::new(),
     secret_unsaved: false,
     identity_requested: false,
-    hybrid: true,
+    hybrid_off: false,
     next_local_advert: 0,
     next_flood_advert: 0,
     schedule_armed: false,
@@ -164,13 +166,13 @@ pub fn update_policy(change: impl FnOnce(&mut Policy)) {
 /// The hybrid receive word is on (never without the persona).
 pub fn hybrid() -> bool {
     // Without Meshtastic there is no 0x2B traffic to hear: the plain word.
-    BUILT && crate::MESHTASTIC && critical_section::with(|cs| LIVE.borrow(cs).borrow().hybrid)
+    BUILT && crate::MESHTASTIC && critical_section::with(|cs| !LIVE.borrow(cs).borrow().hybrid_off)
 }
 
 /// `JC HYBRID ON/OFF`: the radio listens on the new word from the next
 /// receive.
 pub fn set_hybrid(on: bool) {
-    critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().hybrid = on);
+    critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().hybrid_off = !on);
     let _ = state::RADIO_COMMANDS.try_send(state::RadioCommand::ReloadLink);
 }
 
@@ -226,8 +228,8 @@ pub fn load(files: &mut dyn Files) {
     };
     critical_section::with(|cs| {
         let mut live = LIVE.borrow(cs).borrow_mut();
-        if secret.is_some() {
-            live.secret = secret;
+        if let Some(secret) = secret {
+            live.secret.set(secret);
         }
         if let Some(policy) = policy {
             live.policy = policy;
@@ -279,7 +281,13 @@ pub fn ensure_identity(files: &mut dyn Files) {
     let (have, unsaved) = critical_section::with(|cs| {
         let live = LIVE.borrow(cs).borrow();
         let have = live.secret.as_ref().and_then(Secret::identity).is_some();
-        (have, live.secret.filter(|_| live.secret_unsaved))
+        (
+            have,
+            live.secret
+                .as_ref()
+                .copied()
+                .filter(|_| live.secret_unsaved),
+        )
     });
     if let Some(secret) = unsaved {
         // An imported key (`IMPORT_PRIVATE_KEY`).
@@ -307,7 +315,7 @@ pub fn ensure_identity(files: &mut dyn Files) {
                 "jencore: could not save {IDENTITY_FILE}, the key will change on reboot"
             ));
         }
-        critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().secret = Some(Secret::Seed(seed)));
+        critical_section::with(|cs| LIVE.borrow(cs).borrow_mut().secret.set(Secret::Seed(seed)));
         state::log(format_args!("jencore: identity created"));
         return;
     }
@@ -322,7 +330,7 @@ pub fn import_key(key: &[u8; 64]) -> bool {
     };
     critical_section::with(|cs| {
         let mut live = LIVE.borrow(cs).borrow_mut();
-        live.secret = Some(Secret::Key(*key));
+        live.secret.set(Secret::Key(*key));
         live.secret_unsaved = true;
         if let Some(repeater) = live.repeater.as_deref_mut() {
             repeater.identity = Some(identity);
