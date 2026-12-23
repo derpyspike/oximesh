@@ -2596,7 +2596,7 @@ pub fn apply_nexus_vault_file(read: Result<&[u8], u32>) {
         Err(size) => crate::faults::report(
             crate::faults::Subsystem::Storage,
             crate::faults::Health::Degraded,
-            format_args!("Nexus vault {size} B, longer than v77: newer, ignored"),
+            format_args!("Nexus vault {size} B, longer than v78: newer, ignored"),
         ),
     }
 }
@@ -2689,9 +2689,9 @@ pub fn oxi_vault_file() -> [u8; oximesh_store::oxi_vault::LEN] {
     with_oxi_vault(|vault| vault.encode())
 }
 
-/// The vault as a v77 file for SAVE (and the Oxi Backup). The per-SF relay
+/// The vault as a file for SAVE (and the Oxi Backup). The per-SF relay
 /// values live in RAM; this is where they go into the vault.
-pub fn nexus_vault_file() -> [u8; oximesh_store::nexus_vault::FILE_LEN] {
+pub fn nexus_vault_file() -> heapless::Vec<u8, { oximesh_store::nexus_vault::FILE_LEN }> {
     let sf_relay = sf_relay_ram();
     with_nexus_vault(|vault| {
         sf_relay.to_vault(vault);
@@ -5215,6 +5215,12 @@ pub fn mesh_beacon_setup() -> Option<(
             state.owner.is_licensed,
         ))
     })
+}
+
+/// Tests: the LoRa config, at once.
+#[cfg(test)]
+pub fn test_set_lora(lora: oximesh_proto::meshtastic::Config_::LoRaConfig) {
+    with_state_mut(|state| state.config.lora = lora);
 }
 
 /// The running LoRa config (for checking a MeshBeacon config the app sets).

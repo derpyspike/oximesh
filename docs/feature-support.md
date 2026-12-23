@@ -42,21 +42,20 @@ as `-spain` (SFNarrow built in, see [`../defaults/README.md`](../defaults/README
 | Vision Master E290, XIAO ESP32S3, CutreTech ESP32-S3 | XModem, MeshBeacon, OxiRNode, room server | — |
 | CutreTech ESP32-S3 LR2021, XIAO ESP32-S3 NiceRF LR2021 | XModem, MeshBeacon, OxiRNode, room server, ADS-B | — |
 | Wio-LR2021 Dev Kit | XModem, MeshBeacon, OxiRNode, room server, ADS-B | — |
-| Wio Tracker L1 | contacts on QSPI flash | `-oxicore`, `-oxicore-rnode-all` (without MeshBeacon: flash) |
-| Mesh-Tracker X1 | environment telemetry (SPA06), contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` (without the Nexus `HELP` command: flash) |
+| Wio Tracker L1 | contacts on QSPI flash | `-oxicore` (without `HELP`: flash), `-oxicore-rnode-all` (also without MeshBeacon) |
+| Mesh-Tracker X1 | environment telemetry (SPA06), contacts on QSPI flash, ADS-B | `-oxicore` (without `HELP`: flash), `-oxicore-rnode-all` (also without `ZH`, `CHANNELSTATS` and `LNA`) |
 | ProMicro NiceRF LR2021 | repeater admin, ADS-B | `-oxicore`, `-oxicore-rnode-all` |
 | ProMicro SX1262 (and no-screen) | repeater admin | `-oxicore`, `-oxicore-rnode-all` |
-| ProMicro TCXO | repeater admin | `-oxicore` (without `HELP`: flash), `-oxicore-rnode-all` (also without MeshBeacon) |
+| ProMicro TCXO | repeater admin | `-oxicore` (without `HELP`: flash), `-oxicore-rnode-all` (also without MeshBeacon, `PRESETSCAN` and `PRESETSWEEP`) |
 | T1000-E, WisMesh Tag, RAK3401 1W | | `-oxicore`, `-oxicore-rnode-all` |
 | XIAO nRF52840 Kit | contacts on QSPI flash | `-oxicore`, `-oxicore-rnode-all` |
-| XIAO nRF52840 NiceRF LR2021 | contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` |
+| XIAO nRF52840 NiceRF LR2021 | contacts on QSPI flash, ADS-B | `-oxicore`, `-oxicore-rnode-all` (both without `HELP`: flash) |
 
 Every image has Meshtastic with NeighborInfo and StatusMessage, and
 OxiCore. Every ESP32-S3 image has Wi-Fi, BLE, the full MeshCore app and
 repeater admin. Every nRF52 image has BLE (S140), crash capture, GPS
-position, external notification, XModem and MeshBeacon (but the
-`-oxicore-rnode-all` images of the Wio L1 and the ProMicro TCXO leave
-MeshBeacon out, and the X1's leaves the Nexus `HELP` command out: flash).
+position, external notification, XModem and MeshBeacon; what some bigger
+images leave out for flash is in the table above.
 
 The three nRF images of every board, each on top of the one before:
 
@@ -95,37 +94,41 @@ texts go.
 
 The savings are measured on the X1's `-oxicore` image (2026-12-17 at
 `364c352`; ¹ on its `-oxicore-rnode-all` image, 2026-12-20;
-² on the ProMicro NiceRF LR2021 image, 2026-12-22 at `6d396fc`). Only the
-X1's `-oxicore-rnode-all` image uses any: `no-cmd-help`, `no-cmd-lna` and
-`no-cmd-zerohop`.
+² on the ProMicro NiceRF LR2021 image, 2026-12-22 at `6d396fc`). Which
+release images use them is in each `boards/*/*/board.toml`; the X1's
+`-oxicore-rnode-all` leaves out the most: `no-cmd-help`, `no-cmd-lna`,
+`no-cmd-zerohop` and `no-cmd-chs`.
 
 ### Flash left on nRF
 
 Any board builds with other features (`./build-oximesh.sh <builder>
 --targets <board> --features <list>`; the list replaces the release set,
-so start from `cargo xtask release-plan`). Flash left at `789c1fb`
-(2026-12-13; app region minus `firmware.bin`, built as the release does,
-generic; a `-spain` image is about 260 B bigger):
+so start from `cargo xtask release-plan`). Flash left at `d4ca05c`
+(2026-12-23; ProMicro TCXO at `b795df7`; app region minus `firmware.bin`,
+built as the release does, generic; a `-spain` image is about 270 B bigger),
+and the stack margin of the biggest image (`cargo xtask stack`: the worst
+call chain it can find, not a measurement on the board):
 
-| Board | plain | `-oxicore` | `-oxicore-rnode-all` |
-|---|---|---|---|
-| RAK3401 1W | 95.5 KB | 52.7 KB | 43.6 KB |
-| WisMesh Tag | 91.3 KB | 48.8 KB | 39.7 KB |
-| T1000-E | 88.3 KB | 46.0 KB | 36.7 KB |
-| ProMicro SX1262 no-screen | 77.3 KB | 51.6 KB | 42.8 KB |
-| XIAO nRF52840 Kit | 77.3 KB | 32.5 KB | 23.5 KB |
-| ProMicro NiceRF LR2021 | 62.5 KB | 37.0 KB | 28.1 KB |
-| ProMicro SX1262 | 56.0 KB | 30.2 KB | 21.4 KB |
-| Mesh-Tracker X1 | 54.8 KB | 10.3 KB | 1.8 KB |
-| Wio Tracker L1 | 53.1 KB | 8.5 KB | 3.9 KB (without MeshBeacon) |
-| ProMicro TCXO | 36.0 KB | 10.1 KB | 5.5 KB (without MeshBeacon; 1.1 KB with it) |
+| Board | plain | `-oxicore` | `-oxicore-rnode-all` | its stack margin |
+|---|---|---|---|---|
+| RAK3401 1W | 75.6 KB | 33.2 KB | 24.6 KB | 11,972 B |
+| WisMesh Tag | 72.0 KB | 29.5 KB | 20.9 KB | 11,180 B |
+| T1000-E | 68.6 KB | 26.2 KB | 17.5 KB | 10,924 B |
+| XIAO nRF52840 Kit | 58.0 KB | 14.4 KB | 5.8 KB | 10,932 B |
+| ProMicro SX1262 no-screen | 56.8 KB | 33.2 KB | 24.6 KB | 11,716 B |
+| XIAO nRF52840 NiceRF LR2021 | 41.6 KB | 12.8 KB¹ | 3.6 KB¹ | 5,316 B |
+| ProMicro NiceRF LR2021 | 37.2 KB | 13.5 KB | 4.3 KB | 5,572 B |
+| ProMicro SX1262 | 36.2 KB | 12.7 KB | 4.0 KB | 9,412 B |
+| Wio Tracker L1 | 35.1 KB | 6.4 KB¹ | 1.8 KB¹ ² | 7,836 B |
+| Mesh-Tracker X1 | 30.6 KB | 2.1 KB¹ | 1.5 KB¹ ³ | 3,684 B, under our 4,096 B limit |
+| ProMicro TCXO | 10.2 KB | 1.2 KB¹ | 0.9 KB¹ ² ⁴ | 5,772 B |
 
-`-oxicore` costs 43 to 45 KB (the MeshCore app about 21 KB, the full app
-6.4 KB, repeater admin 17 KB), and about 26 KB on the ProMicro boards,
-whose plain image has repeater admin already. OxiRNode costs about 9 KB.
-The stack margin (`cargo xtask stack`) is 18 KB or more in every plain and
-`-oxicore` image and 9.4 KB (Wio) to 13.5 KB in the `-oxicore-rnode-all`
-ones.
+¹ without `HELP`; ² without MeshBeacon; ³ without `ZH`, `CHANNELSTATS` and
+`LNA`; ⁴ without `PRESETSCAN` and `PRESETSWEEP`.
+
+`-oxicore` costs 42 to 44 KB, and about 24 KB on the ProMicro boards, whose
+plain image has repeater admin already (less where the image leaves commands
+out). OxiRNode costs about 9 KB.
 
 ## The nRF52 trackers in detail
 
@@ -154,7 +157,8 @@ ones.
 | Vibration motor (DRV2605) | — | ✅ message and bell alerts |
 | Temperature / pressure sensor (SPA06) | — | ✅ environment telemetry |
 | Environment telemetry | ❌ no sensor | ✅ (SPA06) |
-| Power telemetry, NeighborInfo, StatusMessage | ❌ not in the release set | ❌ not in the release set |
+| NeighborInfo, StatusMessage | ✅ | ✅ |
+| Power telemetry | ❌ not in the release set | ❌ not in the release set |
 | Canned messages, Store & Forward, TrafficManagement, RangeTest, DetectionSensor, RemoteHardware, TAK | ❌ | ❌ |
 | Crash capture (reset reason and PC/LR, readable over BLE) | ✅ | ✅ |
 | Stack overflow guard (MPU; never made to fire on purpose) | ✅ | ✅ |
@@ -176,9 +180,8 @@ settings switch the built ones on and off.
 
 **XModem** (`xmodem`): the phone app reads and writes files on the node,
 and the handshake lists them (up to 32 files, paths up to 63 bytes), as
-C++ `xmodem.cpp`. In the ESP32-S3 release images except the V3 (it has no
-PSRAM, and the file list and buffers cost it about 3.6 KB of stack); not
-in the nRF52 release sets (about 7 KB of flash there). Two C++ bugs are
+C++ `xmodem.cpp`. In every release image except the V3's (it has no PSRAM,
+and the file list and buffers cost it about 3.6 KB of stack). Two C++ bugs are
 fixed: a CAN removes only an unfinished upload (C++ also deletes a file
 just read or already written), and a block the flash cannot take ends the
 upload with CAN and removes the partial file (C++ ACKs it and the file

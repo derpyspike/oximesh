@@ -136,10 +136,11 @@ features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "no-cmd-help
 # command and its texts: flash (320 B over with it at 3d42775; Jenny,
 # 2026-12-17). Nor `LNA`/`SETLNA`: the X1 has no front-end module
 # (Jenny, 2026-12-20). Nor `ZH`: the review fixes took the last of the
-# flash (Jenny, 2026-12-20).
+# flash (Jenny, 2026-12-20). Nor `CHANNELSTATS`/`SORTEDCHANNELSTATS`: 864 B
+# over with `TIER SPLIT` (Jenny, 2026-12-23).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help", "no-cmd-lna", "no-cmd-zerohop"]
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help", "no-cmd-lna", "no-cmd-zerohop", "no-cmd-chs"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

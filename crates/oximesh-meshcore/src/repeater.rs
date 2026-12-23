@@ -539,6 +539,8 @@ struct Queued {
     own: bool,
     needs_verify: bool,
     priority: u8,
+    /// See [`Repeater::relay_sfs`].
+    tx_sfs: u8,
     hash: u32,
     first_seen_ms: u32,
     deadline_ms: u32,
@@ -551,6 +553,7 @@ const EMPTY: Queued = Queued {
     own: false,
     needs_verify: false,
     priority: 0,
+    tx_sfs: 0,
     hash: 0,
     first_seen_ms: 0,
     deadline_ms: 0,
@@ -997,6 +1000,13 @@ pub struct Repeater {
     /// The position our ADVERTs carry (1e-6 degrees); `None`, as C++
     /// JenCore, unless the MeshCore app's advert location policy shares it.
     pub advert_position: Option<(i32, i32)>,
+    /// The SFs a relay of the frame being handled goes out on (`TIER SPLIT`):
+    /// the first in the low 4 bits, a second one in the high 4; 0 for the
+    /// usual one.
+    pub relay_sfs: u8,
+    /// The SF our own frames queued now go out on: that of the request being
+    /// answered, 0 for the usual one.
+    pub reply_sf: u8,
     /// Counters.
     pub counters: Counters,
     dedup: Dedup,
@@ -1023,6 +1033,8 @@ impl Repeater {
             identity: None,
             node_type: ADV_TYPE_REPEATER,
             advert_position: None,
+            relay_sfs: 0,
+            reply_sf: 0,
             counters: Counters::default(),
             dedup: Dedup {
                 entries: [0; DEDUP_ENTRIES],
@@ -1544,6 +1556,7 @@ impl Repeater {
         f.len = frame.len() as u8;
         f.needs_verify = needs_verify;
         f.priority = priority;
+        f.tx_sfs = self.relay_sfs;
         f.hash = hash;
         f.airtime_ms = airtime_ms;
         f.first_seen_ms = now;
@@ -1721,6 +1734,28 @@ impl Repeater {
         self.selected_index(now).is_some_and(|i| self.queue[i].own)
     }
 
+    /// The SF the taken frame goes out on now, 0 for the usual one.
+    pub fn pending_sf(&self, now: u32) -> u8 {
+        self.selected_index(now)
+            .map_or(0, |i| self.queue[i].tx_sfs & 0x0F)
+    }
+
+    /// The taken frame went on air: removed, or kept for its second SF (then
+    /// ahead of the other relays, and never evicted).
+    pub fn pending_sent(&mut self, now: u32) {
+        if let Some(i) = self.selected_index(now) {
+            let f = &mut self.queue[i];
+            if f.tx_sfs >> 4 != 0 {
+                f.tx_sfs >>= 4;
+                f.priority = PRIORITY_DIRECT;
+                self.selected = None;
+                self.selected_hash = 0;
+                return;
+            }
+        }
+        self.clear_pending(now);
+    }
+
     /// Removes the taken frame (sent or refused). Its dupes keep counting
     /// until its contention window ends.
     pub fn clear_pending(&mut self, now: u32) {
@@ -1808,6 +1843,7 @@ impl Repeater {
         f.len = framed.len() as u8;
         f.own = true;
         f.priority = PRIORITY_OWN;
+        f.tx_sfs = self.reply_sf;
         f.hash = hash;
         f.first_seen_ms = now;
         f.deadline_ms = now.wrapping_add(delay_ms);
@@ -1971,6 +2007,54 @@ mod tests {
             &mut Low,
         );
         assert_eq!(repeater.counters.rx_dup, 1);
+        assert!(!repeater.has_pending());
+    }
+
+    /// `TIER BRIDGE`: one queued relay goes out on both SFs, then is gone;
+    /// a refused one goes at once. Our own frames have no SF, but an answer
+    /// takes its request's.
+    #[test]
+    fn a_bridged_relay_goes_out_on_both_sfs() {
+        let mut repeater = relay_with_identity();
+        let mut out = [0u8; MAX_FRAME_LEN];
+        repeater.relay_sfs = 0x85;
+        repeater.handle_received(
+            &group_flood(&[0x42], 7),
+            8.0,
+            100,
+            true,
+            true,
+            1000,
+            &mut Low,
+        );
+        for sf in [5, 8] {
+            assert!(repeater.take_pending(&mut out, 1020).is_some());
+            assert_eq!(repeater.pending_sf(1020), sf);
+            repeater.pending_sent(1020);
+        }
+        assert!(!repeater.has_pending());
+        repeater.handle_received(
+            &group_flood(&[0x42], 8),
+            8.0,
+            100,
+            true,
+            true,
+            1100,
+            &mut Low,
+        );
+        repeater.take_pending(&mut out, 1200).unwrap();
+        repeater.clear_pending(1200);
+        assert!(!repeater.has_pending());
+        assert!(repeater.queue_own_frame(&group_flood(&[], 9), 0, 1300));
+        repeater.take_pending(&mut out, 1300).unwrap();
+        assert_eq!(repeater.pending_sf(1300), 0);
+        repeater.pending_sent(1300);
+        repeater.reply_sf = 5;
+        assert!(repeater.queue_own_frame(&group_flood(&[], 10), 0, 1400));
+        repeater.reply_sf = 0;
+        repeater.take_pending(&mut out, 1400).unwrap();
+        assert_eq!(repeater.pending_sf(1400), 5);
+        repeater.pending_sent(1400);
         assert!(!repeater.has_pending());
     }
 

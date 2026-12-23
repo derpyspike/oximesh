@@ -23,7 +23,7 @@ fn cpp_vault_loads_and_saves_byte_identical() {
         vault.u16(fields::BROADCAST_DELAY_MAX_S)
     );
     if vault.version() == 77 {
-        assert_eq!(file.len(), FILE_LEN);
+        assert_eq!(file.len(), FILE_LEN - 16);
         assert_eq!(
             vault.encode().as_slice(),
             file.as_slice(),

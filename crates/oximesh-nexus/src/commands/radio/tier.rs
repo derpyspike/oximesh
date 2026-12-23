@@ -15,8 +15,8 @@
 use core::fmt::Write as _;
 
 use oximesh_hybrid::multi_sf::{
-    self, parse_protocol, protocol, protocol_name, validate, MultiSfConfig, Preset, TierChannels,
-    TierConfig, DEFAULT_POWER, MAIN_TX_SLOT, NO_TX_SLOT,
+    self, parse_protocol, protocol, protocol_name, split_mode, validate, MultiSfConfig, Preset,
+    TierChannels, TierConfig, TierSplit, TierSplits, DEFAULT_POWER, MAIN_TX_SLOT, NO_TX_SLOT,
 };
 use oximesh_store::nexus_vault::{fields, NexusVault};
 
@@ -32,7 +32,7 @@ use crate::response::Response;
 const MAX_CHANNELS: u8 = crate::commands::channels::MAX_CHANNELS;
 
 /// The usage of `TIER`, for its replies too.
-const TIER_USAGE: &str = "TIER [STATUS|MADRID|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <MAIN|1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>|CR <MAIN|1-3|SF5-12> <5-14|OFF>|MCTX <MAIN|1-3|SF5-12|AUTO>]";
+const TIER_USAGE: &str = "TIER [STATUS|MADRID|MADTEST<1-4>|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <MAIN|1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>|CR <MAIN|1-3|SF5-12> <5-14|OFF>|MCTX <MAIN|1-3|SF5-12|AUTO>|PWR <tier> <dBm|OFF>|<SPLIT|BRIDGE> <MT|MC> <tier> <tier>|SPLIT <MT|MC> OFF]";
 
 /// `TIER`.
 pub const TIER: CommandSpec = CommandSpec {
@@ -76,6 +76,16 @@ fn store_config(context: &mut dyn NexusContext, config: &MultiSfConfig) {
 
 fn store_channels(context: &mut dyn NexusContext, channels: &TierChannels) {
     context.with_vault(&mut |vault| vault.set_bytes(fields::TIER_CHANNELS, &channels.encode()));
+}
+
+fn read_splits(context: &mut dyn NexusContext) -> TierSplits {
+    let mut bytes = [0u8; multi_sf::SPLITS_LEN];
+    context.with_vault(&mut |vault| bytes.copy_from_slice(vault.bytes(fields::TIER_SPLIT)));
+    TierSplits::decode(&bytes)
+}
+
+fn store_splits(context: &mut dyn NexusContext, splits: &TierSplits) {
+    context.with_vault(&mut |vault| vault.set_bytes(fields::TIER_SPLIT, &splits.encode()));
 }
 
 /// `splitConfig.mode = NEXUS_SPLIT_OFF`: TIER and SPLIT share the TX hook.
@@ -192,9 +202,11 @@ fn tier_lr2021(
     let (mut config, mut channels) = load(context);
 
     if sub.is_empty() || is("STATUS") {
-        write_status(out, &config, &channels, main_sf, bw_khz)?;
+        write_status(context, out, &config, &channels, main_sf, bw_khz)?;
     } else if is("MADRID") {
         stage_preset(context, out, &multi_sf::MADRID)?;
+    } else if let Some(preset) = madtest(sub) {
+        stage_preset(context, out, &preset)?;
     } else if is("CAT") || is("CATALONIA") || is("CATALUNYA") {
         stage_preset(context, out, &multi_sf::CATALONIA)?;
     } else if is("EU868") || is("EU") || is("DE") {
@@ -243,6 +255,7 @@ fn tier_lr2021(
         };
         store_config(context, &config);
         store_channels(context, &TierChannels::default());
+        store_splits(context, &TierSplits::NONE);
         context.with_vault(&mut split_off);
         context.tier_radio(TierRadio::Clear);
         write!(out, "OM TIER: table cleared (main LoRa config unchanged)")?;
@@ -279,26 +292,14 @@ fn tier_lr2021(
             &mut channels,
             rest.trim_start_matches(' '),
         )?;
-    } else if let Some(rest) = word_rest(sub, "CR") {
-        if !set_coding_rate(&mut config, rest, main_sf) {
-            write!(
-                out,
-                "OM TIER: CR <MAIN|1-3|SF> <5-8|9|10|12 (long)|13|14 (LR2021 only)|OFF>"
-            )?;
-            return Ok(());
+    } else if let Some(change) = change(context, &mut config, sub, main_sf) {
+        match change {
+            Ok(()) => {
+                store_config(context, &config);
+                write_status(context, out, &config, &channels, main_sf, bw_khz)?;
+            }
+            Err(usage) => write!(out, "OM TIER: {usage}")?,
         }
-        store_config(context, &config);
-        write_status(out, &config, &channels, main_sf, bw_khz)?;
-    } else if let Some(rest) = word_rest(sub, "MCTX") {
-        let rest = rest.trim();
-        let tier = tier_target(&config, rest, main_sf);
-        config.set_meshcore_tx(tier);
-        if config.meshcore_tx().is_none() && !rest.eq_ignore_ascii_case("AUTO") {
-            write!(out, "OM TIER: MCTX needs a MeshCore tier or AUTO")?;
-            return Ok(());
-        }
-        store_config(context, &config);
-        write_status(out, &config, &channels, main_sf, bw_khz)?;
     } else if let Some(arg) = sub
         .get(..3)
         .filter(|head| head.eq_ignore_ascii_case("TX "))
@@ -342,6 +343,7 @@ fn tier_lr2021(
 }
 
 fn write_status(
+    context: &mut dyn NexusContext,
     out: &mut Response,
     config: &MultiSfConfig,
     channels: &TierChannels,
@@ -350,13 +352,26 @@ fn write_status(
 ) -> core::fmt::Result {
     write!(
         out,
-        "OM TIER: {} main=SF{main_sf}/{}:0x{:02X}",
+        "OM TIER: {}",
         if config.enabled != 0 { "ON" } else { "OFF" },
+    )?;
+    if config.enabled != 0 {
+        match validate(config, main_sf, bw_khz) {
+            Ok(()) => write!(out, " [OK]")?,
+            Err(reason) => write!(out, " [{reason}]")?,
+        }
+    }
+    write!(
+        out,
+        "\nmain=SF{main_sf}/{}:0x{:02X}",
         protocol_name(config.main_protocol),
         config.main_syncword,
     )?;
     write_cr(out, config.reserved)?;
-    write!(out, " sides={} tx=", config.side_count)?;
+    if config.enabled != 0 {
+        write_power(out, config.main_tx_power)?;
+    }
+    write!(out, "\nsides={} tx=", config.side_count)?;
     match config.meshtastic_tx_slot {
         NO_TX_SLOT => write!(out, "0")?,
         MAIN_TX_SLOT => write!(out, "main")?,
@@ -373,19 +388,31 @@ fn write_status(
     for (index, tier) in config.sides().iter().enumerate() {
         write!(
             out,
-            " | {}:SF{}/{}:0x{:02X}",
+            "\n{}:SF{}/{}:0x{:02X}",
             index + 1,
             tier.sf,
             protocol_name(tier.protocol),
             tier.syncword
         )?;
         write_cr(out, tier.flags)?;
+        write_power(out, tier.tx_power)?;
     }
-    if config.enabled != 0 {
-        match validate(config, main_sf, bw_khz) {
-            Ok(()) => write!(out, " [OK]")?,
-            Err(reason) => write!(out, " [{reason}]")?,
-        }
+    let mut splits = read_splits(context);
+    for (name, wanted) in [("MT", protocol::MESHTASTIC), ("MC", protocol::MESHCORE)] {
+        let split = *splits.of(wanted);
+        let mode = match split.mode {
+            split_mode::OFF => continue,
+            split_mode::BRIDGE => "BRIDGE",
+            _ => "SPLIT",
+        };
+        let (low, high) = split.pair();
+        // Set but without effect: the table no longer has both tiers.
+        let note = if config.split_fits(&split, wanted, main_sf) {
+            ""
+        } else {
+            "(no tier)"
+        };
+        write!(out, "\n{name} {mode} {low}-{high}{note}")?;
     }
     Ok(())
 }
@@ -398,7 +425,123 @@ fn write_cr(out: &mut Response, bits: u8) -> core::fmt::Result {
     }
 }
 
-/// The tier a `CR` or `MCTX` target names: 0 the main one, 1..=3 a side.
+/// The OxiMesh only settings `CR`, `PWR`, `SPLIT`, `BRIDGE` and `MCTX`;
+/// `None` for any other subcommand, the error is their usage.
+fn change(
+    context: &mut dyn NexusContext,
+    config: &mut MultiSfConfig,
+    sub: &str,
+    main_sf: u8,
+) -> Option<Result<(), &'static str>> {
+    let (ok, usage) = if let Some(rest) = word_rest(sub, "CR") {
+        (
+            set_coding_rate(config, rest, main_sf),
+            "CR <MAIN|1-3|SF> <5-8|9|10|12 (long)|13|14 (LR2021 only)|OFF>",
+        )
+    } else if let Some(rest) = word_rest(sub, "PWR") {
+        (
+            set_power(config, rest, main_sf),
+            "PWR <MAIN|1-3|SF> <-9..31|OFF>",
+        )
+    } else if let Some(rest) = word_rest(sub, "MCTX") {
+        let rest = rest.trim();
+        config.set_meshcore_tx(tier_target(config, rest, main_sf));
+        (
+            config.meshcore_tx().is_some() || rest.eq_ignore_ascii_case("AUTO"),
+            "MCTX needs a MeshCore tier or AUTO",
+        )
+    } else {
+        let (mode, rest) = match word_rest(sub, "SPLIT") {
+            Some(rest) => (split_mode::SPLIT, rest),
+            None => (split_mode::BRIDGE, word_rest(sub, "BRIDGE")?),
+        };
+        let mut splits = read_splits(context);
+        let ok = set_split(config, &mut splits, mode, rest, main_sf);
+        if ok {
+            store_splits(context, &splits);
+        }
+        (ok, "needs <MT|MC> and two tiers with it, or OFF")
+    };
+    Some(if ok { Ok(()) } else { Err(usage) })
+}
+
+/// A tier's `TIER PWR` in `STATUS`, when it has one.
+fn write_power(out: &mut Response, power: i8) -> core::fmt::Result {
+    if power == DEFAULT_POWER {
+        return Ok(());
+    }
+    write!(out, "/{power}dBm")
+}
+
+/// `MADTEST1`..`MADTEST4`.
+fn madtest(sub: &str) -> Option<Preset> {
+    let (word, number) = sub.split_at_checked(7)?;
+    if !word.eq_ignore_ascii_case("MADTEST") {
+        return None;
+    }
+    multi_sf::madtest(number.trim_end().parse().ok()?)
+}
+
+/// `TIER PWR <tier> <dBm|OFF>`: the power everything sent on that tier has,
+/// within the region's limit; OFF for the LoRa config's.
+fn set_power(config: &mut MultiSfConfig, mut rest: &str, main_sf: u8) -> bool {
+    let tier = token(&mut rest, 8).and_then(|target| tier_target(config, target, main_sf));
+    let power = token(&mut rest, 8).and_then(|power| {
+        if power.eq_ignore_ascii_case("OFF") {
+            return Some(DEFAULT_POWER);
+        }
+        strtol_whole(power, 10)
+            .filter(|power| (-9..=31).contains(power))
+            .map(|power| power as i8)
+    });
+    let (Some(tier), Some(power)) = (tier, power) else {
+        return false;
+    };
+    match tier.checked_sub(1) {
+        None => config.main_tx_power = power,
+        Some(side) => config.side[usize::from(side)].tx_power = power,
+    }
+    true
+}
+
+/// `TIER SPLIT|BRIDGE <MT|MC> <tier> <tier>` and `<MT|MC> OFF`. False when a
+/// tier is missing or does not carry the protocol.
+fn set_split(
+    config: &MultiSfConfig,
+    splits: &mut TierSplits,
+    mode: u8,
+    mut rest: &str,
+    main_sf: u8,
+) -> bool {
+    let wanted = token(&mut rest, 24)
+        .and_then(parse_protocol)
+        .filter(|wanted| matches!(*wanted, protocol::MESHTASTIC | protocol::MESHCORE));
+    let (Some(wanted), Some(first)) = (wanted, token(&mut rest, 8)) else {
+        return false;
+    };
+    if first.eq_ignore_ascii_case("OFF") {
+        *splits.of(wanted) = TierSplit::NONE;
+        return true;
+    }
+    let sf_of = |target: &str| {
+        let tier = tier_target(config, target, main_sf)?;
+        Some(match tier.checked_sub(1) {
+            None => main_sf,
+            Some(side) => config.side[usize::from(side)].sf,
+        })
+    };
+    let (Some(a), Some(b)) = (sf_of(first), token(&mut rest, 8).and_then(sf_of)) else {
+        return false;
+    };
+    let split = TierSplit::new(mode, a, b);
+    if !config.split_fits(&split, wanted, main_sf) {
+        return false;
+    }
+    *splits.of(wanted) = split;
+    true
+}
+
+/// The tier a `CR`, `PWR`, `SPLIT` or `MCTX` target names: 0 the main one, 1..=3 a side.
 fn tier_target(config: &MultiSfConfig, target: &str, main_sf: u8) -> Option<u8> {
     if config.enabled == 0 {
         return None;
@@ -447,6 +590,7 @@ fn stage_preset(
 ) -> core::fmt::Result {
     let mut config = preset.config;
     context.with_vault(&mut split_off);
+    store_splits(context, &preset.splits);
     if let Err(reason) = validate(&config, preset.sf, preset.bw_khz) {
         config.enabled = 0;
         store_config(context, &config);
@@ -584,15 +728,14 @@ fn tx_channel(
     if rest.is_empty() || rest.eq_ignore_ascii_case("STATUS") {
         let names = context.channels();
         write!(out, "OM TIER: TXCHANNEL {}", channels.len())?;
-        for (i, entry) in channels.iter().enumerate() {
+        for entry in channels.iter() {
             let name = names
                 .iter()
                 .find(|channel| channel.index == entry.channel)
                 .map(|channel| channel.name.as_str())
                 .filter(|name| !name.is_empty())
                 .unwrap_or("?");
-            let separator = if i == 0 { " | " } else { ", " };
-            write!(out, "{separator}ch{}({name})=SF{}", entry.channel, entry.sf)?;
+            write!(out, "\nch{}({name})=SF{}", entry.channel, entry.sf)?;
         }
         return Ok(());
     }
@@ -694,12 +837,12 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER"),
-            "OM TIER: ON main=SF5/RNODE:0x12 sides=3 tx=2 txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF7/MESHTASTIC:0x2B | 3:SF8/MESHCORE:0x12/CR8 [OK]"
+            "OM TIER: ON [OK]\nmain=SF5/RNODE:0x12\nsides=3 tx=2 txch=0\n1:SF6/MESHTASTIC:0x2B\n2:SF7/MESHTASTIC:0x2B\n3:SF8/MESHCORE:0x12/CR8"
         );
         // The main SF is the live one: on SF6 the table no longer fits.
         context.lora.spread_factor = 6;
         assert!(run(&mut context, "/nexus-local TIER STATUS")
-            .ends_with("[side SF must be higher than the main SF]"));
+            .starts_with("OM TIER: ON [side SF must be higher than the main SF]\nmain="));
     }
 
     #[test]
@@ -747,7 +890,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER"),
-            "OM TIER: ON main=SF5/RNODE:0x12 sides=2 tx=1 txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF8/MESHCORE:0x12 [OK]"
+            "OM TIER: ON [OK]\nmain=SF5/RNODE:0x12\nsides=2 tx=1 txch=0\n1:SF6/MESHTASTIC:0x2B\n2:SF8/MESHCORE:0x12"
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER SIDE 1 OFF"),
@@ -755,7 +898,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER"),
-            "OM TIER: ON main=SF5/RNODE:0x12 sides=1 tx=0 txch=0 | 1:SF8/MESHCORE:0x12 [OK]"
+            "OM TIER: ON [OK]\nmain=SF5/RNODE:0x12\nsides=1 tx=0 txch=0\n1:SF8/MESHCORE:0x12"
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER SIDE 3 OFF"),
@@ -765,7 +908,7 @@ mod tests {
             run(&mut context, "/nexus-local TIER OFF"),
             "OM TIER: OFF (side detectors cleared; main LoRa config unchanged)."
         );
-        assert!(run(&mut context, "/nexus-local TIER").starts_with("OM TIER: OFF main="));
+        assert!(run(&mut context, "/nexus-local TIER").starts_with("OM TIER: OFF\nmain="));
         assert_eq!(
             run(&mut context, "/nexus-local TIER CLEAR"),
             "OM TIER: table cleared (main LoRa config unchanged)"
@@ -801,7 +944,7 @@ mod tests {
         }
         assert_eq!(
             run(&mut context, "/nexus-local TIER"),
-            "OM TIER: ON main=SF5/TRIPLESHARED:0x1B sides=3 tx=main txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF7/MESHTASTIC:0x2B | 3:SF8/MESHCORE:0x12/CR8 [OK]"
+            "OM TIER: ON [OK]\nmain=SF5/TRIPLESHARED:0x1B\nsides=3 tx=main txch=0\n1:SF6/MESHTASTIC:0x2B\n2:SF7/MESHTASTIC:0x2B\n3:SF8/MESHCORE:0x12/CR8"
         );
         let config = read_config(&context.vault);
         assert!(config.main_tx());
@@ -827,7 +970,7 @@ mod tests {
         // It answers with the new STATUS.
         assert_eq!(
             run(&mut context, "/nexus-local TIER CR 3 13"),
-            "OM TIER: ON main=SF5/RNODE:0x12/CR5 sides=3 tx=2 txch=0 | 1:SF6/MESHTASTIC:0x2B/CR9 | 2:SF7/MESHTASTIC:0x2B/CR12 | 3:SF8/MESHCORE:0x12/CR13 [OK]"
+            "OM TIER: ON [OK]\nmain=SF5/RNODE:0x12/CR5\nsides=3 tx=2 txch=0\n1:SF6/MESHTASTIC:0x2B/CR9\n2:SF7/MESHTASTIC:0x2B/CR12\n3:SF8/MESHCORE:0x12/CR13"
         );
         for bad in [
             "", "9 8", "4 8", "x 8", "3", "3 11", "3 4", "3 15", "3 0", "3 21", "3 -3", "3 x",
@@ -839,9 +982,7 @@ mod tests {
             );
         }
         assert_eq!(read_config(&context.vault).cr_at(8, 5), Some(13));
-        assert!(
-            run(&mut context, "/nexus-local TIER CR 8 off").ends_with("| 3:SF8/MESHCORE:0x12 [OK]")
-        );
+        assert!(run(&mut context, "/nexus-local TIER CR 8 off").ends_with("\n3:SF8/MESHCORE:0x12"));
         assert_eq!(read_config(&context.vault).cr_at(8, 5), None);
         // A new main tier starts without a CR.
         run(&mut context, "/nexus-local TIER MAIN RNODE 0x12");
@@ -861,9 +1002,9 @@ mod tests {
         }
         run(&mut context, "/nexus-local TIER MAIN DOUBLESHARED 0x12");
         assert!(
-            run(&mut context, "/nexus-local TIER MCTX main").contains(" tx=2 mctx=main txch=0 ")
+            run(&mut context, "/nexus-local TIER MCTX main").contains(" tx=2 mctx=main txch=0\n")
         );
-        assert!(run(&mut context, "/nexus-local TIER MCTX SF8").contains(" tx=2 mctx=3 txch=0 "));
+        assert!(run(&mut context, "/nexus-local TIER MCTX SF8").contains(" tx=2 mctx=3 txch=0\n"));
         // Side 3 becomes side 2, and MCTX with it; its CR too.
         run(&mut context, "/nexus-local TIER SIDE 1 OFF");
         let config = read_config(&context.vault);
@@ -895,7 +1036,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER TXCHANNEL"),
-            "OM TIER: TXCHANNEL 1 | ch1(Nexus)=SF6"
+            "OM TIER: TXCHANNEL 1\nch1(Nexus)=SF6"
         );
         assert_eq!(
             &context.vault.bytes(fields::TIER_CHANNELS)[..8],
@@ -989,5 +1130,62 @@ mod tests {
         let mut rest = "MESHTASTIC 0x2B extra";
         assert_eq!(token(&mut rest, 24), Some("MESHTASTIC"));
         assert_eq!(token(&mut rest, 3), None); // too long for the buffer
+    }
+
+    #[test]
+    fn madtest_presets_set_the_splits_and_madrid_clears_them() {
+        let mut context = lr2021();
+        assert_eq!(
+            run(&mut context, "/nexus-local TIER MADTEST1"),
+            "OM TIER: MADTEST1 staged (MADRID, relaying between SFs; see TIER STATUS). Applying in 5s. Run /nexus SAVE."
+        );
+        assert_eq!(
+            &context.vault.bytes(fields::TIER_SPLIT)[..4],
+            &[0, 0, 1, 0x85]
+        );
+        run(&mut context, "/nexus-local TIER madtest4");
+        let status = run(&mut context, "/nexus-local TIER");
+        assert_eq!(
+            status,
+            "OM TIER: ON [OK]\nmain=SF5/TRIPLESHARED:0x12\nsides=3 tx=2 mctx=3 txch=0\n1:SF6/MESHTASTIC:0x2B\n2:SF7/MESHTASTIC:0x2B\n3:SF8/MESHCORE:0x12/CR8\nMT BRIDGE 6-7\nMC BRIDGE 5-8"
+        );
+        assert!(status.len() <= crate::response::MAX_REPLY_BODY);
+        assert_eq!(context.vault.save_version(), 78);
+        run(&mut context, "/nexus-local TIER MADRID");
+        assert_eq!(context.vault.bytes(fields::TIER_SPLIT), &[0; 16]);
+        assert_eq!(context.vault.save_version(), 77);
+        assert!(run(&mut context, "/nexus-local TIER MADTEST5").contains("usage"));
+    }
+
+    #[test]
+    fn split_and_pwr_take_only_tiers_that_exist() {
+        let mut context = lr2021();
+        run(&mut context, "/nexus-local TIER MADRID");
+        // MADRID's SF5 is RNode only.
+        for bad in [
+            "SPLIT MC 5 8",
+            "SPLIT MT 6 6",
+            "SPLIT MT 6",
+            "SPLIT RNODE 6 7",
+            "SPLIT",
+            "BRIDGE MT 6 9",
+        ] {
+            let mut line = String::from("/nexus-local TIER ");
+            line.push_str(bad);
+            assert!(run(&mut context, &line).contains("two tiers"), "{bad}");
+        }
+        assert_eq!(context.vault.save_version(), 77);
+        assert!(run(&mut context, "/nexus-local TIER SPLIT MT 2 SF6").contains("\nMT SPLIT 6-7"));
+        assert!(run(&mut context, "/nexus-local TIER BRIDGE MT 6 7").contains("\nMT BRIDGE 6-7"));
+        // A side taken away: shown, without effect.
+        assert!(run(&mut context, "/nexus-local TIER SIDE 1 OFF").contains("removed"));
+        assert!(run(&mut context, "/nexus-local TIER").contains("\nMT BRIDGE 6-7(no tier)"));
+        assert!(!run(&mut context, "/nexus-local TIER SPLIT MT OFF").contains("\nMT"));
+
+        assert!(run(&mut context, "/nexus-local TIER PWR 7 10").contains("0x2B/10dBm\n"));
+        assert!(run(&mut context, "/nexus-local TIER PWR MAIN -9").contains("RNODE:0x12/-9dBm"));
+        assert!(!run(&mut context, "/nexus-local TIER PWR 7 OFF").contains("/10dBm"));
+        assert!(run(&mut context, "/nexus-local TIER PWR 7 32").contains("PWR <MAIN"));
+        assert!(run(&mut context, "/nexus-local TIER PWR 9 5").contains("PWR <MAIN"));
     }
 }

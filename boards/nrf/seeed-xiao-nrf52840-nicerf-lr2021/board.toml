@@ -84,7 +84,8 @@ features = ["ble-s140", "crash-capture", "module-external-notification", "person
 
 [[release.variant]]
 suffix = "oxicore"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin"]
+# Without `HELP` (Jenny, 2026-12-23): `TIER SPLIT` needs its flash.
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "no-cmd-help"]
 
 [[release.variant]]
 suffix = "oxicore-rnode-all"

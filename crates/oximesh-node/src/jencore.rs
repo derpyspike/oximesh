@@ -9,6 +9,7 @@
 //! and the policy (`/jencore.bin`) are loaded at boot by the storage task.
 
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use critical_section::Mutex;
 use oximesh_meshcore::policy::{self, Policy};
@@ -574,6 +575,10 @@ pub fn handle_frame(
         info.path_hash_count,
         info.path_hash_size
     ));
+    // What we queue while handling it answers it: on the SF it came on, as
+    // Meshtastic replies do (Jenny, 2026-12-23).
+    let rx_sf = crate::radio_task::rx_sf_tier() & 0x0F;
+    REPLY_SF.store(rx_sf, Ordering::Relaxed);
     // The MeshCore app's RX log sees every packet, as upstream's.
     crate::mc_companion::log_rx(frame, heard.snr, heard.rssi);
     // Regions gate forwarding only (the repeater checks them), as upstream:
@@ -600,7 +605,11 @@ pub fn handle_frame(
     // is not relayed.
     let relay = can_relay() && !for_us;
     let answer = !client_mute();
+    let relay_sfs =
+        crate::tier_radio::split_targets(oximesh_hybrid::multi_sf::protocol::MESHCORE, rx_sf);
     with(|repeater| {
+        repeater.relay_sfs = relay_sfs;
+        repeater.reply_sf = rx_sf;
         repeater.handle_received(
             frame,
             heard.snr,
@@ -611,7 +620,9 @@ pub fn handle_frame(
             &mut PlatformRng,
         );
         repeater.counters.rx_airtime_ms = repeater.counters.rx_airtime_ms.wrapping_add(airtime_ms);
+        repeater.reply_sf = 0;
     });
+    REPLY_SF.store(0, Ordering::Relaxed);
     true
 }
 
@@ -645,6 +656,10 @@ fn admin_then_companion(
     }
 }
 
+/// The SF of the request being answered (0: none), for the frames queued
+/// meanwhile.
+static REPLY_SF: AtomicU8 = AtomicU8::new(0);
+
 /// C++ `queueJenCoreFrame`: one of our frames (discovery, trace, companion
 /// text), when JenCore is on and we may transmit. A used-up duty cycle does
 /// not refuse it: it waits in the queue, as upstream (review RT-09).
@@ -662,24 +677,40 @@ pub fn queue_own_scoped(frame: &[u8], scope: repeater::OwnScope) -> bool {
     queue_radio(frame, scope)
 }
 
+/// [`queue_own_scoped`] for the answer to a request heard on `sf`, sent
+/// after the request was handled.
+#[cfg(feature = "oxicore-repeater-admin")]
+pub(crate) fn queue_answer(frame: &[u8], scope: repeater::OwnScope, sf: u8) -> bool {
+    REPLY_SF.store(sf, Ordering::Relaxed);
+    let queued = queue_own_scoped(frame, scope);
+    REPLY_SF.store(0, Ordering::Relaxed);
+    queued
+}
+
 /// [`queue_own`] for a DIRECT frame that goes out `delay_ms` from now.
 #[cfg(feature = "mcapp-full")]
 pub(crate) fn queue_own_after(frame: &[u8], delay_ms: u32) -> bool {
-    if !enabled() || !state::tx_enabled() {
-        return false;
-    }
-    let now = state::now_ms();
-    with(|repeater| repeater.queue_own_scoped(frame, repeater::OwnScope::Home, delay_ms, now))
+    queue_after(frame, repeater::OwnScope::Home, delay_ms)
 }
 
 /// [`queue_own_scoped`] straight to the radio queue (the room's own frames
 /// come this way).
 pub(crate) fn queue_radio(frame: &[u8], scope: repeater::OwnScope) -> bool {
+    queue_after(frame, scope, 0)
+}
+
+#[inline(never)] // nRF flash
+fn queue_after(frame: &[u8], scope: repeater::OwnScope, delay_ms: u32) -> bool {
     if !enabled() || !state::tx_enabled() {
         return false;
     }
     let now = state::now_ms();
-    with(|repeater| repeater.queue_own_scoped(frame, scope, 0, now))
+    with(|repeater| {
+        repeater.reply_sf = REPLY_SF.load(Ordering::Relaxed);
+        let queued = repeater.queue_own_scoped(frame, scope, delay_ms, now);
+        repeater.reply_sf = 0;
+        queued
+    })
 }
 
 /// A companion contact whose key starts with `hash`.
@@ -738,6 +769,12 @@ pub fn take_due(out: &mut [u8; repeater::MAX_FRAME_LEN]) -> Option<(usize, bool)
     taken
 }
 
+/// The SF the taken frame goes out on (`TIER SPLIT`), 0 for MeshCore's tier.
+pub fn taken_sf() -> u8 {
+    let now = state::now_ms();
+    peek(|repeater| repeater.map_or(0, |repeater| repeater.pending_sf(now)))
+}
+
 /// The taken frame went on air; `header` is its first byte.
 pub fn sent(own: bool, airtime_ms: u32, header: u8) {
     let now = state::now_ms();
@@ -752,7 +789,7 @@ pub fn sent(own: bool, airtime_ms: u32, header: u8) {
             repeater.counters.tx_direct += 1;
         }
         repeater.counters.tx_airtime_ms = repeater.counters.tx_airtime_ms.wrapping_add(airtime_ms);
-        repeater.clear_pending(now);
+        repeater.pending_sent(now);
     });
 }
 

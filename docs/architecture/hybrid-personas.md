@@ -223,10 +223,61 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
 - OxiMesh only: `TIER MCTX <MAIN|1-3|SF5-12|AUTO>` picks the tier MeshCore goes
   out on, among those that carry it; `AUTO` is the first one, as C++. Choosing
   an SF in the MeshCore app sets the same. `SAVE` keeps it.
-- Both are stored in bytes C++ reserves in `multi_sf` (each side's `flags`, and
+- CR and MCTX are stored in bytes C++ reserves in `multi_sf` (each side's `flags`, and
   the main tier's `reserved` byte: CR in the low 4 bits, MCTX in the high 4).
   C++ keeps the bytes and ignores them, so it sends with its own CR and tier.
   Setting a tier again with `MAIN` or `SIDE` clears its CR.
+- OxiMesh only: `TIER PWR <MAIN|1-3|SF5-12> <-9..31|OFF>` gives a tier its own
+  transmit power, within the region's limit; `OFF` (the default) is the LoRa
+  config's. It uses the power bytes C++ already has in `multi_sf`.
+- OxiMesh only (2026-12-23): relays can cross between two tiers, for example
+  indoor nodes on a fast SF and the large mesh on a slow one. Set per protocol:
+
+  | Command | Heard on A | Heard on B |
+  |---|---|---|
+  | (none) | relayed on the TX tier | relayed on the TX tier |
+  | `TIER SPLIT <MT\|MC> <A> <B>` | relayed on B only | relayed on A only |
+  | `TIER BRIDGE <MT\|MC> <A> <B>` | relayed on A and B | relayed on A and B |
+
+  `TIER SPLIT <MT|MC> OFF` ends either one. Both tiers must carry the protocol.
+  - The role still decides: a CLIENT_MUTE node relays nothing. Each packet is
+    relayed once (BRIDGE: once per SF); a copy heard on the other SF is a
+    duplicate, so two such nodes do not loop.
+  - A relay heard from another node cancels ours only on the SF it was heard
+    on; an ACK for the packet still cancels every copy. Retries of a forwarded
+    packet cross the same way.
+  - Relays heard on any other tier, or from MQTT, go out as without a split.
+    For the pair, the split wins over `TXCHANNEL`.
+  - Our own packets are not repeated on the second tier: Meshtastic goes out on
+    `TX` / `TXCHANNEL`, MeshCore on `MCTX`. Replies go out on the request's
+    tier in both (MeshCore: ACKs, logins, admin replies, discovery answers;
+    messages and room posts we send first stay on `MCTX`).
+  - With SPLIT a sender never hears its packet relayed on its own SF, so a
+    Meshtastic broadcast is retried and may show as not delivered, and the node
+    no longer extends the mesh on either SF. BRIDGE does both, for more air
+    time.
+  - MeshCore packets with a fixed path are treated the same: use BRIDGE when
+    the next hop may be on either SF.
+- `TIER MADTEST1` to `4` are test presets, `MADRID` with relays crossing:
+
+  | Preset | SF5 | Meshtastic SF6/SF7 | MeshCore SF5/SF8 |
+  |---|---|---|---|
+  | `MADTEST1` | TRIPLESHARED (0x12) | as MADRID | SPLIT |
+  | `MADTEST2` | TRIPLESHARED (0x12) | SPLIT | as MADRID |
+  | `MADTEST3` | TRIPLESHARED (0x12) | SPLIT | SPLIT |
+  | `MADTEST4` | TRIPLESHARED (0x12) | BRIDGE | BRIDGE |
+
+  All four set `MCTX` to SF8. Any other preset and `CLEAR` end the splits.
+  On SF5 our Meshtastic frames go out on 0x12 too, so stock Meshtastic nodes
+  (0x2B) and these nodes do not hear each other on that SF. The hybrid 0x1B
+  is not used here: at SF5 an LR2021 listening on it heard 0 of 8 frames
+  another LR2021 sent on 0x12 (2026-12-23).
+- Splits are the vault field `tier_split` (v78, 16 bytes at offset 2723):
+  Meshtastic mode (0 off, 1 SPLIT, 2 BRIDGE), Meshtastic SFs (the lower in the
+  low 4 bits, the higher in the high 4), then the same two for MeshCore; 12
+  bytes spare, zero. The vault is saved as v78 only while a split is set, else
+  as v77. **Firmware that knows only v77 ignores a v78 vault completely**: end
+  the splits and `SAVE` before going back to it.
 - The radio side (a preset's main LoRa link, `APPLY`, clearing the side
   detectors, turning the RNode/JenCore bridges on) goes through
   `NexusContext::tier_radio`, a stub until the LR2021 driver exists.

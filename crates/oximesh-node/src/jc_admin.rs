@@ -53,6 +53,8 @@ struct Command {
     text: String<MAX_TEXT>,
     scope: OwnScope,
     hash_size_bits: u8,
+    /// The SF it was heard on, for the reply.
+    sf: u8,
 }
 
 /// A reply on its way out, one message per tick.
@@ -64,6 +66,7 @@ struct Reply {
     sent: usize,
     scope: OwnScope,
     hash_size_bits: u8,
+    sf: u8,
 }
 
 /// Everything behind a first login, allocated then (PSRAM when the board
@@ -296,6 +299,7 @@ fn answer(incoming: Incoming, frame: &[u8], info: &FrameInfo, our_hash: u8, snr:
                 text,
                 scope: reply_scope(frame, info),
                 hash_size_bits: info.path_hash_size.saturating_sub(1) << 6,
+                sf: crate::radio_task::rx_sf_tier() & 0x0F,
             };
             with_session(|session, _| session.command = Some(command));
             return;
@@ -550,6 +554,7 @@ fn run(command: Command) {
         sent: 0,
         scope: command.scope,
         hash_size_bits: command.hash_size_bits,
+        sf: command.sf,
     };
     let nexus = strip_word(line, "nexus");
     if nexus.is_some() || !upstream_cli(line, &command, &mut reply.text) {
@@ -632,17 +637,17 @@ fn send_next() {
             reply.hash_size_bits,
             &mut out,
         );
-        let scope = reply.scope;
+        let (scope, sf) = (reply.scope, reply.sf);
         reply.sent += take;
         if reply.sent >= reply.text.len() || sent.is_none() {
             // Done, or the admin is gone.
             session.reply = None;
         }
-        sent.map(|(len, floods)| (len, if floods { scope } else { OwnScope::Home }))
+        sent.map(|(len, floods)| (len, if floods { scope } else { OwnScope::Home }, sf))
     })
     .flatten();
-    if let Some((len, scope)) = built {
-        if !crate::jencore::queue_own_scoped(&out[..len], scope) {
+    if let Some((len, scope, sf)) = built {
+        if !crate::jencore::queue_answer(&out[..len], scope, sf) {
             // No room or no transmitting: the rest is dropped.
             with_existing(|session, _| session.reply = None);
         }

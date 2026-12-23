@@ -12,24 +12,28 @@
 //! 65..=77 but not 76, the size must match that version, and the CRC must
 //! match. Fields newer than the file's version read as zero, except the v77
 //! per-SF relay overrides, which read as unset (C++ `loadVault`). Saving
-//! always writes v77, as C++ `saveVault` does.
+//! writes v77, as C++ `saveVault` does, or v78 with a tier split set.
 //!
 //! Version 76 is never read or written (Nexus 2.8.301): another firmware
 //! saves its own v76 layout with the same magic and CRC, so its bytes would
 //! otherwise be read as ours.
 
-/// Vault version OxiMesh writes (C++ `saveVault`).
+/// Vault version OxiMesh writes (C++ `saveVault`)
+/// while no [`fields::TIER_SPLIT`] is set, so firmware that knows only v77
+/// still reads it.
 pub const VERSION: u32 = 77;
+/// Vault version OxiMesh writes with a tier split set.
+pub const VERSION_SPLIT: u32 = 78;
 /// The oldest vault version read (C++ `NEXUS_VAULT_MIN_VERSION`).
 pub const MIN_VERSION: u32 = 65;
 /// The newest vault version read. A newer vault may not be compatible, so
 /// it is ignored, never guessed at (C++ does the same).
-pub const MAX_VERSION: u32 = VERSION;
+pub const MAX_VERSION: u32 = VERSION_SPLIT;
 
-/// Bytes of a v77 vault before its CRC.
-pub const PAYLOAD_LEN: usize = 2723;
+/// Bytes of a v78 vault before its CRC.
+pub const PAYLOAD_LEN: usize = 2739;
 
-/// Bytes of a v77 vault file, CRC included.
+/// Bytes of a v78 vault file, CRC included; a v77 one is 16 shorter.
 pub const FILE_LEN: usize = PAYLOAD_LEN + 4;
 
 const MAGIC: &[u8; 4] = b"JenT";
@@ -160,12 +164,15 @@ pub mod fields {
     /// v77: relay role per SF (index 0 = SF5 .. 7 = SF12; 0xFF = the
     /// general role), then the rebroadcast mode per SF the same way.
     pub const SF_RELAY: Field = field(2707, 16);
+    /// v78 (OxiMesh, Jenny 2026-12-23): relays between TIER tiers,
+    /// `oximesh_hybrid::multi_sf::TierSplits`; all zero is off.
+    pub const TIER_SPLIT: Field = field(2723, 16);
 }
 
 /// Why a vault file was rejected; the texts are C++ `decodeVault`'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VaultError {
-    /// Empty, too short or longer than a v77 vault.
+    /// Empty, too short or longer than a v78 vault.
     InvalidSize,
     /// Does not start with `JenT`.
     BadMagic,
@@ -196,7 +203,7 @@ impl VaultError {
     }
 }
 
-/// A Nexus vault in the v77 layout.
+/// A Nexus vault in the v78 layout.
 #[derive(Clone, PartialEq, Eq)]
 pub struct NexusVault {
     bytes: [u8; PAYLOAD_LEN],
@@ -291,17 +298,34 @@ impl NexusVault {
         Ok(())
     }
 
-    /// The vault as a v77 file with its CRC.
-    pub fn encode(&self) -> [u8; FILE_LEN] {
-        let mut payload = self.bytes;
-        payload[4..8].copy_from_slice(&VERSION.to_le_bytes());
-        let mut file = [0; FILE_LEN];
-        file[..PAYLOAD_LEN].copy_from_slice(&payload);
-        file[PAYLOAD_LEN..].copy_from_slice(&crc32(&payload).to_le_bytes());
+    /// The version the vault is saved as.
+    pub fn save_version(&self) -> u32 {
+        if self.bytes(fields::TIER_SPLIT).iter().any(|&byte| byte != 0) {
+            VERSION_SPLIT
+        } else {
+            VERSION
+        }
+    }
+
+    /// Bytes of the file [`Self::encode`] makes.
+    pub fn save_len(&self) -> usize {
+        payload_len(self.save_version()).unwrap_or(PAYLOAD_LEN) + 4
+    }
+
+    /// The vault as a file with its CRC: v78 with a tier split set, else v77.
+    pub fn encode(&self) -> heapless::Vec<u8, FILE_LEN> {
+        let version = self.save_version();
+        let len = self.save_len() - 4;
+        let mut file = heapless::Vec::new();
+        // Never too long: FILE_LEN is the longest version's.
+        let _ = file.extend_from_slice(&self.bytes[..len]);
+        file[4..8].copy_from_slice(&version.to_le_bytes());
+        let crc = crc32(&file);
+        let _ = file.extend_from_slice(&crc.to_le_bytes());
         file
     }
 
-    /// The version the vault was read as (77 once saved).
+    /// The version the vault was read as (77 or 78 once saved).
     pub fn version(&self) -> u32 {
         self.u32(fields::VERSION)
     }
@@ -381,7 +405,8 @@ fn payload_len(version: u32) -> Option<usize> {
         73 => end_of(fields::JEN_ADVERT),
         74 => end_of(fields::JEN_FLOOD),
         75 => end_of(fields::SF_RELAY),
-        77 => PAYLOAD_LEN,
+        77 => end_of(fields::TIER_SPLIT),
+        78 => PAYLOAD_LEN,
         _ => return None,
     })
 }
@@ -489,6 +514,7 @@ mod tests {
             fields::JEN_ADVERT,
             fields::JEN_FLOOD,
             fields::SF_RELAY,
+            fields::TIER_SPLIT,
         ];
         let mut next = 0;
         for field in all {
@@ -572,7 +598,7 @@ mod tests {
         assert_eq!(vault, NexusVault::decode(&older_file(65)).unwrap());
 
         // A bad file changes nothing.
-        let mut bad = file;
+        let mut bad = file.clone();
         bad[0] = b'X';
         assert_eq!(vault.load(&bad), Err(VaultError::BadMagic));
         assert_eq!(vault, NexusVault::decode(&older_file(65)).unwrap());
@@ -587,11 +613,11 @@ mod tests {
 
         assert_eq!(NexusVault::decode(&good[..8]), Err(VaultError::InvalidSize));
 
-        let mut bad = good;
+        let mut bad = good.clone();
         bad[0] = b'X';
         assert_eq!(NexusVault::decode(&bad), Err(VaultError::BadMagic));
 
-        let mut bad = good;
+        let mut bad = good.clone();
         bad[4] = 64;
         assert_eq!(
             NexusVault::decode(&bad),
@@ -603,7 +629,7 @@ mod tests {
             Err(VaultError::SizeMismatch)
         );
 
-        let mut bad = good;
+        let mut bad = good.clone();
         bad[100] ^= 1;
         assert_eq!(NexusVault::decode(&bad), Err(VaultError::CrcMismatch));
         assert_eq!(VaultError::CrcMismatch.reason(), "CRC mismatch");
@@ -614,27 +640,27 @@ mod tests {
         let current = NexusVault::default().encode();
         assert!(NexusVault::decode(&current).is_ok());
 
-        // A v78 vault, longer than v77 and with a valid CRC: newer, ignored,
+        // A v79 vault, longer than v78 and with a valid CRC: newer, ignored,
         // never guessed at.
-        let mut newer = alloc::vec::Vec::from(&current[..PAYLOAD_LEN]);
-        newer[4..8].copy_from_slice(&78u32.to_le_bytes());
+        let mut newer = alloc::vec::Vec::from(&current[..current.len() - 4]);
+        newer[4..8].copy_from_slice(&79u32.to_le_bytes());
         newer.extend_from_slice(&[0xAB; 40]);
         let crc = crc32(&newer);
         newer.extend_from_slice(&crc.to_le_bytes());
         assert_eq!(
             NexusVault::decode(&newer),
-            Err(VaultError::NewerVersion(78))
+            Err(VaultError::NewerVersion(79))
         );
         // Even one as short as v77.
-        let mut same_size = current;
-        same_size[4..8].copy_from_slice(&78u32.to_le_bytes());
+        let mut same_size = current.clone();
+        same_size[4..8].copy_from_slice(&79u32.to_le_bytes());
         assert_eq!(
             NexusVault::decode(&same_size),
-            Err(VaultError::NewerVersion(78))
+            Err(VaultError::NewerVersion(79))
         );
         // v76 is another firmware's layout: rejected whatever its size and
         // CRC, with C++'s reason.
-        for len in [end_of_v75(), PAYLOAD_LEN] {
+        for len in [end_of_v75(), current.len() - 4] {
             let mut foreign = alloc::vec::Vec::from(&current[..len]);
             foreign[4..8].copy_from_slice(&76u32.to_le_bytes());
             let crc = crc32(&foreign);
@@ -652,5 +678,25 @@ mod tests {
             NexusVault::decode(&older),
             Err(VaultError::UnsupportedVersion)
         );
+    }
+
+    #[test]
+    fn a_tier_split_makes_it_v78_and_clearing_it_v77_again() {
+        let mut vault = NexusVault::default();
+        assert_eq!(vault.encode().len(), FILE_LEN - 16);
+        vault.set_bytes(
+            fields::TIER_SPLIT,
+            &[1, 0x76, 1, 0x85, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let file = vault.encode();
+        assert_eq!((file.len(), file[4]), (FILE_LEN, 78));
+        let mut read = NexusVault::decode(&file).unwrap();
+        assert_eq!(read.version(), 78);
+        assert_eq!(&read.bytes(fields::TIER_SPLIT)[..4], &[1, 0x76, 1, 0x85]);
+        read.set_bytes(fields::TIER_SPLIT, &[0; 16]);
+        assert_eq!(read.encode(), NexusVault::default().encode());
+        // A v77 file over a split vault leaves no split behind.
+        vault.load(&NexusVault::default().encode()).unwrap();
+        assert_eq!(vault.bytes(fields::TIER_SPLIT), &[0; 16]);
     }
 }

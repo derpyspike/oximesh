@@ -317,10 +317,11 @@ fn write_vault_summary(out: &mut Response, vault: &NexusVault) -> Result<(), Com
     };
     write!(
         out,
-        "OM VAULT:\nVer:v{} Size:{FILE_LEN}B\nDrop:0x{:016X}\nOutDr:0x{:016X}\nInv:0x{:08X}\n\
+        "OM VAULT:\nVer:v{} Size:{}B\nDrop:0x{:016X}\nOutDr:0x{:016X}\nInv:0x{:08X}\n\
          Groups:{groups}/4\nAliases:{aliases}/16\nMacros:{macros}/4\nCron:{cron}/8\nVolt:{volt}/4\n\
          Split:{} APC:{apc}",
         vault.u32(fields::VERSION),
+        vault.save_len(),
         vault.u64(fields::DROP_MASK),
         vault.u64(fields::OUT_DROP_MASK),
         vault.u32(fields::INVALID_MASK),
@@ -331,7 +332,7 @@ fn write_vault_summary(out: &mut Response, vault: &NexusVault) -> Result<(), Com
 
 /// The persisted fields `VAULT DIFF` compares, by their C++ names. JenTag is
 /// left out, as in C++.
-const DIFF_FIELDS: [(&str, Field); 74] = [
+const DIFF_FIELDS: [(&str, Field); 75] = [
     ("drop_mask", fields::DROP_MASK),
     ("out_drop_mask", fields::OUT_DROP_MASK),
     ("ping_emoji_mode", fields::PING_EMOJI_MODE),
@@ -407,6 +408,7 @@ const DIFF_FIELDS: [(&str, Field); 74] = [
     ("jen_flood", fields::JEN_FLOOD),
     // v77, missing from the C++ list (review M-15).
     ("sf_relay", fields::SF_RELAY),
+    ("tier_split", fields::TIER_SPLIT),
 ];
 
 /// One line per field where `ram` and `saved` differ; the count of them.

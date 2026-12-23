@@ -19,8 +19,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use critical_section::Mutex;
 use oximesh_hybrid::multi_sf::{
-    protocol, tx_syncword, MultiSfConfig, TierChannels, CHANNELS_LEN, CONFIG_LEN, DEFAULT_POWER,
-    MAX_SIDE,
+    protocol, tx_syncword, MultiSfConfig, TierChannels, TierSplits, CHANNELS_LEN, CONFIG_LEN,
+    DEFAULT_POWER, MAX_SIDE, SPLITS_LEN,
 };
 use oximesh_mesh::PacketHeader;
 use oximesh_proto::meshtastic::{Data, PortNum};
@@ -135,6 +135,12 @@ where
     }
 }
 
+/// Tests: the radio has side detectors, or not.
+#[cfg(test)]
+pub fn test_side_detectors(on: bool) {
+    SIDE_DETECTORS.store(on, Ordering::Relaxed);
+}
+
 /// The TIER table while TIER is on and the radio has side detectors.
 pub fn active() -> Option<MultiSfConfig> {
     // OxiRNode STANDALONE has the radio: no tiers meanwhile. FLRC has no
@@ -200,12 +206,14 @@ pub fn meshtastic_sync(home: &LinkConfig) -> u8 {
 pub fn tx_home(link: LinkConfig) -> LinkConfig {
     match active() {
         Some(config) => {
-            let sync = tx_syncword(
+            let sf = link.spreading_factor().unwrap_or(0);
+            link_on(
+                &config,
+                &link,
+                sf,
                 config.main_syncword,
                 protocol::MESHTASTIC,
-                meshtastic_sync(&link),
-            );
-            with_cr(&config, with_sync_byte(link, sync), home_sf())
+            )
         }
         None => link,
     }
@@ -222,51 +230,61 @@ fn tier_channels() -> TierChannels {
     TierChannels::decode(&bytes, MAX_CHANNELS)
 }
 
-/// How a Meshtastic frame on channel slot `channel` goes out with TIER on
-/// (C++ `onClientSendPacket` / `onRebroadcastPacket`): its tier's SF, sync
-/// word and power, when they differ from the main detector's. `None`: TIER
-/// off, no Meshtastic tier, or the main detector's own.
-pub fn meshtastic_tx(channel: u8, home: &LinkConfig) -> Option<(LinkConfig, Option<i8>)> {
-    tier_tx(&active()?, &tier_channels(), channel, home)
+/// The SF of the Meshtastic tier a frame on channel slot `channel` goes out
+/// on with TIER on (C++ `onClientSendPacket` / `onRebroadcastPacket`). 0:
+/// TIER off, no Meshtastic tier, or the main detector's own.
+pub fn meshtastic_tx_sf(channel: u8) -> u8 {
+    active().map_or(0, |config| {
+        config
+            .tx_tier_for_channel(&tier_channels(), channel)
+            .map_or(0, |tier| tier.sf)
+    })
 }
 
-fn tier_tx(
-    config: &MultiSfConfig,
-    channels: &TierChannels,
-    channel: u8,
-    home: &LinkConfig,
-) -> Option<(LinkConfig, Option<i8>)> {
-    let tier = *config.tx_tier_for_channel(channels, channel)?;
-    let main_sync = if config.main_syncword != 0 {
-        config.main_syncword
-    } else {
-        meshtastic_sync(home)
-    };
-    // Never the receive-only hybrid word (C++ `meshtasticTierTxSync`).
-    let sync = tx_syncword(tier.syncword, protocol::MESHTASTIC, meshtastic_sync(home));
-    if Some(tier.sf) == home.spreading_factor() && sync == main_sync {
-        return None;
-    }
-    let link = with_sync_byte(with_sf(*home, tier.sf), sync);
-    Some((
-        with_cr(config, link, home.spreading_factor().unwrap_or(0)),
-        (tier.tx_power != DEFAULT_POWER).then_some(tier.tx_power),
-    ))
+/// `home` on the tier at `sf`, whose sync word is `sync` (0 keeps ours), for
+/// a frame of protocol `wanted`: never the receive-only hybrid word (C++
+/// `meshtasticTierTxSync`), and with that tier's `TIER CR`.
+#[inline(never)] // nRF flash
+fn link_on(config: &MultiSfConfig, home: &LinkConfig, sf: u8, sync: u8, wanted: u8) -> LinkConfig {
+    let sync = tx_syncword(sync, wanted, meshtastic_sync(home));
+    let main_sf = home.spreading_factor().unwrap_or(0);
+    with_cr(config, with_sync_byte(with_sf(*home, sf), sync), main_sf)
+}
+
+/// The link of a Meshtastic frame of ours pinned to `sf` and, when not 0,
+/// `sync`.
+pub fn pinned_link(home: &LinkConfig, sf: u8, sync: u8) -> LinkConfig {
+    let config = active().unwrap_or_default();
+    link_on(&config, home, sf, sync, protocol::MESHTASTIC)
 }
 
 /// The link an RNode or MeshCore frame goes out on with TIER on (C++
 /// `sendRawFrame`): the tier that carries its protocol. `None` leaves the
 /// persona's own link.
 pub fn raw_link(link: LinkConfig, wanted: u8) -> Option<LinkConfig> {
-    raw_tier_link(&active()?, link, wanted)
+    raw_tier_link(&active()?, link, wanted, 0)
 }
 
-fn raw_tier_link(config: &MultiSfConfig, link: LinkConfig, wanted: u8) -> Option<LinkConfig> {
-    let (sf, sync) = config.raw_tier(wanted)?;
-    let sync = tx_syncword(sync, wanted, meshtastic_sync(&link));
+/// [`raw_link`] for the MeshCore frame about to go out, which a `TIER SPLIT`
+/// may send at `sf` (0: MeshCore's own tier).
+pub fn meshcore_link(link: LinkConfig, sf: u8) -> Option<LinkConfig> {
+    raw_tier_link(&active()?, link, protocol::MESHCORE, sf)
+}
+
+fn raw_tier_link(
+    config: &MultiSfConfig,
+    link: LinkConfig,
+    wanted: u8,
+    split_sf: u8,
+) -> Option<LinkConfig> {
     let main_sf = link.spreading_factor().unwrap_or(0);
-    let link = with_sf(link, sf.unwrap_or(main_sf));
-    Some(with_cr(config, with_sync_byte(link, sync), main_sf))
+    let split = if split_sf != 0 {
+        config.tier_at(i32::from(split_sf), main_sf)
+    } else {
+        None
+    };
+    let (sf, sync) = config.raw_tier(wanted, split)?;
+    Some(link_on(config, &link, sf.unwrap_or(main_sf), sync, wanted))
 }
 
 /// `link` with the `TIER CR` of the tier at its SF, if that has one; every
@@ -284,12 +302,39 @@ fn with_cr(config: &MultiSfConfig, mut link: LinkConfig, main_sf: u8) -> LinkCon
     link
 }
 
-/// [`with_cr`] for a frame pinned to an SF; unchanged with TIER off.
-pub fn pinned_cr(link: LinkConfig, home: &LinkConfig) -> LinkConfig {
-    match active() {
-        Some(config) => with_cr(&config, link, home.spreading_factor().unwrap_or(0)),
-        None => link,
+/// The power of a frame going out on `link` without its own: `TIER PWR` of
+/// that tier, else the LoRa config's.
+pub fn tx_power(link: &LinkConfig) -> i8 {
+    active()
+        .and_then(|config| config.power_at(link.spreading_factor()?, home_sf()))
+        .map_or_else(state::tx_power_dbm, state::limit_tx_power)
+}
+
+/// `TIER SPLIT` / `TIER BRIDGE`: the SFs a relay of `wanted` heard at
+/// `heard_sf` goes out on, as [`oximesh_hybrid::multi_sf::TierSplit::targets`];
+/// 0 for the usual tier.
+pub fn split_targets(wanted: u8, heard_sf: u8) -> u8 {
+    if !cfg!(any(test, feature = "tier")) || heard_sf == 0 {
+        return 0;
     }
+    let Some(config) = active() else {
+        return 0;
+    };
+    let mut bytes = [0u8; SPLITS_LEN];
+    state::with_nexus_vault(|vault| bytes.copy_from_slice(vault.bytes(fields::TIER_SPLIT)));
+    let split = *TierSplits::decode(&bytes).of(wanted);
+    if config.split_fits(&split, wanted, home_sf()) {
+        split.targets(heard_sf)
+    } else {
+        0
+    }
+}
+
+/// How a Meshtastic frame goes out on the tier at `sf`.
+pub fn pin_at(sf: u8) -> Option<crate::split_tx::Pin> {
+    let config = active()?;
+    let tier = config.tier_at(i32::from(sf), home_sf())?;
+    pin_for(&config, (tier << 4) | sf)
 }
 
 /// `SET_RADIO_PARAMS` from the MeshCore app with TIER on: only the SF
@@ -423,6 +468,19 @@ mod tests {
 
     use super::*;
 
+    /// The link and power of a Meshtastic frame on `channel`; `None`: the
+    /// main link.
+    fn tier_tx(
+        config: &MultiSfConfig,
+        channels: &TierChannels,
+        channel: u8,
+        home: &LinkConfig,
+    ) -> Option<(LinkConfig, Option<i8>)> {
+        let tier = config.tx_tier_for_channel(channels, channel)?;
+        let link = link_on(config, home, tier.sf, tier.syncword, protocol::MESHTASTIC);
+        Some((link, config.power_at(tier.sf, 5)))
+    }
+
     fn madrid_home() -> (MultiSfConfig, LinkConfig) {
         let home = LinkConfig::lora(
             869_618_000,
@@ -494,10 +552,10 @@ mod tests {
         let (mut config, home) = madrid_home();
         let coding = |link: &LinkConfig| link.packet.tx_coding.map(|cr| cr.number());
         // MADRID: MeshCore on SF8 at 4/8, the others as the node's CR.
-        let link = raw_tier_link(&config, home, protocol::MESHCORE).unwrap();
+        let link = raw_tier_link(&config, home, protocol::MESHCORE, 0).unwrap();
         assert_eq!((link.spreading_factor(), coding(&link)), (Some(8), Some(8)));
         assert_eq!(link.coding_rate(), Some(8));
-        let link = raw_tier_link(&config, home, protocol::RNODE).unwrap();
+        let link = raw_tier_link(&config, home, protocol::RNODE, 0).unwrap();
         assert_eq!((link.spreading_factor(), coding(&link)), (Some(5), None));
         let (link, _) = tier_tx(&config, &TierChannels::default(), 0, &home).unwrap();
         assert_eq!(coding(&link), None);
@@ -506,7 +564,7 @@ mod tests {
         config.set_main_cr(12);
         let (link, _) = tier_tx(&config, &TierChannels::default(), 0, &home).unwrap();
         assert_eq!((coding(&link), link.coding_rate()), (Some(13), Some(6)));
-        let link = raw_tier_link(&config, home, protocol::RNODE).unwrap();
+        let link = raw_tier_link(&config, home, protocol::RNODE, 0).unwrap();
         assert_eq!((coding(&link), link.coding_rate()), (Some(12), Some(8)));
     }
 

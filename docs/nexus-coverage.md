@@ -122,7 +122,7 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | LORA | LORA, LR | read-only |
 | CONVOLUTIONAL | CONVOLUTIONAL, CONV | C++ Nexus `93ee8a325`: an LR2021 sends every LoRa packet with the long interleaver and convolutional coding, `ON` or `8` = CR8 (4/6), `9` = CR9 (4/8), `OFF`. Only LR20xx chips decode it; receiving is unaffected (the header carries the rate). RAM only, gone after a reboot. LoRa only (refused while `SETFSK`/`SETFLRC` is on); other radios answer "LR2021 only". Its replies start with `JT`, not `OM` |
 | SETADSB | SETADSB | OxiMesh-only, LR2021 images with `adsb`: `SETADSB ON` turns the radio into an ADS-B receiver on 1090 MHz instead of the mesh, `OFF` goes back. Local only. See [`quick-start.md`](quick-start.md) |
-| TIER | TIER | the C++ command (STATUS, MADRID, CAT, EU868, MAIN, SIDE, CLEAR, OFF, APPLY, SAVE, TX, TXCHANNEL), vault fields `multi_sf`/`tier_channels`; LR2021 boards only, as C++. The whole radio side of Nexus 2.8.301 (side detectors, main sync word, protocol by detector, TX on the channel's tier, replies on the request's tier, raw frames on their tier; see `docs/parity-plan.md`), 2026-12-01. `TIER CHUTIL` works on every board, as C++. OxiMesh only: `TX MAIN`, `CR <tier> <5-14\|OFF>` (a coding rate per tier; 13 and 14 are LR2021 only) and `MCTX <tier\|AUTO>` (the tier MeshCore goes out on), see `docs/architecture/hybrid-personas.md` |
+| TIER | TIER | the C++ command (STATUS, MADRID, CAT, EU868, MAIN, SIDE, CLEAR, OFF, APPLY, SAVE, TX, TXCHANNEL), vault fields `multi_sf`/`tier_channels`; LR2021 boards only, as C++. The whole radio side of Nexus 2.8.301 (side detectors, main sync word, protocol by detector, TX on the channel's tier, replies on the request's tier, raw frames on their tier; see `docs/parity-plan.md`), 2026-12-01. `TIER CHUTIL` works on every board, as C++. OxiMesh only: `TX MAIN`, `CR <tier> <5-14\|OFF>` (a coding rate per tier; 13 and 14 are LR2021 only) `MCTX <tier\|AUTO>` (the tier MeshCore goes out on), `PWR <tier> <dBm\|OFF>`, `SPLIT` / `BRIDGE <MT\|MC> <tier> <tier>` (relays between two tiers) and `MADTEST1`-`4`, see `docs/architecture/hybrid-personas.md` |
 | BLE | BLE | Nexus 2.8.301: Bluetooth TX power, live and not saved. nRF52840 with S140 (every nRF release build): the SoftDevice levels -40..8 dBm as C++, applied to the connection at once and to advertising from its next start. Deliberate: ESP32-S3 shows its power (9 dBm, set at controller start) but cannot change it, since the controller blob and ROM have no runtime power call (`esp_ble_tx_power_set` is IDF source esp-radio does not carry), so `BLE <dBm>` answers "fixed on this build"; the same on the unused nRF trouble/SDC stack (0 dBm). Builds without BLE answer C++'s "no Bluetooth on this build" |
 | CHUTIL | CHUTIL, MSF CHUTIL, TIER CHUTIL | Nexus 2.8.301: channel use (60 s) and TX use (1 h) per SF, `*` the SF we send on, `?` frames of unknown SF; the C++ texts. `MSF` answers only `MSF CHUTIL` (the LR2021 `MSF` table command is not ported) |
 | TEXTSF / TEXTCSF | TEXTSF, TEXTCSF | Nexus 2.8.301: TEXT / TEXTC sent at `<sf>` with the sync word and power of the Meshtastic tier on that SF (pinned, so TIER leaves it); the C++ texts. SF5..12 on every radio. OxiMesh only: a message typed in the phone app as `/sf <5-12> <text>` goes out the same way, without the prefix (any channel or DM; anything else is sent as typed) |
@@ -275,6 +275,9 @@ Registered and answering; what is still missing:
   with C++'s reason ("v76 is another firmware's format"): a fork saves its
   own v76 layout with the same magic and CRC. Vaults before v77 load with
   no per-SF overrides.
+- Nexus vault v78 (OxiMesh, 2026-12-23): `tier_split` (16 bytes) is appended
+  for `TIER SPLIT` / `BRIDGE`; saved as v78 only while one is set, else as v77
+  (`docs/architecture/hybrid-personas.md` §7).
 - Oxi Backup on ESP32-S3 (2026-12-01): the same record in the first 4 KiB
   sector of the `coredump` partition (0x7F0000 on `default_8MB.csv`,
   0xFF0000 on `default_16MB.csv`), found through the partition table. C++
@@ -288,9 +291,9 @@ Registered and answering; what is still missing:
   used, as before. ESP BLE bonds are 42-byte records: up to 6 fit, more
   are left out and flagged.
 - Vault versions are read only between MIN_VERSION and MAX_VERSION, as
-  C++ (Nexus vault 65..=75, Oxi vault 1..=1). A newer vault may not be
+  C++ (Nexus vault 65..=78, see `nexus_vault.rs` and `oxi_vault.rs`). A newer vault may not be
   compatible, so it is ignored, never guessed at: at boot it is reported
-  (`FAULTS`: "Nexus vault v76 newer than this firmware; ignored") and its
+  (`FAULTS`: "Nexus vault v79 newer than this firmware; ignored") and its
   defaults are used; a file longer than any known version counts as newer
   instead of reading as no file. A newer vault inside an Oxi Backup is not
   restored (`OXIBACKUP` shows it in red) and the rest of the backup is.

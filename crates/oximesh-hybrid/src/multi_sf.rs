@@ -41,6 +41,116 @@ pub const CHANNELS_LEN: usize = 36;
 /// Per-channel overrides at most.
 pub const MAX_CHANNEL_OVERRIDES: usize = 8;
 
+/// Bytes of [`TierSplits`] in the vault.
+pub const SPLITS_LEN: usize = 16;
+
+/// How relays of one protocol cross between two tiers.
+pub mod split_mode {
+    /// They do not: every relay goes out on the protocol's TX tier.
+    pub const OFF: u8 = 0;
+    /// Heard on one of the two, relayed on the other one only.
+    pub const SPLIT: u8 = 1;
+    /// Heard on either, relayed on both.
+    pub const BRIDGE: u8 = 2;
+}
+
+/// `TIER SPLIT` / `TIER BRIDGE` for one protocol. The tiers are kept by SF,
+/// so removing a side cannot make it name another tier.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TierSplit {
+    /// A [`split_mode`] value.
+    pub mode: u8,
+    /// The two SFs, the lower one in the low 4 bits.
+    pub sfs: u8,
+}
+
+impl TierSplit {
+    /// Off.
+    pub const NONE: Self = Self { mode: 0, sfs: 0 };
+
+    /// `mode` between the tiers at SF `a` and `b`.
+    pub const fn new(mode: u8, a: u8, b: u8) -> Self {
+        let (low, high) = if a < b { (a, b) } else { (b, a) };
+        Self {
+            mode,
+            sfs: low | (high << 4),
+        }
+    }
+
+    /// The two SFs, the lower one first.
+    pub const fn pair(&self) -> (u8, u8) {
+        (self.sfs & 0x0F, self.sfs >> 4)
+    }
+
+    /// The SFs a relay heard at `sf` goes out on: the first in the low 4
+    /// bits, a second one in the high 4. 0 when `sf` is neither of the two.
+    pub const fn targets(&self, sf: u8) -> u8 {
+        let (low, high) = self.pair();
+        if sf == 0 || (sf != low && sf != high) {
+            return 0;
+        }
+        match self.mode {
+            split_mode::SPLIT if sf == low => high,
+            split_mode::SPLIT => low,
+            split_mode::BRIDGE => self.sfs,
+            _ => 0,
+        }
+    }
+}
+
+/// The vault's `tier_split` field (v78, Jenny 2026-12-23): `[MT mode, MT
+/// SFs, MeshCore mode, MeshCore SFs]`, then 12 spare bytes, zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TierSplits {
+    /// Meshtastic relays.
+    pub meshtastic: TierSplit,
+    /// MeshCore relays.
+    pub meshcore: TierSplit,
+}
+
+impl TierSplits {
+    /// Both off.
+    pub const NONE: Self = Self {
+        meshtastic: TierSplit::NONE,
+        meshcore: TierSplit::NONE,
+    };
+
+    /// Reads the vault field.
+    pub fn decode(bytes: &[u8; SPLITS_LEN]) -> Self {
+        Self {
+            meshtastic: TierSplit {
+                mode: bytes[0],
+                sfs: bytes[1],
+            },
+            meshcore: TierSplit {
+                mode: bytes[2],
+                sfs: bytes[3],
+            },
+        }
+    }
+
+    /// The vault field.
+    pub fn encode(&self) -> [u8; SPLITS_LEN] {
+        let mut bytes = [0; SPLITS_LEN];
+        bytes[..4].copy_from_slice(&[
+            self.meshtastic.mode,
+            self.meshtastic.sfs,
+            self.meshcore.mode,
+            self.meshcore.sfs,
+        ]);
+        bytes
+    }
+
+    /// The split of `wanted` (Meshtastic, else MeshCore).
+    pub fn of(&mut self, wanted: u8) -> &mut TierSplit {
+        if wanted == protocol::MESHTASTIC {
+            &mut self.meshtastic
+        } else {
+            &mut self.meshcore
+        }
+    }
+}
+
 /// The CR in a tier's CR bits: 5..=10 or 12..=14, `None` for the node's own.
 pub fn tier_cr(bits: u8) -> Option<u8> {
     let number = bits & 0x0F;
@@ -181,17 +291,44 @@ impl MultiSfConfig {
     /// side. `None` (AUTO) when unset or that tier does not carry MeshCore.
     pub fn meshcore_tx(&self) -> Option<u8> {
         let tier = (self.reserved >> 4).checked_sub(1)?;
-        let protocol = match tier.checked_sub(1) {
-            None => self.main_protocol,
-            Some(side) => {
-                let side = self.sides().get(usize::from(side))?;
-                if side.enabled == 0 {
-                    return None;
-                }
-                side.protocol
-            }
+        self.tier_carries(tier, protocol::MESHCORE).then_some(tier)
+    }
+
+    /// Tier `tier` (0 the main one, 1..=3 a side) exists and carries `wanted`.
+    pub fn tier_carries(&self, tier: u8, wanted: u8) -> bool {
+        match tier.checked_sub(1) {
+            None => carries(self.main_protocol, wanted),
+            Some(side) => self
+                .sides()
+                .get(usize::from(side))
+                .is_some_and(|side| side.enabled != 0 && carries(side.protocol, wanted)),
+        }
+    }
+
+    /// Both tiers of `split` exist and carry `wanted`.
+    pub fn split_fits(&self, split: &TierSplit, wanted: u8, main_sf: u8) -> bool {
+        let fits = |sf: u8| {
+            sf >= 5
+                && self
+                    .tier_at(i32::from(sf), main_sf)
+                    .is_some_and(|tier| self.tier_carries(tier, wanted))
         };
-        carries(protocol, protocol::MESHCORE).then_some(tier)
+        let (low, high) = split.pair();
+        self.enabled != 0 && low != high && fits(low) && fits(high)
+    }
+
+    /// `TIER PWR` of the tier at `sf` (`main_sf`: the main tier's); `None`
+    /// for the LoRa config's power.
+    pub fn power_at(&self, sf: u8, main_sf: u8) -> Option<i8> {
+        let power = if sf == main_sf {
+            self.main_tx_power
+        } else {
+            self.sides()
+                .iter()
+                .find(|tier| tier.enabled != 0 && tier.sf == sf)?
+                .tx_power
+        };
+        (power != DEFAULT_POWER).then_some(power)
     }
 
     /// Sets `TIER MCTX`: 0 the main tier, 1..=3 a side, `None` AUTO.
@@ -333,18 +470,15 @@ impl MultiSfConfig {
         self.tx_tier()
     }
 
-    /// `sendRawFrame`'s tier for an RNode or MeshCore frame: `TIER MCTX`'s
+    /// `sendRawFrame`'s tier for an RNode or MeshCore frame: `split` when a
+    /// `TIER SPLIT` relay goes there (0 main, 1..=3 a side), else `TIER MCTX`'s
     /// for MeshCore when set, else the main tier when it carries `wanted` (`None` SF: the main SF), else the first
     /// side that does; `None` when no tier carries it.
-    pub fn raw_tier(&self, wanted: u8) -> Option<(Option<u8>, u8)> {
+    pub fn raw_tier(&self, wanted: u8, split: Option<u8>) -> Option<(Option<u8>, u8)> {
         if self.enabled == 0 {
             return None;
         }
-        let chosen = if wanted == protocol::MESHCORE {
-            self.meshcore_tx()
-        } else {
-            None
-        };
+        let chosen = split.or_else(|| self.meshcore_tx().filter(|_| wanted == protocol::MESHCORE));
         if let Some(side) = chosen.and_then(|tier| tier.checked_sub(1)) {
             let tier = self.sides().get(usize::from(side))?;
             return Some((Some(tier.sf), tier.syncword));
@@ -512,6 +646,40 @@ pub struct Preset {
     pub bridges: bool,
     /// The table.
     pub config: MultiSfConfig,
+    /// Relays between tiers.
+    pub splits: TierSplits,
+}
+
+/// `TIER MADTEST1`..`4` (Jenny, 2026-12-23): [`MADRID`] with relays crossing
+/// between its SFs. 1: MeshCore SPLIT SF5/SF8; 2: Meshtastic SPLIT SF6/SF7;
+/// 3: both; 4: both as BRIDGE. In all of them SF5 carries the three protocols
+/// on 0x12 and our own MeshCore frames stay on SF8. Not on the hybrid 0x1B:
+/// there an LR2021 at SF5 heard none of another LR2021's 0x12 frames.
+pub fn madtest(number: u8) -> Option<Preset> {
+    let mut preset = MADRID;
+    preset.label = match number {
+        1 => "MADTEST1",
+        2 => "MADTEST2",
+        3 => "MADTEST3",
+        4 => "MADTEST4",
+        _ => return None,
+    };
+    preset.description = "MADRID, relaying between SFs; see TIER STATUS";
+    let mode = if number == 4 {
+        split_mode::BRIDGE
+    } else {
+        split_mode::SPLIT
+    };
+    if number != 1 {
+        preset.splits.meshtastic = TierSplit::new(mode, 6, 7);
+    }
+    preset.config.main_protocol = protocol::TRIPLESHARED;
+    preset.config.main_syncword = JENCORE_SYNCWORD;
+    preset.config.set_meshcore_tx(Some(3));
+    if number != 2 {
+        preset.splits.meshcore = TierSplit::new(mode, 5, 8);
+    }
+    Some(preset)
 }
 
 const fn preset_config(
@@ -566,6 +734,7 @@ pub const MADRID: Preset = Preset {
         ],
         3,
     ),
+    splits: TierSplits::NONE,
 };
 
 /// `makeCataloniaPreset`: SF5 RNode main, SF6 Meshtastic, SF7 shared on 0x1B.
@@ -588,6 +757,7 @@ pub const CATALONIA: Preset = Preset {
         ],
         2,
     ),
+    splits: TierSplits::NONE,
 };
 
 /// `makeEU868Preset`: SF7 Meshtastic main, SF8/9/11 Meshtastic.
@@ -609,6 +779,7 @@ pub const EU868: Preset = Preset {
         ],
         3,
     ),
+    splits: TierSplits::NONE,
 };
 
 /// One per-channel Meshtastic TX tier override.
@@ -742,8 +913,11 @@ mod tests {
         let tier = madrid.tx_tier().expect("a Meshtastic tier");
         assert_eq!((tier.sf, tier.syncword), (7, 0x2B));
         // RNode is the main tier (main SF, 0x12); MeshCore the SF8 side.
-        assert_eq!(madrid.raw_tier(protocol::RNODE), Some((None, 0x12)));
-        assert_eq!(madrid.raw_tier(protocol::MESHCORE), Some((Some(8), 0x12)));
+        assert_eq!(madrid.raw_tier(protocol::RNODE, None), Some((None, 0x12)));
+        assert_eq!(
+            madrid.raw_tier(protocol::MESHCORE, None),
+            Some((Some(8), 0x12))
+        );
         // Detectors: main RNode, SF6/SF7 Meshtastic, SF8 MeshCore.
         assert_eq!(madrid.protocol_for_detector(0), protocol::RNODE);
         assert_eq!(madrid.protocol_for_detector(1), protocol::MESHTASTIC);
@@ -760,19 +934,22 @@ mod tests {
         assert_eq!(cfg.meshcore_tx(), None);
         // MeshCore on the main tier and on SF8: AUTO takes main, as C++.
         cfg.main_protocol = protocol::DOUBLESHARED;
-        assert_eq!(cfg.raw_tier(protocol::MESHCORE), Some((None, 0x12)));
+        assert_eq!(cfg.raw_tier(protocol::MESHCORE, None), Some((None, 0x12)));
         cfg.set_main_cr(14);
         cfg.set_meshcore_tx(Some(3));
         let cfg = MultiSfConfig::decode(&cfg.encode());
         assert_eq!(cfg.cr_at(5, 5), Some(14));
         assert_eq!(cfg.meshcore_tx(), Some(3));
-        assert_eq!(cfg.raw_tier(protocol::MESHCORE), Some((Some(8), 0x12)));
+        assert_eq!(
+            cfg.raw_tier(protocol::MESHCORE, None),
+            Some((Some(8), 0x12))
+        );
         // RNode does not follow it.
-        assert_eq!(cfg.raw_tier(protocol::RNODE), Some((None, 0x12)));
+        assert_eq!(cfg.raw_tier(protocol::RNODE, None), Some((None, 0x12)));
         // A tier without MeshCore, or bits that mean nothing: AUTO, no CR.
         let mut odd = cfg;
         odd.set_meshcore_tx(Some(1));
-        assert_eq!(odd.raw_tier(protocol::MESHCORE), Some((None, 0x12)));
+        assert_eq!(odd.raw_tier(protocol::MESHCORE, None), Some((None, 0x12)));
         odd.reserved = 0xFB;
         assert_eq!((odd.meshcore_tx(), odd.cr_at(5, 5)), (None, None));
         assert_eq!(validate(&odd, 5, 62.5), Ok(()));
@@ -810,7 +987,7 @@ mod tests {
         let mut off = MADRID.config;
         off.enabled = 0;
         assert!(off.tx_tier().is_none());
-        assert!(off.raw_tier(protocol::RNODE).is_none());
+        assert!(off.raw_tier(protocol::RNODE, None).is_none());
         assert_eq!(off.protocol_for_detector(2), protocol::MESHTASTIC);
     }
 
@@ -943,5 +1120,51 @@ mod tests {
         assert_eq!(channels.len(), MAX_CHANNEL_OVERRIDES);
         assert!(!channels.set(100, 6));
         assert!(channels.set(0, 7)); // an existing one still updates
+    }
+
+    #[test]
+    fn a_split_crosses_and_a_bridge_repeats_on_both() {
+        let split = TierSplit::new(split_mode::SPLIT, 8, 5);
+        assert_eq!(split.pair(), (5, 8));
+        assert_eq!((split.targets(5), split.targets(8)), (8, 5));
+        assert_eq!((split.targets(7), split.targets(0)), (0, 0));
+        let bridge = TierSplit::new(split_mode::BRIDGE, 6, 7);
+        assert_eq!((bridge.targets(6), bridge.targets(7)), (0x76, 0x76));
+        assert_eq!(bridge.targets(5), 0);
+        assert_eq!(TierSplit::NONE.targets(0), 0);
+        let splits = TierSplits {
+            meshtastic: bridge,
+            meshcore: split,
+        };
+        assert_eq!(&splits.encode()[..5], &[2, 0x76, 1, 0x85, 0]);
+        assert_eq!(TierSplits::decode(&splits.encode()), splits);
+    }
+
+    #[test]
+    fn the_madtest_presets_fit_and_carry_what_they_split() {
+        for number in 1..=4 {
+            let preset = madtest(number).unwrap();
+            assert_eq!(validate(&preset.config, preset.sf, preset.bw_khz), Ok(()));
+            let mt = preset.splits.meshtastic;
+            let mc = preset.splits.meshcore;
+            assert_eq!(mt.mode != 0, number != 1);
+            assert_eq!(mc.mode != 0, number != 2);
+            if mt.mode != 0 {
+                assert!(preset.config.split_fits(&mt, protocol::MESHTASTIC, 5));
+            }
+            if mc.mode != 0 {
+                assert!(preset.config.split_fits(&mc, protocol::MESHCORE, 5));
+            }
+            assert_eq!(preset.config.meshcore_tx(), Some(3));
+            // SF5: every protocol, all sent on 0x12.
+            assert_eq!(preset.config.main_protocol, protocol::TRIPLESHARED);
+            assert_eq!(preset.config.main_syncword, JENCORE_SYNCWORD);
+            assert_eq!(tx_syncword(0x12, protocol::MESHTASTIC, 0x2B), 0x12);
+            assert_eq!(preset.config.cr_at(8, 5), Some(8));
+        }
+        assert!(madtest(0).is_none() && madtest(5).is_none());
+        // MADRID's RNode main carries no MeshCore.
+        let mc = TierSplit::new(split_mode::SPLIT, 5, 8);
+        assert!(!MADRID.config.split_fits(&mc, protocol::MESHCORE, 5));
     }
 }

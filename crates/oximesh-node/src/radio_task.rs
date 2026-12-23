@@ -147,6 +147,9 @@ struct PendingTx {
     max_attempts: u8,
     implicit: bool,
     next_at: oximesh_time::Millis,
+    /// The SF a forwarded packet was heard on (0 for ours): a retry goes out
+    /// on the same tier (`TIER SPLIT`).
+    heard_sf: u8,
 }
 
 /// Where a queued frame came from, which selects the C++ backoff rule.
@@ -183,6 +186,9 @@ struct QueuedFrame {
     late: bool,
     /// Duplicates heard while queued (extra repeats).
     dupes: u8,
+    /// Relayed across tiers (`TIER SPLIT`): only a copy heard on the SF it
+    /// goes out on shows that someone else relayed it there.
+    tier_split: bool,
     /// An OxiRNode frame (the only kind sent while STANDALONE has the radio).
     rnode: bool,
     /// The last frame of a packet from the RNode host: the host gets its
@@ -212,12 +218,18 @@ impl QueuedFrame {
             power_dbm: None,
             late: false,
             dupes: 0,
+            tier_split: false,
             rnode: false,
             rnode_ready: false,
             #[cfg(feature = "ip-modem")]
             ip: false,
             track_ack: false,
         }
+    }
+
+    /// A copy heard at `sf` covers the nodes this frame is for.
+    fn covered_at(&self, sf: u8) -> bool {
+        !self.tier_split || self.link.and_then(|link| link.spreading_factor()) == Some(sf)
     }
 
     /// C++ queue order (`MeshPacketQueue.cpp:17-31`): true when `self`
@@ -265,6 +277,22 @@ impl TxQueue {
 
     /// Queues a frame no earlier than `delay_ms` from now.
     fn push_after(&mut self, frame: &[u8], source: TxSource, delay_ms: u32, priority: u8) {
+        let heard_sf = match source {
+            TxSource::Relay { sf, .. } => sf,
+            TxSource::Local => 0,
+        };
+        self.push_heard(frame, source, delay_ms, priority, heard_sf);
+    }
+
+    /// [`Self::push_after`] for a packet heard at `heard_sf` (0: ours).
+    fn push_heard(
+        &mut self,
+        frame: &[u8],
+        source: TxSource,
+        delay_ms: u32,
+        priority: u8,
+        heard_sf: u8,
+    ) {
         // `no-meshtastic`: nothing Meshtastic goes on the air.
         if !crate::MESHTASTIC {
             return;
@@ -279,7 +307,12 @@ impl TxQueue {
         // Nexus SPLIT/APC: this frame's link and power, and an echo copy.
         let mut echo = None;
         if let Ok(header) = oximesh_mesh::PacketHeader::decode(&entry.frame) {
-            let (main, copy) = crate::split_tx::plan(&header, &state::link_config());
+            let tier_sfs = crate::tier_radio::split_targets(
+                oximesh_hybrid::multi_sf::protocol::MESHTASTIC,
+                heard_sf,
+            );
+            entry.tier_split = tier_sfs != 0;
+            let (main, copy) = crate::split_tx::plan(&header, &state::link_config(), tier_sfs);
             if let Some(main) = main {
                 entry.link = Some(main.link);
                 entry.power_dbm = Some(main.power_dbm);
@@ -289,6 +322,7 @@ impl TxQueue {
                 echoed.due = entry.due;
                 echoed.link = Some(copy.link);
                 echoed.power_dbm = Some(copy.power_dbm);
+                echoed.tier_split = tier_sfs != 0;
                 echoed
             });
         }
@@ -458,43 +492,53 @@ impl TxQueue {
         self.position(from, id).is_some()
     }
 
-    /// Counts a duplicate of a queued relay; true once `enough` were heard.
-    fn note_dupe(&mut self, from: u32, id: u32, enough: u8) -> bool {
-        let Some(index) = self.position(from, id) else {
+    /// The queued relay of `(from, id)` that a copy heard at `sf` covers.
+    fn covered(&self, from: u32, id: u32, sf: u8) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|queued| queued.key == Some((from, id)) && queued.covered_at(sf))
+    }
+
+    /// A duplicate heard at `sf` of a queued relay: drops the relay once
+    /// `enough` were heard. True when it was dropped.
+    fn note_dupe(&mut self, from: u32, id: u32, sf: u8, enough: u8) -> bool {
+        let Some(index) = self.covered(from, id, sf) else {
             return false;
         };
         let entry = &mut self.entries[index];
         entry.dupes = entry.dupes.saturating_add(1);
-        entry.dupes >= enough
+        let drop = entry.dupes >= enough;
+        if drop {
+            self.entries.remove(index);
+        }
+        drop
     }
 
-    /// `cancelSending`: drops a queued copy of `(from, id)`.
+    /// `cancelSending`: drops every queued copy of `(from, id)`.
     fn cancel(&mut self, from: u32, id: u32) -> bool {
-        match self.position(from, id) {
-            Some(index) => {
-                self.entries.remove(index);
-                true
-            }
-            None => false,
-        }
+        // No packet has that many hops left.
+        self.cancel_lower_hop(from, id, u8::MAX)
     }
 
     /// `removePendingTXPacket(hop_limit_lt)`: drops a queued copy with fewer
     /// hops left than `hop_limit`.
     fn cancel_lower_hop(&mut self, from: u32, id: u32, hop_limit: u8) -> bool {
-        match self.position(from, id) {
-            Some(index) if self.entries[index].hop_limit < hop_limit => {
-                self.entries.remove(index);
-                true
-            }
-            _ => false,
-        }
+        let before = self.entries.len();
+        self.entries
+            .retain(|queued| queued.key != Some((from, id)) || queued.hop_limit >= hop_limit);
+        self.entries.len() != before
     }
 
     /// `clampToLateRebroadcastWindow`: a queued copy not yet late waits
     /// for the late window instead.
-    fn move_to_late_window(&mut self, from: u32, id: u32, delay_ms: impl FnOnce(TxSource) -> u32) {
-        let Some(index) = self.position(from, id) else {
+    fn move_to_late_window(
+        &mut self,
+        from: u32,
+        id: u32,
+        sf: u8,
+        delay_ms: impl FnOnce(TxSource) -> u32,
+    ) {
+        let Some(index) = self.covered(from, id, sf) else {
             return;
         };
         if self.entries[index].late {
@@ -723,15 +767,26 @@ impl PendingAcks {
         } else {
             MAX_UNICAST_ATTEMPTS
         };
-        self.track(state::our_num(), to, id, frame, attempts, implicit);
+        self.track(state::our_num(), to, id, frame, attempts, implicit, 0);
     }
 
     /// Tracks a directed hop (`startRetransmission(NUM_INTERMEDIATE_RETX)`).
-    fn add_hop(&mut self, from: u32, to: u32, id: u32, frame: &[u8]) {
-        self.track(from, to, id, frame, MAX_HOP_ATTEMPTS, false);
+    /// `heard_sf`: the SF it was heard on, 0 for our own.
+    fn add_hop(&mut self, from: u32, to: u32, id: u32, frame: &[u8], heard_sf: u8) {
+        self.track(from, to, id, frame, MAX_HOP_ATTEMPTS, false, heard_sf);
     }
 
-    fn track(&mut self, from: u32, to: u32, id: u32, frame: &[u8], max: u8, implicit: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn track(
+        &mut self,
+        from: u32,
+        to: u32,
+        id: u32,
+        frame: &[u8],
+        max: u8,
+        implicit: bool,
+        heard_sf: u8,
+    ) {
         let now = oximesh_time::Millis::from_millis(state::now_ms());
         let entry = PendingTx {
             from,
@@ -742,6 +797,7 @@ impl PendingAcks {
             max_attempts: max,
             implicit,
             next_at: now.wrapping_add(retry_interval_ms(frame.len())),
+            heard_sf,
         };
         self.stop(from, id);
         if let Some(slot) = self.entries.iter_mut().find(|slot| slot.is_none()) {
@@ -1194,7 +1250,13 @@ fn service_retries(queue: &mut TxQueue, pending: &mut PendingAcks) {
             };
             retarget(&mut entry.frame, next_hop);
         }
-        queue.push(&entry.frame, TxSource::Local, relay::priority::RELIABLE);
+        queue.push_heard(
+            &entry.frame,
+            TxSource::Local,
+            0,
+            relay::priority::RELIABLE,
+            entry.heard_sf,
+        );
         logln!(
             "radio: retry {}/{} to 0x{:08X} id=0x{:08X}",
             entry.attempts,
@@ -1785,7 +1847,9 @@ where
                         let airtime_ms = airtime::packet_time_ms(queued.frame.len(), &tx_link);
                         let request = TxRequest {
                             link: tx_link,
-                            power_dbm: queued.power_dbm.unwrap_or_else(state::tx_power_dbm),
+                            power_dbm: queued
+                                .power_dbm
+                                .unwrap_or_else(|| crate::tier_radio::tx_power(&tx_link)),
                         };
                         match transmit_bounded(&mut radio, &queued.frame, &request, airtime_ms, &rx)
                             .await
@@ -1836,7 +1900,9 @@ where
                             let airtime_ms = airtime::packet_time_ms(queued.frame.len(), &tx_link);
                             let request = TxRequest {
                                 link: tx_link,
-                                power_dbm: queued.power_dbm.unwrap_or_else(state::tx_power_dbm),
+                                power_dbm: queued
+                                    .power_dbm
+                                    .unwrap_or_else(|| crate::tier_radio::tx_power(&tx_link)),
                             };
                             match transmit_bounded(
                                 &mut radio,
@@ -2172,8 +2238,7 @@ where
         Ok(None) => {
             // TIER: on the tier that carries MeshCore (C++ `sendRawFrame`),
             // with JenCore's preamble for that SF.
-            let tier =
-                crate::tier_radio::raw_link(link, oximesh_hybrid::multi_sf::protocol::MESHCORE);
+            let tier = crate::tier_radio::meshcore_link(link, crate::jencore::taken_sf());
             let mut tx_link = crate::jencore::tx_link(tier.unwrap_or(link));
             if let Some(tier) = tier {
                 tx_link.sync_word = tier.sync_word;
@@ -2181,7 +2246,7 @@ where
             let airtime_ms = airtime::packet_time_ms(len, &tx_link);
             let request = TxRequest {
                 link: tx_link,
-                power_dbm: state::tx_power_dbm(),
+                power_dbm: crate::tier_radio::tx_power(&tx_link),
             };
             match transmit_bounded(radio, &out[..len], &request, airtime_ms, &rx).await {
                 Ok(()) => {
@@ -2649,8 +2714,13 @@ fn handle_mqtt_frame(
 /// MQTT is Meshtastic; so is one on FLRC, which `dispatch_persona` hands on
 /// only after JenCore and OxiRNode passed it up (FLRC has one sync word for
 /// all three, so the LoRa sync word check would drop every FLRC frame).
+/// With TIER on the detector's tier already said so, whatever its sync word:
+/// TRIPLESHARED on 0x12 carries Meshtastic too, as in C++.
 fn received_protocol(info: &oximesh_radio::RxInfo, frame: &[u8]) -> Protocol {
-    if rx_from_mqtt() || matches!(info.sync_word, oximesh_radio::SyncWord::Flrc(_)) {
+    if rx_from_mqtt()
+        || matches!(info.sync_word, oximesh_radio::SyncWord::Flrc(_))
+        || crate::tier_radio::protocol_for_detector(info.detector).is_some()
+    {
         Protocol::Meshtastic
     } else {
         oximesh_hybrid::Classifier::new().classify(info, frame)
@@ -3570,19 +3640,22 @@ fn cancel_duplicate(header: &PacketHeader, port: PortNum, queue: &mut TxQueue) {
         return;
     }
     let (from, id) = (header.from.as_u32(), header.id.as_u32());
+    let sf = rx_sf_tier() & 0x0F;
     let mut late = crate::routing::moves_to_late_window(header);
     if crate::routing::may_cancel(header, port) && queue.contains(from, id) {
         if crate::routing::fills_in_late(header) {
             late = true;
-        } else if queue.note_dupe(from, id, crate::routing::dupes_to_cancel(port)) {
-            queue.cancel(from, id);
-            state::history_forget_our_relay(from, id);
+        } else if queue.note_dupe(from, id, sf, crate::routing::dupes_to_cancel(port)) {
+            // A BRIDGE copy for the other SF still goes out.
+            if !queue.contains(from, id) {
+                state::history_forget_our_relay(from, id);
+            }
             state::PACKETS_RELAY_CANCELED.fetch_add(1, Ordering::Relaxed);
             logln!("relay: cancelled id=0x{:08X}, heard another relay", id);
         }
     }
     if late {
-        queue.move_to_late_window(from, id, |source| match source {
+        queue.move_to_late_window(from, id, sf, |source| match source {
             TxSource::Relay { snr_q4, .. } => crate::routing::late_delay_ms(snr_q4),
             TxSource::Local => crate::routing::late_delay_ms(0),
         });
@@ -3884,6 +3957,7 @@ fn relay_decoded(
             header.to.as_u32(),
             header.id.as_u32(),
             &relayed[..len],
+            rx_sf_tier() & 0x0F,
         );
     }
     logln!(
@@ -4506,7 +4580,7 @@ fn send_local_packet(
     if packet.want_ack {
         pending.add(to.as_u32(), id, &frame[..len], implicit);
     } else if header.next_hop != 0 {
-        pending.add_hop(state::our_num(), to.as_u32(), id, &frame[..len]);
+        pending.add_hop(state::our_num(), to.as_u32(), id, &frame[..len], 0);
     }
     let priority = relay::priority_for(
         Some(data.portnum),
@@ -6163,6 +6237,123 @@ mod tests {
     }
 
     #[test]
+    fn tier_split_relays_cross_and_only_their_own_sf_covers_them() {
+        use oximesh_mesh::relay::priority;
+        use oximesh_store::nexus_vault::fields;
+        let saved_lora = crate::state::lora_config();
+        let mut lora = saved_lora.clone();
+        lora.set_use_preset(false);
+        lora.set_bandwidth(62);
+        lora.set_spread_factor(5);
+        lora.set_coding_rate(5);
+        crate::state::test_set_lora(lora);
+        let vault = crate::state::with_nexus_vault(|vault| vault.clone());
+        let table = |number: u8| {
+            let preset = oximesh_hybrid::multi_sf::madtest(number).unwrap();
+            crate::state::with_nexus_vault(|vault| {
+                vault.set_bytes(fields::MULTI_SF, &preset.config.encode());
+                vault.set_bytes(fields::TIER_SPLIT, &preset.splits.encode());
+            });
+        };
+        let heard = |sf| TxSource::Relay { snr_q4: 0, sf };
+        let sfs = |queue: &TxQueue| -> std::vec::Vec<u8> {
+            queue
+                .entries
+                .iter()
+                .map(|entry| entry.link.unwrap().spreading_factor().unwrap())
+                .collect()
+        };
+        crate::tier_radio::test_side_detectors(true);
+
+        // SPLIT: heard on SF7, out on SF6 only, and back.
+        table(2);
+        let mut queue = TxQueue::new();
+        queue.push(&relay_frame(1, 10, 2), heard(7), priority::DEFAULT);
+        queue.push(&relay_frame(1, 11, 2), heard(6), priority::DEFAULT);
+        // Not one of the two: the TX tier, as without a split.
+        queue.push(&relay_frame(1, 12, 2), heard(8), priority::DEFAULT);
+        assert_eq!(sfs(&queue), [6, 7, 7]);
+        // Another relay on SF7 does not reach SF6, one on SF6 does.
+        assert!(!queue.note_dupe(1, 10, 7, 1));
+        queue.move_to_late_window(1, 10, 7, |_| 5_000);
+        assert!(!queue.entries.iter().any(|entry| entry.late));
+        assert!(queue.note_dupe(1, 10, 6, 1));
+        assert!(!queue.contains(1, 10));
+        // The usual relay is dropped whatever SF the other one had.
+        assert!(queue.note_dupe(1, 12, 6, 1));
+
+        // A Meshtastic frame heard on SF5's 0x12 is still Meshtastic.
+        let info = oximesh_radio::RxInfo {
+            len: 20,
+            rssi_dbm: -60,
+            snr_q4: Some(20),
+            frequency_error_hz: None,
+            coding_rate: None,
+            bitrate_bps: None,
+            sync_word: oximesh_radio::SyncWord::Lora(0x1424),
+            frequency_hz: 869_618_000,
+            spreading_factor: Some(5),
+            detector: 0,
+            no_crc: false,
+        };
+        assert_eq!(
+            super::received_protocol(&info, &[0u8; 20]),
+            super::Protocol::Meshtastic
+        );
+
+        // BRIDGE: both, and a duplicate takes away only its own SF's.
+        table(4);
+        let mut queue = TxQueue::new();
+        queue.push(&relay_frame(1, 20, 2), heard(7), priority::DEFAULT);
+        assert_eq!(sfs(&queue), [6, 7]);
+        assert!(queue.note_dupe(1, 20, 7, 1));
+        assert_eq!(sfs(&queue), [6]);
+        // Cancelling drops every copy.
+        queue.push(&relay_frame(1, 21, 2), heard(6), priority::DEFAULT);
+        assert!(queue.cancel(1, 21) && !queue.contains(1, 21));
+        // A retry of a hop crosses again; our own frames never do.
+        let mut queue = TxQueue::new();
+        table(3);
+        queue.push_heard(
+            &relay_frame(1, 22, 2),
+            TxSource::Local,
+            0,
+            priority::RELIABLE,
+            7,
+        );
+        queue.push(&relay_frame(1, 23, 2), TxSource::Local, 1);
+        assert_eq!(sfs(&queue), [6, 7]);
+
+        // MeshCore, and power per tier.
+        use oximesh_hybrid::multi_sf::protocol::MESHCORE;
+        let targets = |sf| crate::tier_radio::split_targets(MESHCORE, sf);
+        assert_eq!((targets(5), targets(8), targets(7)), (8, 5, 0));
+        let home = crate::state::link_config();
+        let link = crate::tier_radio::meshcore_link(home, 5).unwrap();
+        assert_eq!(link.spreading_factor(), Some(5));
+        // 0x12, not the receive-only hybrid word.
+        assert_eq!(link.lora_sync_word(), Some(0x1424));
+        let link = crate::tier_radio::meshcore_link(home, 8).unwrap();
+        assert_eq!(link.spreading_factor(), Some(8));
+        assert_eq!(link.packet.tx_coding.unwrap().denominator(), 8);
+        let mut config = crate::tier_radio::tier_config();
+        config.side[2].tx_power = 3;
+        crate::state::with_nexus_vault(|vault| {
+            vault.set_bytes(fields::MULTI_SF, &config.encode());
+        });
+        assert_eq!(crate::tier_radio::tx_power(&link), 3);
+        assert_eq!(
+            crate::tier_radio::tx_power(&home),
+            crate::state::tx_power_dbm()
+        );
+
+        crate::tier_radio::test_side_detectors(false);
+        assert_eq!(targets(5), 0);
+        crate::state::with_nexus_vault(|slot| *slot = vault);
+        crate::state::test_set_lora(saved_lora);
+    }
+
+    #[test]
     fn queued_relays_can_be_cancelled_moved_late_and_replaced() {
         use oximesh_mesh::relay::priority;
         let relay = TxSource::Relay { snr_q4: 0, sf: 0 };
@@ -6173,7 +6364,7 @@ mod tests {
         assert!(queue.cancel(2, 20));
         assert!(!queue.cancel(2, 20));
         // ROUTER_LATE: the first frame waits behind everything else.
-        queue.move_to_late_window(1, 10, |_| 5_000);
+        queue.move_to_late_window(1, 10, 0, |_| 5_000);
         assert_eq!(queue.front().unwrap().key, Some((3, 30)));
         assert!(queue.entries[1].late);
         // A copy with more hops left replaces only a lower-hop queued copy.
@@ -6188,9 +6379,9 @@ mod tests {
         let mut queue = TxQueue::new();
         let relay = TxSource::Relay { snr_q4: 0, sf: 0 };
         queue.push(&relay_frame(1, 10, 2), relay, priority::HIGH);
-        assert!(!queue.note_dupe(1, 10, 2));
-        assert!(queue.note_dupe(1, 10, 2));
-        assert!(!queue.note_dupe(9, 9, 1));
+        assert!(!queue.note_dupe(1, 10, 0, 2));
+        assert!(queue.note_dupe(1, 10, 0, 2));
+        assert!(!queue.note_dupe(9, 9, 0, 1));
     }
 
     #[test]
@@ -6202,8 +6393,8 @@ mod tests {
             queue.push(&relay_frame(1, id, 2), relay, priority::DEFAULT);
         }
         // Due now, and due later.
-        queue.move_to_late_window(1, 2, |_| 0);
-        queue.move_to_late_window(1, 3, |_| 60_000);
+        queue.move_to_late_window(1, 2, 0, |_| 0);
+        queue.move_to_late_window(1, 3, 0, |_| 60_000);
         // Even a frame of the lowest priority goes before an overdue one.
         queue.push(&relay_frame(2, 100, 2), relay, 1);
         assert!(!queue.contains(1, 2) && queue.contains(2, 100));

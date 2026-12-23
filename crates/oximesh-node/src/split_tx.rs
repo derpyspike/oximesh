@@ -172,21 +172,8 @@ fn pinned(id: u32) -> Option<Pin> {
 }
 
 fn pinned_override(pin: Pin, home: &LinkConfig) -> TxOverride {
-    let mut link = *home;
-    if let Modulation::Lora(params) = &mut link.modulation {
-        params.spreading_factor = pin.sf;
-    }
-    if let Some(byte) = pin.sync_byte {
-        // A pin is a Meshtastic frame: never the receive-only hybrid word.
-        let byte = oximesh_hybrid::multi_sf::tx_syncword(
-            byte,
-            oximesh_hybrid::multi_sf::protocol::MESHTASTIC,
-            crate::tier_radio::meshtastic_sync(home),
-        );
-        link.sync_word = oximesh_radio::SyncWord::Lora(state::sx126x_sync_word(byte));
-    }
     TxOverride {
-        link: crate::tier_radio::pinned_cr(link, home),
+        link: crate::tier_radio::pinned_link(home, pin.sf, pin.sync_byte.unwrap_or(0)),
         power_dbm: pin
             .power_dbm
             .map(state::limit_tx_power)
@@ -194,9 +181,23 @@ fn pinned_override(pin: Pin, home: &LinkConfig) -> TxOverride {
     }
 }
 
+/// On the tier at `sf`; `None` when there is none (or `sf` is 0).
+#[inline(never)] // nRF flash
+fn on_tier(sf: u8, home: &LinkConfig) -> Option<TxOverride> {
+    if sf == 0 {
+        return None;
+    }
+    crate::tier_radio::pin_at(sf).map(|pin| pinned_override(pin, home))
+}
+
 /// How a newly queued frame goes out: its own override, and an echo copy
-/// to queue too.
-pub fn plan(header: &PacketHeader, home: &LinkConfig) -> (Option<TxOverride>, Option<TxOverride>) {
+/// to queue too. `tier_sfs`: where a relay goes with `TIER SPLIT`
+/// ([`crate::tier_radio::split_targets`]).
+pub fn plan(
+    header: &PacketHeader,
+    home: &LinkConfig,
+    tier_sfs: u8,
+) -> (Option<TxOverride>, Option<TxOverride>) {
     // FLRC: everything goes out on the one FLRC link.
     if crate::flrc::is_flrc(home) {
         return (None, None);
@@ -206,43 +207,39 @@ pub fn plan(header: &PacketHeader, home: &LinkConfig) -> (Option<TxOverride>, Op
             return (Some(pinned_override(pin, home)), None);
         }
     }
+    let mut tier_on = false;
+    state::with_nexus_vault(|vault| tier_on = vault.u8(fields::MULTI_SF) != 0);
+    if tier_on {
+        // TIER (C++ `onClientSendPacket` / `onRebroadcastPacket`): our
+        // frames and relays go out on the channel's Meshtastic tier, or a
+        // relay where `TIER SPLIT` takes it; SPLIT and APC stay off.
+        let sfs = if tier_sfs != 0 {
+            tier_sfs
+        } else {
+            crate::tier_radio::meshtastic_tx_sf(crate::routing::channel_slot(header.channel))
+        };
+        return (on_tier(sfs & 0x0F, home), on_tier(sfs >> 4, home));
+    }
     let config = split_config();
     let alt = || TxOverride {
         link: alt_link(&config, home),
         power_dbm: state::limit_tx_power(config.alt_tx_power),
     };
     let ours = header.from.as_u32() == state::our_num();
-    let mut tier_on = false;
-    state::with_nexus_vault(|vault| tier_on = vault.u8(fields::MULTI_SF) != 0);
-    let (main, echo) = if tier_on {
-        // TIER (C++ `onClientSendPacket` / `onRebroadcastPacket`): our
-        // frames and relays go out on the channel's Meshtastic tier; SPLIT
-        // and APC stay off.
-        let tier =
-            crate::tier_radio::meshtastic_tx(crate::routing::channel_slot(header.channel), home)
-                .map(|(link, power)| TxOverride {
-                    link,
-                    power_dbm: power
-                        .map(state::limit_tx_power)
-                        .unwrap_or_else(state::tx_power_dbm),
-                });
-        return (tier, None);
-    } else {
-        match config.mode() {
-            SplitMode::Client if ours => (Some(alt()), None),
-            SplitMode::Roof if !ours => {
-                let heard = critical_section::with(|cs| HEARD.borrow(cs).get()).filter(|heard| {
-                    heard.from == header.from.as_u32() && heard.id == header.id.as_u32()
-                });
-                match heard {
-                    Some(heard) if indoor(&config, &heard) => {
-                        (None, (config.flags & FLAG_ECHO != 0).then(alt))
-                    }
-                    _ => (Some(alt()), None),
+    let (main, echo) = match config.mode() {
+        SplitMode::Client if ours => (Some(alt()), None),
+        SplitMode::Roof if !ours => {
+            let heard = critical_section::with(|cs| HEARD.borrow(cs).get()).filter(|heard| {
+                heard.from == header.from.as_u32() && heard.id == header.id.as_u32()
+            });
+            match heard {
+                Some(heard) if indoor(&config, &heard) => {
+                    (None, (config.flags & FLAG_ECHO != 0).then(alt))
                 }
+                _ => (Some(alt()), None),
             }
-            _ => (None, None),
         }
+        _ => (None, None),
     };
     let main = main.or_else(|| apc(&config, header, home));
     (main, echo)
@@ -322,7 +319,7 @@ mod tests {
             },
         );
         for _ in 0..2 {
-            let (main, echo) = plan(&header(state::our_num(), id), &home);
+            let (main, echo) = plan(&header(state::our_num(), id), &home, 0);
             let main = main.expect("pinned");
             assert_eq!(main.link.spreading_factor(), Some(8));
             assert_eq!(main.link.lora_sync_word(), Some(0x1424));
@@ -332,7 +329,7 @@ mod tests {
         }
         // Only our own packet with that id.
         assert_ne!(
-            plan(&header(0x1234, id), &home)
+            plan(&header(0x1234, id), &home, 0)
                 .0
                 .map(|o| o.link.spreading_factor()),
             Some(Some(8))
@@ -364,14 +361,14 @@ mod tests {
         config.alt_tx_power = -3;
         set_split(config);
         // Ours: the second preset, same frequency (fast path: SF only).
-        let (main, echo) = plan(&header(state::our_num(), 1), &home);
+        let (main, echo) = plan(&header(state::our_num(), 1), &home, 0);
         let main = main.expect("CLIENT moves our frames");
         assert_eq!(main.link.spreading_factor(), Some(6));
         assert_eq!(main.link.frequency_hz, 869_618_000);
         assert_eq!(main.power_dbm, -3);
         assert!(echo.is_none());
         // A relay stays home in CLIENT mode.
-        assert_eq!(plan(&header(0x1234, 2), &home), (None, None));
+        assert_eq!(plan(&header(0x1234, 2), &home, 0), (None, None));
 
         // ROOF on another frequency: relays from outside go indoors.
         config.mode = 1;
@@ -381,7 +378,7 @@ mod tests {
         set_split(config);
         let outside = header(0x1234, 3);
         set_heard(&outside);
-        let (main, echo) = plan(&outside, &home);
+        let (main, echo) = plan(&outside, &home, 0);
         let main = main.expect("ROOF downlink");
         assert_eq!(main.link.frequency_hz, 866_299_988);
         assert_eq!(main.link.bandwidth_hz(), Some(125_000));
@@ -397,7 +394,7 @@ mod tests {
         };
         zero_hop(true);
         set_heard(&outside);
-        let (main, echo) = plan(&outside, &home);
+        let (main, echo) = plan(&outside, &home, 0);
         assert!(main.is_none());
         assert_eq!(echo.map(|echo| echo.link.frequency_hz), Some(866_299_988));
         zero_hop(false);

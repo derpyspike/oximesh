@@ -415,8 +415,8 @@ mod tests {
     #[test]
     fn a_newer_vault_in_a_backup_is_flagged_and_the_rest_still_applies() {
         let mut nexus =
-            std::vec::Vec::from(oximesh_store::nexus_vault::NexusVault::default().encode());
-        nexus[4..8].copy_from_slice(&78u32.to_le_bytes());
+            std::vec::Vec::from(&*oximesh_store::nexus_vault::NexusVault::default().encode());
+        nexus[4..8].copy_from_slice(&79u32.to_le_bytes());
         let mut config = LocalConfig::default();
         config.set_lora(Config_::LoRaConfig {
             tx_power: 11,
@@ -436,7 +436,7 @@ mod tests {
         let mut page = [0u8; PAGE_LEN];
         backup.encode(&mut page).unwrap();
         let status = Status::of_page(&page).unwrap();
-        assert_eq!(status.nexus_newer, Some(78));
+        assert_eq!(status.nexus_newer, Some(79));
         assert_eq!(status.oxi_newer, None);
 
         let mut loaded = crate::defaults::default_loaded(
