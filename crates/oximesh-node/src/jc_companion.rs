@@ -610,7 +610,7 @@ fn local_packet(from: u32, to: u32, channel: u8, data: Data, hops: u8) -> MeshPa
 /// changed. A real Meshtastic node with that number is never renamed.
 fn ensure_node(num: u32, name: &str, messagable: bool, key: Option<&[u8; 32]>, role: Role) {
     let long_name: heapless::String<39> = if num == PSEUDO_NODE_NUM {
-        heapless::String::try_from("JenCore").unwrap_or_default()
+        heapless::String::try_from("OxiCore").unwrap_or_default()
     } else {
         let mut long = heapless::String::new();
         let keep = name.len().min(39 - 5);
@@ -921,7 +921,7 @@ pub fn phone_send(packet: &MeshPacket) -> bool {
         group(channel, data.reply_id, packet.id, text)
     } else {
         state::log(format_args!(
-            "jencore: dropping port {} on JenCore channel {channel}: only broadcast text is bridged",
+            "jencore: dropping port {} on OxiCore channel {channel}: only broadcast text is bridged",
             data.portnum.0
         ));
         return true;
@@ -1001,7 +1001,7 @@ fn group(channel: u8, reply_id: u32, packet_id: u32, text: &str) -> bool {
     } else if !owner.short_name.is_empty() {
         owner.short_name.as_str()
     } else {
-        "JenCore"
+        "OxiCore"
     };
     let policy = crate::jencore::policy();
     let sender = policy.advert_name(fallback);

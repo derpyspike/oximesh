@@ -88,7 +88,7 @@ fn run(
         );
         write!(
             out,
-            "OM JRNODE: Mode BRIDGE (Concurrent Meshtastic + JenCore + Reticulum)"
+            "OM JRNODE: Mode BRIDGE (Concurrent Meshtastic + OxiCore + Reticulum)"
         )?;
     } else if is(&["STANDALONE", "MODE STANDALONE"]) {
         store(

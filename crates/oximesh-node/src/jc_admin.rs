@@ -1288,7 +1288,7 @@ mod tests {
         );
         assert_eq!(
             cli(&mut client, "nexus JC ADMIN"),
-            ["OM JENCORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | READONLY (password none) | 1 client(s)"]
+            ["OM OXICORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | READONLY (password none) | 1 client(s)"]
         );
         assert_eq!(cli(&mut client, "frobnicate"), ["Unknown command"]);
         assert_eq!(cli(&mut client, "get frobnicate"), ["Unknown command"]);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
-//! `JENCORE`/`JC`: the OxiCore (JenCore/MeshCore) persona. Settings live in
+//! `JENCORE`/`JC`/`OC`: the OxiCore (MeshCore) persona. Replies say
+//! `OXICORE` where C++ says `JENCORE`. Settings live in
 //! the Nexus vault (`SAVE` keeps them); the policy (name override, blocks,
 //! burners) is saved to `/jencore.bin` at once, as in C++.
 
@@ -21,14 +22,14 @@ use crate::response::Response;
 // `MC` is `MACRO`, matched first in C++ too.
 command!(
     JENCORE,
-    ["JENCORE", "JC", "JEN_CORE", "MESHCORE", "MCORE"],
+    ["JENCORE", "JC", "OC", "JEN_CORE", "MESHCORE", "MCORE"],
     Personas,
-    "JENCORE [ON|OFF|STATUS|...]",
-    "OxiCore (JenCore/MeshCore) persona",
+    "JC [ON|OFF|STATUS|...]",
+    "OxiCore (MeshCore) persona",
     run
 );
 
-const USAGE: &str = "OM JENCORE: Usage: JENCORE [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|ADVTYPE AUTO/COMPANION/REPEATER|ADVTAG ON/OFF|BRIDGE ON/OFF|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|READONLY ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
+const USAGE: &str = "OM OXICORE: Usage: JC [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|ADVTYPE AUTO/COMPANION/REPEATER|ADVTAG ON/OFF|BRIDGE ON/OFF|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|READONLY ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
 
 const fn on_off(on: bool) -> &'static str {
     if on {
@@ -57,7 +58,7 @@ fn run(
 ) -> Result<(), CommandError> {
     let sub = invocation.args.trim_matches(' ');
     let Some(view) = context.jencore() else {
-        write!(out, "OM JENCORE: radio interface unavailable")?;
+        write!(out, "OM OXICORE: radio interface unavailable")?;
         return Ok(());
     };
     let owner = context.system().long_name;
@@ -85,7 +86,7 @@ fn run(
         let name = effective_name(&policy, &owner);
         write!(
             out,
-            "OM JENCORE POLICY: block t={} p={} d={} | alert={} | name={}",
+            "OM OXICORE POLICY: block t={} p={} d={} | alert={} | name={}",
             u8::from(policy.has(FEATURE_BLOCK_TRACE)),
             u8::from(policy.has(FEATURE_BLOCK_PING)),
             u8::from(policy.has(FEATURE_BLOCK_DISC)),
@@ -97,21 +98,21 @@ fn run(
     } else if is("ON") || is("OFF") {
         let on = is("ON");
         update(context, |config| config.enabled = on);
-        write!(out, "OM JENCORE: {}", on_off(on))?;
+        write!(out, "OM OXICORE: {}", on_off(on))?;
     } else if let Some(arg) = word(sub, "PATHSIZE") {
         if arg.is_empty() {
             write!(
                 out,
-                "OM JENCORE: PathHash = {} byte(s)",
+                "OM OXICORE: PathHash = {} byte(s)",
                 config.path_hash_size
             )?;
         } else {
             let bytes = atoi(arg);
             if !(1..=3).contains(&bytes) {
-                write!(out, "OM JENCORE: PATHSIZE must be 1, 2 or 3")?;
+                write!(out, "OM OXICORE: PATHSIZE must be 1, 2 or 3")?;
             } else {
                 update(context, |config| config.set_path_hash_size(bytes as u8));
-                write!(out, "OM JENCORE: PathHash = {bytes} byte(s)")?;
+                write!(out, "OM OXICORE: PathHash = {bytes} byte(s)")?;
             }
         }
     } else if let Some(arg) = word(sub, "ADVTAG") {
@@ -122,7 +123,7 @@ fn run(
         } else if arg.is_empty() {
             config.advert_tag
         } else {
-            write!(out, "OM JENCORE: ADVTAG must be ON or OFF")?;
+            write!(out, "OM OXICORE: ADVTAG must be ON or OFF")?;
             return Ok(());
         };
         if !arg.is_empty() {
@@ -132,11 +133,11 @@ fn run(
         if on {
             write!(
                 out,
-                "OM JENCORE: AdvTag = ON (0x{tag:04X}: OxiCore {} in the adverts)",
+                "OM OXICORE: AdvTag = ON (0x{tag:04X}: OxiCore {} in the adverts)",
                 env!("CARGO_PKG_VERSION")
             )?;
         } else {
-            write!(out, "OM JENCORE: AdvTag = OFF")?;
+            write!(out, "OM OXICORE: AdvTag = OFF")?;
         }
     } else if let Some(arg) = word(sub, "BRIDGE") {
         let on = match parse_on_off(arg) {
@@ -146,17 +147,17 @@ fn run(
             }
             None if arg.is_empty() => config.bridge,
             None => {
-                write!(out, "OM JENCORE: BRIDGE must be ON or OFF")?;
+                write!(out, "OM OXICORE: BRIDGE must be ON or OFF")?;
                 return Ok(());
             }
         };
         if on {
             write!(
                 out,
-                "OM JENCORE: Bridge = ON (MeshCore texts, DMs and nodes in the Meshtastic app)"
+                "OM OXICORE: Bridge = ON (MeshCore texts, DMs and nodes in the Meshtastic app)"
             )?;
         } else {
-            write!(out, "OM JENCORE: Bridge = OFF (MeshCore app and JRAW only)")?;
+            write!(out, "OM OXICORE: Bridge = OFF (MeshCore app and JRAW only)")?;
         }
     } else if let Some(arg) = word(sub, "ADVTYPE") {
         use oximesh_meshcore::repeater::{ADV_TYPE_CHAT, ADV_TYPE_REPEATER};
@@ -176,14 +177,14 @@ fn run(
             None => {
                 write!(
                     out,
-                    "OM JENCORE: ADVTYPE must be AUTO, COMPANION or REPEATER"
+                    "OM OXICORE: ADVTYPE must be AUTO, COMPANION or REPEATER"
                 )?;
                 return Ok(());
             }
         };
         write!(
             out,
-            "OM JENCORE: AdvType = {}",
+            "OM OXICORE: AdvType = {}",
             match kind {
                 ADV_TYPE_CHAT => "COMPANION",
                 ADV_TYPE_REPEATER => "REPEATER",
@@ -194,13 +195,13 @@ fn run(
         match view.identity {
             None => write!(
                 out,
-                "OM JENCORE: identity not loaded yet (advertise once or run JENCORE ON)"
+                "OM OXICORE: identity not loaded yet (advertise once or run JC ON)"
             )?,
             Some(key) => {
                 let name = effective_name(&policy, &owner);
                 write!(
                     out,
-                    "OM JENCORE: id={:02x}{:02x}{:02x}{:02x} type={} name={}\npub=",
+                    "OM OXICORE: id={:02x}{:02x}{:02x}{:02x} type={} name={}\npub=",
                     key[0],
                     key[1],
                     key[2],
@@ -220,34 +221,34 @@ fn run(
             config.enabled = true;
             config.relay = true;
         });
-        write!(out, "OM JENCORE: Relay ON (JenCore enabled)")?;
+        write!(out, "OM OXICORE: Relay ON (OxiCore enabled)")?;
     } else if is("RELAY OFF") || is("RELAY 0") {
         update(context, |config| config.relay = false);
-        write!(out, "OM JENCORE: Relay OFF")?;
+        write!(out, "OM OXICORE: Relay OFF")?;
     } else if is("HYBRID ON") || is("HYBRID 1") || is("HYBRID OFF") || is("HYBRID 0") {
         let on = is("HYBRID ON") || is("HYBRID 1");
         if !context.set_jencore_hybrid(on) {
-            write!(out, "OM JENCORE: HybridSync not supported on this radio")?;
+            write!(out, "OM OXICORE: HybridSync not supported on this radio")?;
         } else if on {
-            write!(out, "OM JENCORE: HybridSync ON (0x14B4)")?;
+            write!(out, "OM OXICORE: HybridSync ON (0x14B4)")?;
         } else {
-            write!(out, "OM JENCORE: HybridSync OFF (standard 0x2B)")?;
+            write!(out, "OM OXICORE: HybridSync OFF (standard 0x2B)")?;
         }
     } else if is("DISCOVER") {
         if !config.enabled {
-            write!(out, "OM JENCORE: OFF (use JENCORE ON first)")?;
+            write!(out, "OM OXICORE: OFF (use JC ON first)")?;
         } else if let Some(tag) = context.jencore_discover() {
             write!(
                 out,
-                "OM JENCORE: discover sent (tag={tag:08x}); replies in JENCORE NEIGHBORS"
+                "OM OXICORE: discover sent (tag={tag:08x}); replies in JC NEIGHBORS"
             )?;
         } else {
-            write!(out, "OM JENCORE: discovery request could not be queued")?;
+            write!(out, "OM OXICORE: discovery request could not be queued")?;
         }
     } else if is("NEIGHBORS") || is("NEIGHBOURS") {
         write!(
             out,
-            "OM JENCORE: {} neighbour(s){}",
+            "OM OXICORE: {} neighbour(s){}",
             view.neighbors.len(),
             if view.discovery_active {
                 " (scan active)"
@@ -272,14 +273,14 @@ fn run(
         if arg.is_empty() {
             write!(
                 out,
-                "OM JENCORE: trace alert {}",
+                "OM OXICORE: trace alert {}",
                 on_off(policy.has(FEATURE_TRACE_ALERT))
             )?;
         } else if let Some(on) = parse_on_off(arg) {
             context.update_jencore_policy(&mut |policy| policy.set(FEATURE_TRACE_ALERT, on));
-            write!(out, "OM JENCORE: trace alert {} (saved)", on_off(on))?;
+            write!(out, "OM OXICORE: trace alert {} (saved)", on_off(on))?;
         } else {
-            write!(out, "OM JENCORE: usage: TRACEALERT [ON|OFF]")?;
+            write!(out, "OM OXICORE: usage: TRACEALERT [ON|OFF]")?;
         }
     } else if let Some(arg) = word(sub, "BLOCK") {
         block(arg, &policy, context, out)?;
@@ -291,19 +292,19 @@ fn run(
         if arg.is_empty() {
             write!(
                 out,
-                "OM JENCORE: route claim {}",
+                "OM OXICORE: route claim {}",
                 on_off(policy.has(FEATURE_ROUTE_INTERVENE))
             )?;
         } else if let Some(on) = parse_on_off(arg) {
             if on && policy.burner_count == 0 {
-                write!(out, "OM JENCORE: set a burner first")?;
+                write!(out, "OM OXICORE: set a burner first")?;
             } else {
                 context
                     .update_jencore_policy(&mut |policy| policy.set(FEATURE_ROUTE_INTERVENE, on));
-                write!(out, "OM JENCORE: route claim {} (saved)", on_off(on))?;
+                write!(out, "OM OXICORE: route claim {} (saved)", on_off(on))?;
             }
         } else {
-            write!(out, "OM JENCORE: usage: ROUTE [ON|OFF]")?;
+            write!(out, "OM OXICORE: usage: ROUTE [ON|OFF]")?;
         }
     } else if let Some(arg) = word(sub, "PING") {
         ping(arg, &config, &view, context, out)?;
@@ -349,7 +350,7 @@ fn remote_admin(
     let Some((mut access, clients)) = context.jencore_admin() else {
         write!(
             out,
-            "OM JENCORE: remote admin is not built into this firmware"
+            "OM OXICORE: remote admin is not built into this firmware"
         )?;
         return Ok(());
     };
@@ -357,7 +358,7 @@ fn remote_admin(
         let password = |text: &str, none: &'static str| if text.is_empty() { none } else { "set" };
         write!(
             out,
-            "OM JENCORE: remote admin: ADMIN {} (password {}) | GUEST {} (password {}) | READONLY (password {}) | {clients} client(s)",
+            "OM OXICORE: remote admin: ADMIN {} (password {}) | GUEST {} (password {}) | READONLY (password {}) | {clients} client(s)",
             on_off(access.admin_enabled),
             password(&access.admin_password, "none"),
             on_off(access.guest_enabled),
@@ -375,7 +376,7 @@ fn remote_admin(
         if on && role == Role::Admin && access.admin_password.is_empty() {
             write!(
                 out,
-                "OM JENCORE: set a password first (ADMIN PW <password>)"
+                "OM OXICORE: set a password first (ADMIN PW <password>)"
             )?;
             return Ok(());
         }
@@ -385,10 +386,10 @@ fn remote_admin(
             Role::ReadOnly => {}
         }
         context.set_jencore_admin(access);
-        write!(out, "OM JENCORE: remote {name} {} (saved)", on_off(on))?;
+        write!(out, "OM OXICORE: remote {name} {} (saved)", on_off(on))?;
     } else if let Some(text) = word(arg, "PW").or_else(|| word(arg, "PASSWORD")) {
         let Some(new) = oximesh_meshcore::admin::password(text) else {
-            write!(out, "OM JENCORE: a password has at most 15 characters")?;
+            write!(out, "OM OXICORE: a password has at most 15 characters")?;
             return Ok(());
         };
         if new.is_empty() && role == Role::Admin {
@@ -402,7 +403,7 @@ fn remote_admin(
             Role::ReadOnly => access.ro_password = new,
         }
         if !access.passwords_differ() {
-            write!(out, "OM JENCORE: not set: the passwords must differ")?;
+            write!(out, "OM OXICORE: not set: the passwords must differ")?;
             return Ok(());
         }
         let enabled = match role {
@@ -413,7 +414,7 @@ fn remote_admin(
         context.set_jencore_admin(access);
         write!(
             out,
-            "OM JENCORE: remote {name} password {} (saved); {name} is {}",
+            "OM OXICORE: remote {name} password {} (saved); {name} is {}",
             if cleared { "cleared" } else { "set" },
             on_off(enabled)
         )?;
@@ -423,7 +424,7 @@ fn remote_admin(
         } else {
             "ON|OFF|"
         };
-        write!(out, "OM JENCORE: usage: {name} [{switch}PW [<password>]]")?;
+        write!(out, "OM OXICORE: usage: {name} [{switch}PW [<password>]]")?;
     }
     Ok(())
 }
@@ -440,13 +441,13 @@ fn room(arg: &str, context: &mut dyn NexusContext, out: &mut Response) -> Result
     let Some(view) = context.jencore_room() else {
         write!(
             out,
-            "OM JENCORE: the room server is not built into this firmware"
+            "OM OXICORE: the room server is not built into this firmware"
         )?;
         return Ok(());
     };
     let mut settings = view.settings.clone();
     if arg.is_empty() {
-        write!(out, "OM JENCORE: room {}", on_off(settings.on))?;
+        write!(out, "OM OXICORE: room {}", on_off(settings.on))?;
         if !settings.name.is_empty() {
             write!(out, " | name \"{}\"", settings.name)?;
         }
@@ -487,7 +488,7 @@ fn room(arg: &str, context: &mut dyn NexusContext, out: &mut Response) -> Result
         );
     } else if let Some(text) = word(arg, "NAME") {
         let Some(name) = oximesh_meshcore::room::name(text).filter(|name| !name.is_empty()) else {
-            write!(out, "OM JENCORE: a room name has 1 to 31 bytes")?;
+            write!(out, "OM OXICORE: a room name has 1 to 31 bytes")?;
             return Ok(());
         };
         settings.name = name;
@@ -502,7 +503,7 @@ fn room(arg: &str, context: &mut dyn NexusContext, out: &mut Response) -> Result
         })
     {
         let Some(new) = oximesh_meshcore::admin::password(text) else {
-            write!(out, "OM JENCORE: a password has at most 15 characters")?;
+            write!(out, "OM OXICORE: a password has at most 15 characters")?;
             return Ok(());
         };
         let cleared = new.is_empty();
@@ -521,49 +522,49 @@ fn room(arg: &str, context: &mut dyn NexusContext, out: &mut Response) -> Result
         );
     } else if let Some(text) = word(arg, "POST") {
         if text.is_empty() {
-            write!(out, "OM JENCORE: usage: ROOM POST <text>")?;
+            write!(out, "OM OXICORE: usage: ROOM POST <text>")?;
         } else if context.jencore_room_post(text) {
-            write!(out, "OM JENCORE: posted to the room")?;
+            write!(out, "OM OXICORE: posted to the room")?;
         } else {
-            write!(out, "OM JENCORE: the room is off")?;
+            write!(out, "OM OXICORE: the room is off")?;
         }
         return Ok(());
     } else if let Some(kind) = word(arg, "ADVERT") {
         let flood = !kind.eq_ignore_ascii_case("LOCAL");
         if !kind.is_empty() && flood {
-            write!(out, "OM JENCORE: usage: ROOM ADVERT [LOCAL]")?;
+            write!(out, "OM OXICORE: usage: ROOM ADVERT [LOCAL]")?;
         } else if context.jencore_room_advert(flood) {
             write!(
                 out,
-                "OM JENCORE: room {} ADVERT queued",
+                "OM OXICORE: room {} ADVERT queued",
                 if flood { "flood" } else { "local" }
             )?;
         } else {
             write!(
                 out,
-                "OM JENCORE: room ADVERT not queued (room off, no clock or queue full)"
+                "OM OXICORE: room ADVERT not queued (room off, no clock or queue full)"
             )?;
         }
         return Ok(());
     } else if arg.eq_ignore_ascii_case("RESET") {
         context.jencore_room_reset();
-        write!(out, "OM JENCORE: room members and posts cleared")?;
+        write!(out, "OM OXICORE: room members and posts cleared")?;
         return Ok(());
     } else {
         write!(
             out,
-            "OM JENCORE: usage: ROOM [ON|OFF|OPEN ON|OFF|NAME <name>|PW [<password>]|ADMIN PW [<password>]|POST <text>|ADVERT [LOCAL]|RESET]"
+            "OM OXICORE: usage: ROOM [ON|OFF|OPEN ON|OFF|NAME <name>|PW [<password>]|ADMIN PW [<password>]|POST <text>|ADVERT [LOCAL]|RESET]"
         )?;
         return Ok(());
     }
     match context.set_jencore_room(settings) {
-        Ok(()) => write!(out, "OM JENCORE: {done}")?,
+        Ok(()) => write!(out, "OM OXICORE: {done}")?,
         Err(StartError::NoPassword) => write!(
             out,
-            "OM JENCORE: set a room password first (ROOM PW <password>) or ROOM OPEN ON"
+            "OM OXICORE: set a room password first (ROOM PW <password>) or ROOM OPEN ON"
         )?,
-        Err(StartError::NoMemory) => write!(out, "OM JENCORE: the room needs a board with PSRAM")?,
-        Err(StartError::NoIdentity) => write!(out, "OM JENCORE: could not make the room's key")?,
+        Err(StartError::NoMemory) => write!(out, "OM OXICORE: the room needs a board with PSRAM")?,
+        Err(StartError::NoIdentity) => write!(out, "OM OXICORE: could not make the room's key")?,
     }
     Ok(())
 }
@@ -608,7 +609,7 @@ fn trace_size(arg: &str) -> Result<(Option<u8>, &str), ()> {
     }
 }
 
-const SIZES_ONLY: &str = "OM JENCORE: only 1/2/4-byte trace paths are allowed";
+const SIZES_ONLY: &str = "OM OXICORE: only 1/2/4-byte trace paths are allowed";
 
 fn ping(
     arg: &str,
@@ -618,7 +619,7 @@ fn ping(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !config.enabled {
-        write!(out, "OM JENCORE: OFF (use JENCORE ON first)")?;
+        write!(out, "OM OXICORE: OFF (use JC ON first)")?;
         return Ok(());
     }
     let mut hash = [0u8; 4];
@@ -637,7 +638,7 @@ fn ping(
             return Ok(());
         }
         let Some(neighbor) = usize::try_from(n).ok().and_then(|n| view.neighbors.get(n)) else {
-            write!(out, "OM JENCORE: no neighbour {n} (run DISCOVER first)")?;
+            write!(out, "OM OXICORE: no neighbour {n} (run DISCOVER first)")?;
             return Ok(());
         };
         size = wanted as u8;
@@ -652,7 +653,7 @@ fn ping(
                 let Some((contact, key)) = context.jencore_contact(path) else {
                     write!(
                         out,
-                        "OM JENCORE: usage: PING <hex6|hex8|hex4|name>|NEIGHBOR <n> [1|2|4]"
+                        "OM OXICORE: usage: PING <hex6|hex8|hex4|name>|NEIGHBOR <n> [1|2|4]"
                     )?;
                     return Ok(());
                 };
@@ -662,7 +663,7 @@ fn ping(
             }
             Some(len) => match wanted {
                 Some(wanted) if usize::from(wanted) != len => {
-                    write!(out, "OM JENCORE: hash must be exactly {wanted} byte(s)")?;
+                    write!(out, "OM OXICORE: hash must be exactly {wanted} byte(s)")?;
                     return Ok(());
                 }
                 None if ![1, 2, 4].contains(&len) => {
@@ -691,15 +692,15 @@ fn ping(
         }
     }
     if context.jencore_trace_active() {
-        write!(out, "OM JENCORE: trace busy")?;
+        write!(out, "OM OXICORE: trace busy")?;
     } else if let Some(tag) = context.jencore_start_trace(true, &hash[..usize::from(size)], size, 1)
     {
         write!(
             out,
-            "OM JENCORE: PING {label} {size}B tag={tag:08x} queued (60s)"
+            "OM OXICORE: PING {label} {size}B tag={tag:08x} queued (60s)"
         )?;
     } else {
-        write!(out, "OM JENCORE: PING could not be queued")?;
+        write!(out, "OM OXICORE: PING could not be queued")?;
     }
     Ok(())
 }
@@ -715,12 +716,12 @@ fn trace(
         return Ok(());
     };
     if !config.enabled {
-        write!(out, "OM JENCORE: OFF (use JENCORE ON first)")?;
+        write!(out, "OM OXICORE: OFF (use JC ON first)")?;
         return Ok(());
     }
     let mut bytes = [0u8; 175];
     let Some(len) = parse_hex(path, &mut bytes) else {
-        write!(out, "OM JENCORE: usage: TRACE [1|2|4] <path-hashes-hex>")?;
+        write!(out, "OM OXICORE: usage: TRACE [1|2|4] <path-hashes-hex>")?;
         return Ok(());
     };
     // PATHSIZE 3 is valid on air but only 1/2/4 are originated: the largest
@@ -732,19 +733,19 @@ fn trace(
         _ => 1,
     });
     if !len.is_multiple_of(usize::from(size)) {
-        write!(out, "OM JENCORE: path must be a multiple of {size} byte(s)")?;
+        write!(out, "OM OXICORE: path must be a multiple of {size} byte(s)")?;
     } else if len / usize::from(size) > 63 {
-        write!(out, "OM JENCORE: trace path too long (max 63 hops)")?;
+        write!(out, "OM OXICORE: trace path too long (max 63 hops)")?;
     } else if context.jencore_trace_active() {
-        write!(out, "OM JENCORE: trace busy")?;
+        write!(out, "OM OXICORE: trace busy")?;
     } else {
         let hops = (len / usize::from(size)) as u8;
         match context.jencore_start_trace(false, &bytes[..len], size, hops) {
             Some(tag) => write!(
                 out,
-                "OM JENCORE: TRACE {size}B tag={tag:08x} hops={hops} queued (60s)"
+                "OM OXICORE: TRACE {size}B tag={tag:08x} hops={hops} queued (60s)"
             )?,
-            None => write!(out, "OM JENCORE: TRACE could not be queued")?,
+            None => write!(out, "OM OXICORE: TRACE could not be queued")?,
         }
     }
     Ok(())
@@ -771,7 +772,7 @@ fn contacts(
             key[1]
         );
     });
-    write!(out, "OM JENCORE: paging contacts...")?;
+    write!(out, "OM OXICORE: paging contacts...")?;
     Ok(())
 }
 
@@ -841,18 +842,18 @@ fn channels(
         if added > 0 {
             write!(
                 out,
-                "OM JENCORE: added {added} channel(s) (JC:Public, JC:#test, JC:#bot); saved"
+                "OM OXICORE: added {added} channel(s) (JC:Public, JC:#test, JC:#bot); saved"
             )?;
         } else {
             write!(
                 out,
-                "OM JENCORE: JC channels already present (or no free slot)"
+                "OM OXICORE: JC channels already present (or no free slot)"
             )?;
         }
         return Ok(());
     }
     let Some(rest) = word(arg, "ADD") else {
-        write!(out, "OM JENCORE: usage: CHANNELS [ADD <name> [base64-psk]]")?;
+        write!(out, "OM OXICORE: usage: CHANNELS [ADD <name> [base64-psk]]")?;
         return Ok(());
     };
     let token = rest.split(' ').next().unwrap_or("");
@@ -874,21 +875,21 @@ fn channels(
         }
     };
     if name.is_empty() || bare.is_empty() {
-        write!(out, "OM JENCORE: usage: CHANNELS [ADD <name> [base64-psk]]")?;
+        write!(out, "OM OXICORE: usage: CHANNELS [ADD <name> [base64-psk]]")?;
     } else if too_long || bare.len() + 3 >= 12 {
-        write!(out, "OM JENCORE: name too long (max 11 chars incl. JC:)")?;
+        write!(out, "OM OXICORE: name too long (max 11 chars incl. JC:)")?;
     } else if let Ok(psk) = psk {
         let mut full: heapless::String<12> = heapless::String::new();
         let _ = full.push_str("JC:");
         let _ = full.push_str(bare);
         match add_channel(context, &full, psk) {
-            Ok(index) => write!(out, "OM JENCORE: added channel {index} '{full}'; saved")?,
-            Err(-1) => write!(out, "OM JENCORE: no free channel slot")?,
-            Err(-2) => write!(out, "OM JENCORE: channel '{full}' already present")?,
-            Err(_) => write!(out, "OM JENCORE: invalid channel name or key")?,
+            Ok(index) => write!(out, "OM OXICORE: added channel {index} '{full}'; saved")?,
+            Err(-1) => write!(out, "OM OXICORE: no free channel slot")?,
+            Err(-2) => write!(out, "OM OXICORE: channel '{full}' already present")?,
+            Err(_) => write!(out, "OM OXICORE: invalid channel name or key")?,
         }
     } else {
-        write!(out, "OM JENCORE: PSK must be base64 for 16 or 32 bytes")?;
+        write!(out, "OM OXICORE: PSK must be base64 for 16 or 32 bytes")?;
     }
     Ok(())
 }
@@ -902,7 +903,7 @@ fn block(
     if arg.is_empty() {
         write!(
             out,
-            "OM JENCORE: block trace={} ping={} disc={}",
+            "OM OXICORE: block trace={} ping={} disc={}",
             u8::from(policy.has(FEATURE_BLOCK_TRACE)),
             u8::from(policy.has(FEATURE_BLOCK_PING)),
             u8::from(policy.has(FEATURE_BLOCK_DISC))
@@ -923,9 +924,9 @@ fn block(
         (Some(bit), Some(on)) => {
             context.update_jencore_policy(&mut |policy| policy.set(bit, on));
             // C++ echoes the value twice ("block TRACE ON ON").
-            write!(out, "OM JENCORE: block {what} {} (saved)", on_off(on))?;
+            write!(out, "OM OXICORE: block {what} {} (saved)", on_off(on))?;
         }
-        _ => write!(out, "OM JENCORE: usage: BLOCK TRACE|PING|DISC ON|OFF")?,
+        _ => write!(out, "OM OXICORE: usage: BLOCK TRACE|PING|DISC ON|OFF")?,
     }
     Ok(())
 }
@@ -937,17 +938,17 @@ fn burner(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if arg.is_empty() {
-        write!(out, "OM JENCORE: {} burner(s):", policy.burner_count)?;
+        write!(out, "OM OXICORE: {} burner(s):", policy.burner_count)?;
         for alias in &policy.burners[..usize::from(policy.burner_count)] {
             write!(out, " {:02x}{:02x}{:02x}", alias[0], alias[1], alias[2])?;
         }
     } else if arg.eq_ignore_ascii_case("OFF") {
         context.update_jencore_policy(&mut clear_burners);
-        write!(out, "OM JENCORE: burner cleared (saved)")?;
+        write!(out, "OM OXICORE: burner cleared (saved)")?;
     } else {
         let mut alias = [0u8; 3];
         if parse_hex(arg, &mut alias) != Some(3) {
-            write!(out, "OM JENCORE: usage: BURNER <hex6>|OFF")?;
+            write!(out, "OM OXICORE: usage: BURNER <hex6>|OFF")?;
         } else {
             context.update_jencore_policy(&mut |policy| {
                 policy.burners[0] = [alias[0], alias[1], alias[2], 0];
@@ -957,7 +958,7 @@ fn burner(
             });
             write!(
                 out,
-                "OM JENCORE: burner {:02x}{:02x}{:02x}, stamping (saved)",
+                "OM OXICORE: burner {:02x}{:02x}{:02x}, stamping (saved)",
                 alias[0], alias[1], alias[2]
             )?;
         }
@@ -979,7 +980,7 @@ fn multiburner(
 ) -> Result<(), CommandError> {
     if arg.eq_ignore_ascii_case("OFF") {
         context.update_jencore_policy(&mut clear_burners);
-        write!(out, "OM JENCORE: multiburner cleared (saved)")?;
+        write!(out, "OM OXICORE: multiburner cleared (saved)")?;
         return Ok(());
     }
     let mut aliases = [[0u8; 4]; 8];
@@ -994,7 +995,7 @@ fn multiburner(
         count += 1;
     }
     if count == 0 {
-        write!(out, "OM JENCORE: usage: MULTIBURNER <hex6> [<hex6>...]|OFF")?;
+        write!(out, "OM OXICORE: usage: MULTIBURNER <hex6> [<hex6>...]|OFF")?;
         return Ok(());
     }
     context.update_jencore_policy(&mut |policy| {
@@ -1005,7 +1006,7 @@ fn multiburner(
     });
     write!(
         out,
-        "OM JENCORE: {count} aliases, random stamp + claim-any (saved)"
+        "OM OXICORE: {count} aliases, random stamp + claim-any (saved)"
     )?;
     Ok(())
 }
@@ -1031,7 +1032,7 @@ fn region(
             .unwrap_or("none");
         write!(
             out,
-            "OM JENCORE: regions={} home={home} unscoped={}",
+            "OM OXICORE: regions={} home={home} unscoped={}",
             regions.count(),
             on_off(regions.allow_unscoped)
         )?;
@@ -1046,40 +1047,40 @@ fn region(
         }
     } else if let Some(name) = named("ADD ") {
         if regions.add(name) {
-            write!(out, "OM JENCORE: region '{name}' added")?;
+            write!(out, "OM OXICORE: region '{name}' added")?;
         } else {
             changed = false;
-            write!(out, "OM JENCORE: region add failed (invalid/full)")?;
+            write!(out, "OM OXICORE: region add failed (invalid/full)")?;
         }
     } else if let Some(name) = named("DEL ") {
         if regions.remove(name) {
-            write!(out, "OM JENCORE: region '{name}' removed")?;
+            write!(out, "OM OXICORE: region '{name}' removed")?;
         } else {
             changed = false;
-            write!(out, "OM JENCORE: region not found")?;
+            write!(out, "OM OXICORE: region not found")?;
         }
     } else if let Some(name) = named("HOME ") {
         if regions.set_home(name) {
-            write!(out, "OM JENCORE: home region '{name}'")?;
+            write!(out, "OM OXICORE: home region '{name}'")?;
         } else {
             changed = false;
-            write!(out, "OM JENCORE: region not found")?;
+            write!(out, "OM OXICORE: region not found")?;
         }
     } else if arg.eq_ignore_ascii_case("UNSCOPED ON") || arg.eq_ignore_ascii_case("UNSCOPED OFF") {
         regions.allow_unscoped = arg.eq_ignore_ascii_case("UNSCOPED ON");
         write!(
             out,
-            "OM JENCORE: unscoped floods {}",
+            "OM OXICORE: unscoped floods {}",
             on_off(regions.allow_unscoped)
         )?;
     } else if arg.eq_ignore_ascii_case("OFF") {
         regions.clear();
-        write!(out, "OM JENCORE: region scoping OFF")?;
+        write!(out, "OM OXICORE: region scoping OFF")?;
     } else {
         changed = false;
         write!(
             out,
-            "OM JENCORE: usage: REGION [STATUS|ADD <name>|DEL <name>|HOME <name>|UNSCOPED ON/OFF|OFF]"
+            "OM OXICORE: usage: REGION [STATUS|ADD <name>|DEL <name>|HOME <name>|UNSCOPED ON/OFF|OFF]"
         )?;
     }
     if changed {
@@ -1097,17 +1098,17 @@ fn advert(
     let Some(interval) = word(arg, "INTERVAL") else {
         let flood = !(arg.eq_ignore_ascii_case("LOCAL") || arg == "0");
         if !config.enabled {
-            write!(out, "OM JENCORE: OFF (use JENCORE ON first)")?;
+            write!(out, "OM OXICORE: OFF (use JC ON first)")?;
         } else if context.jencore_advert(flood) {
             write!(
                 out,
-                "OM JENCORE: {} ADVERT queued",
+                "OM OXICORE: {} ADVERT queued",
                 if flood { "flood" } else { "local" }
             )?;
         } else {
             write!(
                 out,
-                "OM JENCORE: ADVERT failed (no identity/time or queue full)"
+                "OM OXICORE: ADVERT failed (no identity/time or queue full)"
             )?;
         }
         return Ok(());
@@ -1115,7 +1116,7 @@ fn advert(
     if interval.is_empty() {
         write!(
             out,
-            "OM JENCORE: advert local={}min flood={}min (0=off)",
+            "OM OXICORE: advert local={}min flood={}min (0=off)",
             config.advert_local_min, config.advert_flood_min
         )?;
         return Ok(());
@@ -1124,20 +1125,20 @@ fn advert(
     if flood_arg.is_empty() {
         write!(
             out,
-            "OM JENCORE: usage: ADVERT INTERVAL <local-min> <flood-min>"
+            "OM OXICORE: usage: ADVERT INTERVAL <local-min> <flood-min>"
         )?;
         return Ok(());
     }
     let (local, flood) = (atoi(interval), atoi(flood_arg));
     if !(0..=10_080).contains(&local) || !(0..=10_080).contains(&flood) {
-        write!(out, "OM JENCORE: intervals must be 0..10080 minutes")?;
+        write!(out, "OM OXICORE: intervals must be 0..10080 minutes")?;
         return Ok(());
     }
     update(context, |config| {
         config.set_advert_intervals(local as u16, flood as u16)
     });
     context.jencore_advert_schedule_changed();
-    write!(out, "OM JENCORE: advert local={local}min flood={flood}min")?;
+    write!(out, "OM OXICORE: advert local={local}min flood={flood}min")?;
     Ok(())
 }
 
@@ -1161,7 +1162,7 @@ fn status(
     let name = effective_name(policy, owner);
     write!(
         out,
-        "OM JENCORE: {} relay={} path={}B reg={regions}\n adv={}/{}min hybrid={} (0x14B4) bridge={}\n rx={} dup={} tx={} contacts={}\n name={} alert={} block=t{}p{}d{}",
+        "OM OXICORE: {} relay={} path={}B reg={regions}\n adv={}/{}min hybrid={} (0x14B4) bridge={}\n rx={} dup={} tx={} contacts={}\n name={} alert={} block=t{}p{}d{}",
         on_off(config.enabled),
         on_off(config.relay),
         config.path_hash_size,
@@ -1201,7 +1202,7 @@ fn name(
         let name = effective_name(policy, owner);
         write!(
             out,
-            "OM JENCORE: name={} ({})",
+            "OM OXICORE: name={} ({})",
             if name.is_empty() { "(none)" } else { name },
             if policy.has(FEATURE_NAME_SET) {
                 "override"
@@ -1214,11 +1215,11 @@ fn name(
             policy.name = [0; NAME_LEN];
             policy.set(FEATURE_NAME_SET, false);
         });
-        write!(out, "OM JENCORE: name override cleared")?;
+        write!(out, "OM OXICORE: name override cleared")?;
     } else if arg.len() >= NAME_LEN {
         write!(
             out,
-            "OM JENCORE: name too long (max {} bytes)",
+            "OM OXICORE: name too long (max {} bytes)",
             NAME_LEN - 1
         )?;
     } else {
@@ -1227,7 +1228,7 @@ fn name(
             policy.name[..arg.len()].copy_from_slice(arg.as_bytes());
             policy.set(FEATURE_NAME_SET, true);
         });
-        write!(out, "OM JENCORE: name='{arg}' (saved)")?;
+        write!(out, "OM OXICORE: name='{arg}' (saved)")?;
     }
     Ok(())
 }
@@ -1241,7 +1242,7 @@ fn floodmax(
     if arg.is_empty() {
         write!(
             out,
-            "OM JENCORE: flood_max={} unscoped={} advert={}",
+            "OM OXICORE: flood_max={} unscoped={} advert={}",
             config.flood_max, config.flood_max_unscoped, config.flood_max_advert
         )?;
         return Ok(());
@@ -1255,7 +1256,7 @@ fn floodmax(
     if !valid(max) || !valid(unscoped) || !valid(advert) || !skip_token(third).is_empty() {
         write!(
             out,
-            "OM JENCORE: usage: FLOODMAX <1-64 general> <1-64 unscoped> <1-64 advert>"
+            "OM OXICORE: usage: FLOODMAX <1-64 general> <1-64 unscoped> <1-64 advert>"
         )?;
     } else {
         update(context, |config| {
@@ -1263,7 +1264,7 @@ fn floodmax(
         });
         write!(
             out,
-            "OM JENCORE: flood_max={max} unscoped={unscoped} advert={advert}"
+            "OM OXICORE: flood_max={max} unscoped={unscoped} advert={advert}"
         )?;
     }
     Ok(())
@@ -1328,20 +1329,20 @@ mod tests {
         let mut context = context();
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC BRIDGE"),
-            "OM JENCORE: Bridge = OFF (MeshCore app and JRAW only)"
+            "OM OXICORE: Bridge = OFF (MeshCore app and JRAW only)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC BRIDGE ON"),
-            "OM JENCORE: Bridge = ON (MeshCore texts, DMs and nodes in the Meshtastic app)"
+            "OM OXICORE: Bridge = ON (MeshCore texts, DMs and nodes in the Meshtastic app)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus-local JC").contains("bridge=ON"));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC BRIDGE maybe"),
-            "OM JENCORE: BRIDGE must be ON or OFF"
+            "OM OXICORE: BRIDGE must be ON or OFF"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local jc bridge off"),
-            "OM JENCORE: Bridge = OFF (MeshCore app and JRAW only)"
+            "OM OXICORE: Bridge = OFF (MeshCore app and JRAW only)"
         );
     }
 
@@ -1350,100 +1351,100 @@ mod tests {
         let mut context = context();
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC"),
-            "OM JENCORE: OFF relay=ON path=3B reg=0\n adv=0/0min hybrid=ON (0x14B4) bridge=OFF\n rx=0 dup=0 tx=0 contacts=0\n name=OxiMesh alert=OFF block=t0p0d0"
+            "OM OXICORE: OFF relay=ON path=3B reg=0\n adv=0/0min hybrid=ON (0x14B4) bridge=OFF\n rx=0 dup=0 tx=0 contacts=0\n name=OxiMesh alert=OFF block=t0p0d0"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ON"),
-            "OM JENCORE: ON"
+            "OM OXICORE: ON"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC PATHSIZE 4"),
-            "OM JENCORE: PATHSIZE must be 1, 2 or 3"
+            "OM OXICORE: PATHSIZE must be 1, 2 or 3"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC PATHSIZE 1"),
-            "OM JENCORE: PathHash = 1 byte(s)"
+            "OM OXICORE: PathHash = 1 byte(s)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE"),
-            "OM JENCORE: AdvType = AUTO (by the Meshtastic role)"
+            "OM OXICORE: AdvType = AUTO (by the Meshtastic role)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE repeater"),
-            "OM JENCORE: AdvType = REPEATER"
+            "OM OXICORE: AdvType = REPEATER"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE"),
-            "OM JENCORE: AdvType = REPEATER"
+            "OM OXICORE: AdvType = REPEATER"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE ROOM"),
-            "OM JENCORE: ADVTYPE must be AUTO, COMPANION or REPEATER"
+            "OM OXICORE: ADVTYPE must be AUTO, COMPANION or REPEATER"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE COMPANION"),
-            "OM JENCORE: AdvType = COMPANION"
+            "OM OXICORE: AdvType = COMPANION"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE AUTO"),
-            "OM JENCORE: AdvType = AUTO (by the Meshtastic role)"
+            "OM OXICORE: AdvType = AUTO (by the Meshtastic role)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus-local JC ADVTAG")
-            .starts_with("OM JENCORE: AdvTag = ON (0x"));
+            .starts_with("OM OXICORE: AdvTag = ON (0x"));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTAG maybe"),
-            "OM JENCORE: ADVTAG must be ON or OFF"
+            "OM OXICORE: ADVTAG must be ON or OFF"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTAG off"),
-            "OM JENCORE: AdvTag = OFF"
+            "OM OXICORE: AdvTag = OFF"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTAG"),
-            "OM JENCORE: AdvTag = OFF"
+            "OM OXICORE: AdvTag = OFF"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE REPEATER"),
-            "OM JENCORE: AdvType = REPEATER"
+            "OM OXICORE: AdvType = REPEATER"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTAG"),
-            "OM JENCORE: AdvTag = OFF"
+            "OM OXICORE: AdvTag = OFF"
         );
         assert!(run(&mut context, &JENCORE, "/nexus-local JC ADVTAG ON")
-            .starts_with("OM JENCORE: AdvTag = ON (0x"));
+            .starts_with("OM OXICORE: AdvTag = ON (0x"));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE"),
-            "OM JENCORE: AdvType = REPEATER"
+            "OM OXICORE: AdvType = REPEATER"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ADVTYPE AUTO"),
-            "OM JENCORE: AdvType = AUTO (by the Meshtastic role)"
+            "OM OXICORE: AdvType = AUTO (by the Meshtastic role)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC FLOODMAX 10 20"),
-            "OM JENCORE: usage: FLOODMAX <1-64 general> <1-64 unscoped> <1-64 advert>"
+            "OM OXICORE: usage: FLOODMAX <1-64 general> <1-64 unscoped> <1-64 advert>"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC FLOODMAX 10 20 3"),
-            "OM JENCORE: flood_max=10 unscoped=20 advert=3"
+            "OM OXICORE: flood_max=10 unscoped=20 advert=3"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC NAME Oxi Core"),
-            "OM JENCORE: name='Oxi Core' (saved)"
+            "OM OXICORE: name='Oxi Core' (saved)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus-local JC").starts_with(
-            "OM JENCORE: ON relay=ON path=1B reg=0\n adv=0/0min hybrid=ON (0x14B4) bridge=OFF\n rx=0 dup=0 tx=0 contacts=0\n name=Oxi Core"
+            "OM OXICORE: ON relay=ON path=1B reg=0\n adv=0/0min hybrid=ON (0x14B4) bridge=OFF\n rx=0 dup=0 tx=0 contacts=0\n name=Oxi Core"
         ));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC HYBRID OFF"),
-            "OM JENCORE: HybridSync OFF (standard 0x2B)"
+            "OM OXICORE: HybridSync OFF (standard 0x2B)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus-local JC BOGUS")
-            .starts_with("OM JENCORE: Usage: JENCORE [ON/OFF|"));
+            .starts_with("OM OXICORE: Usage: JC [ON/OFF|"));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ID"),
-            "OM JENCORE: identity not loaded yet (advertise once or run JENCORE ON)"
+            "OM OXICORE: identity not loaded yet (advertise once or run JC ON)"
         );
     }
     #[test]
@@ -1452,110 +1453,110 @@ mod tests {
         let mut run = |line: &str| run(&mut context, &JENCORE, line);
         assert_eq!(
             run("/nexus-local JC DISCOVER"),
-            "OM JENCORE: OFF (use JENCORE ON first)"
+            "OM OXICORE: OFF (use JC ON first)"
         );
         run("/nexus-local JC ON");
         assert_eq!(
             run("/nexus-local JC DISCOVER"),
-            "OM JENCORE: discover sent (tag=12345678); replies in JENCORE NEIGHBORS"
+            "OM OXICORE: discover sent (tag=12345678); replies in JC NEIGHBORS"
         );
         assert_eq!(
             run("/nexus-local JC NEIGHBORS"),
-            "OM JENCORE: 0 neighbour(s)"
+            "OM OXICORE: 0 neighbour(s)"
         );
         assert_eq!(
             run("/nexus-local JC BLOCK PING ON"),
-            "OM JENCORE: block PING ON (saved)"
+            "OM OXICORE: block PING ON (saved)"
         );
         assert_eq!(
             run("/nexus-local JC BLOCK"),
-            "OM JENCORE: block trace=0 ping=1 disc=0"
+            "OM OXICORE: block trace=0 ping=1 disc=0"
         );
         assert_eq!(
             run("/nexus-local JC BLOCK NOPE ON"),
-            "OM JENCORE: usage: BLOCK TRACE|PING|DISC ON|OFF"
+            "OM OXICORE: usage: BLOCK TRACE|PING|DISC ON|OFF"
         );
         assert_eq!(
             run("/nexus-local JC ROUTE ON"),
-            "OM JENCORE: set a burner first"
+            "OM OXICORE: set a burner first"
         );
         assert_eq!(
             run("/nexus-local JC BURNER a1:b2:c3"),
-            "OM JENCORE: burner a1b2c3, stamping (saved)"
+            "OM OXICORE: burner a1b2c3, stamping (saved)"
         );
         assert_eq!(
             run("/nexus-local JC BURNER"),
-            "OM JENCORE: 1 burner(s): a1b2c3"
+            "OM OXICORE: 1 burner(s): a1b2c3"
         );
-        assert_eq!(run("/nexus-local JC ROUTE"), "OM JENCORE: route claim ON");
+        assert_eq!(run("/nexus-local JC ROUTE"), "OM OXICORE: route claim ON");
         assert_eq!(
             run("/nexus-local JC MULTIBURNER 010203 0a0b0c"),
-            "OM JENCORE: 2 aliases, random stamp + claim-any (saved)"
+            "OM OXICORE: 2 aliases, random stamp + claim-any (saved)"
         );
         assert_eq!(
             run("/nexus-local JC MULTIBURNER 0102"),
-            "OM JENCORE: usage: MULTIBURNER <hex6> [<hex6>...]|OFF"
+            "OM OXICORE: usage: MULTIBURNER <hex6> [<hex6>...]|OFF"
         );
         assert!(run("/nexus-local JC").ends_with(" burner=2 route=ON"));
         assert_eq!(
             run("/nexus-local JC MULTIBURNER OFF"),
-            "OM JENCORE: multiburner cleared (saved)"
+            "OM OXICORE: multiburner cleared (saved)"
         );
         assert_eq!(
             run("/nexus-local JC TRACEALERT ON"),
-            "OM JENCORE: trace alert ON (saved)"
+            "OM OXICORE: trace alert ON (saved)"
         );
         assert_eq!(
             run("/nexus-local JC REGION ADD #madrid"),
-            "OM JENCORE: region '#madrid' added"
+            "OM OXICORE: region '#madrid' added"
         );
         assert_eq!(
             run("/nexus-local JC REGION ADD es-west"),
-            "OM JENCORE: region 'es-west' added"
+            "OM OXICORE: region 'es-west' added"
         );
         assert_eq!(
             run("/nexus-local JC REGION HOME es-west"),
-            "OM JENCORE: home region 'es-west'"
+            "OM OXICORE: home region 'es-west'"
         );
         assert_eq!(
             run("/nexus-local JC REGION"),
-            "OM JENCORE: regions=2 home=es-west unscoped=ON | madrid, *es-west"
+            "OM OXICORE: regions=2 home=es-west unscoped=ON | madrid, *es-west"
         );
         assert_eq!(
             run("/nexus-local JC REGION DEL nowhere"),
-            "OM JENCORE: region not found"
+            "OM OXICORE: region not found"
         );
         assert_eq!(
             run("/nexus-local JC REGION OFF"),
-            "OM JENCORE: region scoping OFF"
+            "OM OXICORE: region scoping OFF"
         );
         assert_eq!(
             run("/nexus-local JC REGION"),
-            "OM JENCORE: regions=0 home=none unscoped=ON"
+            "OM OXICORE: regions=0 home=none unscoped=ON"
         );
         assert_eq!(
             run("/nexus-local JC ADVERT INTERVAL 60"),
-            "OM JENCORE: usage: ADVERT INTERVAL <local-min> <flood-min>"
+            "OM OXICORE: usage: ADVERT INTERVAL <local-min> <flood-min>"
         );
         assert_eq!(
             run("/nexus-local JC ADVERT INTERVAL 60 99999"),
-            "OM JENCORE: intervals must be 0..10080 minutes"
+            "OM OXICORE: intervals must be 0..10080 minutes"
         );
         assert_eq!(
             run("/nexus-local JC ADVERT INTERVAL 60 720"),
-            "OM JENCORE: advert local=60min flood=720min"
+            "OM OXICORE: advert local=60min flood=720min"
         );
         assert_eq!(
             run("/nexus-local JC ADVERT INTERVAL"),
-            "OM JENCORE: advert local=60min flood=720min (0=off)"
+            "OM OXICORE: advert local=60min flood=720min (0=off)"
         );
         assert_eq!(
             run("/nexus-local JC ADVERT LOCAL"),
-            "OM JENCORE: local ADVERT queued"
+            "OM OXICORE: local ADVERT queued"
         );
         assert_eq!(
             run("/nexus-local JC ADVERT"),
-            "OM JENCORE: flood ADVERT queued"
+            "OM OXICORE: flood ADVERT queued"
         );
     }
 
@@ -1567,7 +1568,7 @@ mod tests {
         context.jencore_admin = Some(Default::default());
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ADMIN"),
-            "OM JENCORE: remote admin: ADMIN OFF (password none) | GUEST OFF (password none: open) | READONLY (password none) | 2 client(s)"
+            "OM OXICORE: remote admin: ADMIN OFF (password none) | GUEST OFF (password none: open) | READONLY (password none) | 2 client(s)"
         );
         // No admin logins without a password.
         assert!(run(&mut context, &JENCORE, "/nexus JC ADMIN ON").contains("set a password first"));
@@ -1580,16 +1581,16 @@ mod tests {
         let reply = run(&mut context, &JENCORE, "/nexus JC ADMIN PW secreto");
         assert_eq!(
             reply,
-            "OM JENCORE: remote ADMIN password set (saved); ADMIN is OFF"
+            "OM OXICORE: remote ADMIN password set (saved); ADMIN is OFF"
         );
         assert!(!reply.contains("secreto"));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ADMIN ON"),
-            "OM JENCORE: remote ADMIN ON (saved)"
+            "OM OXICORE: remote ADMIN ON (saved)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC GUEST ON"),
-            "OM JENCORE: remote GUEST ON (saved)"
+            "OM OXICORE: remote GUEST ON (saved)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus JC guest pw hola").contains("GUEST is ON"));
         let access = context.jencore_admin.clone().unwrap();
@@ -1598,7 +1599,7 @@ mod tests {
         assert_eq!(access.guest_password.as_str(), "hola");
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC GUEST"),
-            "OM JENCORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | READONLY (password none) | 2 client(s)"
+            "OM OXICORE: remote admin: ADMIN ON (password set) | GUEST ON (password set) | READONLY (password none) | 2 client(s)"
         );
         // Read-only: on while it has a password, and never another's.
         for taken in ["secreto", "hola"] {
@@ -1630,7 +1631,7 @@ mod tests {
         context.jencore_room = Some(Default::default());
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM"),
-            "OM JENCORE: room OFF | no key yet | password none | admin password none | open no | 0 member(s) | 0 post(s)"
+            "OM OXICORE: room OFF | no key yet | password none | admin password none | open no | 0 member(s) | 0 post(s)"
         );
         assert!(
             run(&mut context, &JENCORE, "/nexus JC ROOM ON").contains("set a room password first")
@@ -1642,43 +1643,43 @@ mod tests {
         let reply = run(&mut context, &JENCORE, "/nexus JC ROOM PW hola");
         assert_eq!(
             reply,
-            "OM JENCORE: room password set (saved); the room is OFF"
+            "OM OXICORE: room password set (saved); the room is OFF"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM ON"),
-            "OM JENCORE: room ON (saved)"
+            "OM OXICORE: room ON (saved)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC room admin pw secreto"),
-            "OM JENCORE: room admin password set (saved); the room is ON"
+            "OM OXICORE: room admin password set (saved); the room is ON"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM NAME Sala de Jenny"),
-            "OM JENCORE: room name \"Sala de Jenny\" (saved)"
+            "OM OXICORE: room name \"Sala de Jenny\" (saved)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus JC ROOM NAME").contains("1 to 31"));
         let status = run(&mut context, &JENCORE, "/nexus JC ROOM");
         assert_eq!(
             status,
-            "OM JENCORE: room ON | name \"Sala de Jenny\" | key 01020304 | password set | admin password set | open no | 0 member(s) | 0 post(s)"
+            "OM OXICORE: room ON | name \"Sala de Jenny\" | key 01020304 | password set | admin password set | open no | 0 member(s) | 0 post(s)"
         );
         assert!(!status.contains("hola") && !status.contains("secreto"));
         // Without its password a room that is not open goes off.
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM PW"),
-            "OM JENCORE: room password cleared (saved); the room is OFF"
+            "OM OXICORE: room password cleared (saved); the room is OFF"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM OPEN ON"),
-            "OM JENCORE: room open yes (saved); the room is OFF"
+            "OM OXICORE: room open yes (saved); the room is OFF"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM ON"),
-            "OM JENCORE: room ON (saved)"
+            "OM OXICORE: room ON (saved)"
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM OPEN OFF"),
-            "OM JENCORE: room open no (saved); the room is OFF"
+            "OM OXICORE: room open no (saved); the room is OFF"
         );
         let settings = context.jencore_room.clone().unwrap().settings;
         assert!(!settings.on && !settings.open && settings.password.is_empty());
@@ -1686,25 +1687,25 @@ mod tests {
 
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM POST hola a todos"),
-            "OM JENCORE: the room is off"
+            "OM OXICORE: the room is off"
         );
         run(&mut context, &JENCORE, "/nexus JC ROOM OPEN ON");
         run(&mut context, &JENCORE, "/nexus JC ROOM ON");
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM POST hola a todos"),
-            "OM JENCORE: posted to the room"
+            "OM OXICORE: posted to the room"
         );
         assert_eq!(context.jencore_room.clone().unwrap().posts, 1);
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM ADVERT LOCAL"),
-            "OM JENCORE: room local ADVERT queued"
+            "OM OXICORE: room local ADVERT queued"
         );
         assert!(
             run(&mut context, &JENCORE, "/nexus JC ROOM ADVERT NOW").contains("usage: ROOM ADVERT")
         );
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus JC ROOM RESET"),
-            "OM JENCORE: room members and posts cleared"
+            "OM OXICORE: room members and posts cleared"
         );
         assert_eq!(context.jencore_room.clone().unwrap().posts, 0);
         assert!(run(&mut context, &JENCORE, "/nexus JC ROOM MAYBE").contains("usage: ROOM ["));
@@ -1722,53 +1723,53 @@ mod tests {
         let mut run = |line: &str| run(&mut context, &JENCORE, line);
         assert_eq!(
             run("/nexus-local JC TRACE 3 aabb"),
-            "OM JENCORE: only 1/2/4-byte trace paths are allowed"
+            "OM OXICORE: only 1/2/4-byte trace paths are allowed"
         );
         assert_eq!(
             run("/nexus-local JC TRACE aabb"),
-            "OM JENCORE: OFF (use JENCORE ON first)"
+            "OM OXICORE: OFF (use JC ON first)"
         );
         run("/nexus-local JC ON");
         assert_eq!(
             run("/nexus-local JC TRACE zz"),
-            "OM JENCORE: usage: TRACE [1|2|4] <path-hashes-hex>"
+            "OM OXICORE: usage: TRACE [1|2|4] <path-hashes-hex>"
         );
         // PATHSIZE 3: the largest size that divides the path.
         assert_eq!(
             run("/nexus-local JC TRACE aabb"),
-            "OM JENCORE: TRACE 2B tag=0badcafe hops=1 queued (60s)"
+            "OM OXICORE: TRACE 2B tag=0badcafe hops=1 queued (60s)"
         );
         assert_eq!(
             run("/nexus-local JC TRACE 2 aabbcc"),
-            "OM JENCORE: path must be a multiple of 2 byte(s)"
+            "OM OXICORE: path must be a multiple of 2 byte(s)"
         );
         assert_eq!(
             run("/nexus-local JC TRACE 1 a1:b2:c3"),
-            "OM JENCORE: TRACE 1B tag=0badcafe hops=3 queued (60s)"
+            "OM OXICORE: TRACE 1B tag=0badcafe hops=3 queued (60s)"
         );
         assert_eq!(
             run("/nexus-local JC PING a1b2c3"),
-            "OM JENCORE: only 1/2/4-byte trace paths are allowed"
+            "OM OXICORE: only 1/2/4-byte trace paths are allowed"
         );
         assert_eq!(
             run("/nexus-local JC PING 2 a1b2c3"),
-            "OM JENCORE: hash must be exactly 2 byte(s)"
+            "OM OXICORE: hash must be exactly 2 byte(s)"
         );
         assert_eq!(
             run("/nexus-local JC PING a1b2c3d4"),
-            "OM JENCORE: PING !a1b2c3d4 4B tag=0badcafe queued (60s)"
+            "OM OXICORE: PING !a1b2c3d4 4B tag=0badcafe queued (60s)"
         );
         assert_eq!(
             run("/nexus-local JC PING Somebody"),
-            "OM JENCORE: usage: PING <hex6|hex8|hex4|name>|NEIGHBOR <n> [1|2|4]"
+            "OM OXICORE: usage: PING <hex6|hex8|hex4|name>|NEIGHBOR <n> [1|2|4]"
         );
         assert_eq!(
             run("/nexus-local JC PING NEIGHBOR 0"),
-            "OM JENCORE: no neighbour 0 (run DISCOVER first)"
+            "OM OXICORE: no neighbour 0 (run DISCOVER first)"
         );
         assert_eq!(
             run("/nexus-local JC PING NEIGHBOR 0 3"),
-            "OM JENCORE: only 1/2/4-byte trace paths are allowed"
+            "OM OXICORE: only 1/2/4-byte trace paths are allowed"
         );
     }
 
@@ -1778,39 +1779,39 @@ mod tests {
         let mut run = |line: &str| run(&mut context, &JENCORE, line);
         assert_eq!(
             run("/nexus-local JC CHANNELS"),
-            "OM JENCORE: added 3 channel(s) (JC:Public, JC:#test, JC:#bot); saved"
+            "OM OXICORE: added 3 channel(s) (JC:Public, JC:#test, JC:#bot); saved"
         );
         assert_eq!(
             run("/nexus-local JC CHANNELS"),
-            "OM JENCORE: JC channels already present (or no free slot)"
+            "OM OXICORE: JC channels already present (or no free slot)"
         );
         assert_eq!(
             run("/nexus-local JC CHANNELS ADD #madrid"),
-            "OM JENCORE: added channel 5 'JC:#madrid'; saved"
+            "OM OXICORE: added channel 5 'JC:#madrid'; saved"
         );
         assert_eq!(
             run("/nexus-local JC CHANNELS ADD MC:#madrid"),
-            "OM JENCORE: channel 'JC:#madrid' already present"
+            "OM OXICORE: channel 'JC:#madrid' already present"
         );
         assert_eq!(
             run("/nexus-local JC CHANNELS ADD averylongname"),
-            "OM JENCORE: name too long (max 11 chars incl. JC:)"
+            "OM OXICORE: name too long (max 11 chars incl. JC:)"
         );
         assert_eq!(
             run("/nexus-local JC CHANNELS ADD x notbase64!"),
-            "OM JENCORE: PSK must be base64 for 16 or 32 bytes"
+            "OM OXICORE: PSK must be base64 for 16 or 32 bytes"
         );
         assert_eq!(
             run("/nexus-local JC CHANNELS ADD x AAAAAAAAAAAAAAAAAAAAAA=="),
-            "OM JENCORE: added channel 6 'JC:x'; saved"
+            "OM OXICORE: added channel 6 'JC:x'; saved"
         );
         assert_eq!(
             run("/nexus-local JC CHANNELS FOO"),
-            "OM JENCORE: usage: CHANNELS [ADD <name> [base64-psk]]"
+            "OM OXICORE: usage: CHANNELS [ADD <name> [base64-psk]]"
         );
         assert_eq!(
             run("/nexus-local JC CONTACTS"),
-            "OM JENCORE: paging contacts..."
+            "OM OXICORE: paging contacts..."
         );
     }
 }

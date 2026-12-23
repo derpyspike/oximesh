@@ -70,8 +70,8 @@ before.
 `JC` takes the same prefixes as every Nexus command (`/nexus-local` on
 your own node, `/nexus` and the targeted forms over the mesh; see
 [`quick-start.md`](quick-start.md)). `HELP JC` lists the subcommands.
-The names `JC`, `JENCORE`, `JEN_CORE`, `MESHCORE` and `MCORE` are the same
-command, and subcommands are not case sensitive.
+The names `JC`, `OC`, `JENCORE`, `JEN_CORE`, `MESHCORE` and `MCORE` are the
+same command, and subcommands are not case sensitive.
 
 ## One radio, three protocols
 
@@ -231,6 +231,7 @@ Images without these features answer that they are not built in.
 
 ## Differences from C++ Nexus
 
+- Replies start with `OM OXICORE:`, where C++ has `JT JENCORE:`.
 - `JC BLOCK TRACE ON` answers `block TRACE ON (saved)` (C++ echoes the
   value twice), and `JC CONTACTS` puts one contact per line.
 - Regions as upstream MeshCore: with no regions, scoped floods are not

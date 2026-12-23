@@ -126,7 +126,7 @@ const SUBSYSTEMS: [(&str, u8, &str); 6] = [
     ("WARMFREEZE", WARM, "Warm"),
     ("DEVICEFREEZE", DEVICE, "Device"),
     ("CONFIGFREEZE", CONFIG, "Config"),
-    ("MC", MC, "JenCore"),
+    ("MC", MC, "OxiCore"),
     ("HS", HS, "HopScale"),
 ];
 
@@ -157,7 +157,7 @@ fn freeze(
         writeln!(out, "  Warm:    {}", state(WARM))?;
         writeln!(out, "  Device:  {}", state(DEVICE))?;
         writeln!(out, "  Config:  {}", state(CONFIG))?;
-        writeln!(out, "  JenCore: {}", state(MC))?;
+        writeln!(out, "  OxiCore: {}", state(MC))?;
         writeln!(out, "  HopScale: {}", state(HS))?;
         write!(out, "(DBFLUSH bypasses all four)")?;
     } else if sub.eq_ignore_ascii_case("ON") || sub.eq_ignore_ascii_case("DISK") {
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(context.freeze, 0x3F);
         assert_eq!(
             run(FREEZE, "/nexus-local FREEZE", &mut context),
-            "OM FREEZE:\n  NodeDB:  frozen\n  Warm:    frozen\n  Device:  frozen\n  Config:  frozen\n  JenCore: frozen\n  HopScale: frozen\n(DBFLUSH bypasses all four)"
+            "OM FREEZE:\n  NodeDB:  frozen\n  Warm:    frozen\n  Device:  frozen\n  Config:  frozen\n  OxiCore: frozen\n  HopScale: frozen\n(DBFLUSH bypasses all four)"
         );
         run(FREEZE, "/nexus-local FREEZE OFF", &mut context);
         assert_eq!(context.freeze, 0);
@@ -331,7 +331,7 @@ mod tests {
         // OxiMesh's own: JenCore (MC) and HopScaling (HS).
         assert_eq!(
             run(FREEZE, "/nexus-local FREEZE MC ON", &mut context),
-            "OM: JenCore freeze ON. (Persist via /nexus SAVE.)"
+            "OM: OxiCore freeze ON. (Persist via /nexus SAVE.)"
         );
         assert_eq!(
             run(FREEZE, "/nexus-local FREEZE hs on", &mut context),

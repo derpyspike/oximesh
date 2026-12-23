@@ -381,10 +381,10 @@ fn identity_ready() -> bool {
 }
 
 /// C++ `sendJenCoreAdvertNow` / the scheduled ADVERT: signed with our
-/// identity, named after the policy or the owner (`JenCore-xxxx` without
+/// identity, named after the policy or the owner (`OxiCore-xxxx` without
 /// either). False without an identity, a valid time or queue room.
 /// The name our ADVERTs carry: the policy's, else the owner's long name,
-/// else `JenCore-xxxx`.
+/// else `OxiCore-xxxx`.
 pub fn advert_name() -> heapless::String<40> {
     let owner = state::our_user();
     let policy = policy();
@@ -393,7 +393,7 @@ pub fn advert_name() -> heapless::String<40> {
     if name.is_empty() {
         let _ = core::fmt::Write::write_fmt(
             &mut out,
-            format_args!("JenCore-{:04x}", state::our_num() & 0xFFFF),
+            format_args!("OxiCore-{:04x}", state::our_num() & 0xFFFF),
         );
     } else {
         let mut len = name.len().min(out.capacity());

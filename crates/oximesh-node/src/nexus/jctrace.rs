@@ -134,7 +134,7 @@ pub fn start(ping: bool, hashes: &[u8], hash_size: u8, hops: u8) -> Option<u32> 
     };
     critical_section::with(|cs| TRACE.borrow(cs).borrow_mut().set(trace));
     state::log(format_args!(
-        "nexus: JenCore {} queued tag={tag:08x} size={hash_size} hops={hops}",
+        "nexus: OxiCore {} queued tag={tag:08x} size={hash_size} hops={hops}",
         if ping { "PING" } else { "TRACE" }
     ));
     Some(tag)

@@ -1134,7 +1134,7 @@ pub async fn storage_task(mut storage: Storage) {
             }
             SaveRequest::JenCoreContacts => {
                 if !oximesh_node::jc_companion::save(&mut storage.files()) {
-                    logln!("storage: JenCore contacts save failed");
+                    logln!("storage: OxiCore contacts save failed");
                 }
                 Ok(())
             }

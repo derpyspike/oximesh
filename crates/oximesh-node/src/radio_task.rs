@@ -2387,7 +2387,7 @@ pub async fn power_task() {
                 logln!("power: saving HopScaling first");
             }
             if crate::jc_companion::flush_if_dirty() {
-                logln!("power: saving JenCore contacts first");
+                logln!("power: saving OxiCore contacts first");
             }
             #[cfg(feature = "oxicore-room-server")]
             if crate::jc_room::flush_if_dirty() {
