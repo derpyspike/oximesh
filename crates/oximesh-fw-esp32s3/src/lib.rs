@@ -44,7 +44,10 @@ pub mod gps_task;
 pub mod heap;
 #[cfg(feature = "firmware")]
 pub mod ota;
-#[cfg(all(feature = "firmware", oximesh_pin = "radio_reset_pca9535-p13"))]
+#[cfg(any(
+    test,
+    all(feature = "firmware", oximesh_pin = "radio_reset_pca9535-p13")
+))]
 pub mod pca9535;
 #[cfg(feature = "firmware")]
 pub mod phone_task;

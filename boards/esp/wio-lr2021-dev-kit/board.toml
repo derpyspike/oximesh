@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Seeed Wio-LR2021 Dev Kit: the ESP32-S3R8 (8 MB octal PSRAM, 16 MB QIO
 # flash, native USB) with Seeed's Wio-LR2021 module: an LR2021 with a 32 MHz
-# TCXO and its RF switch inside the module, so no DIO lines reach the MCU.
+# TCXO and its RF switch inside the module. DIO8 reaches the MCU as the IRQ.
 #
 # Pins come from Seeed's Zephyr board definition (boards/seeed/
 # wio_lr2021_dev_kit, commit 6535dc58) and its wiki, cross-checked on
@@ -36,8 +36,8 @@ display = "sh1106"
 display_detect = true
 # No GPS on the kit.
 gps = false
-# USER on GPIO46: 10k pull-up, pressed = low, and a strapping pin (holding
-# it while resetting enters download mode).
+# USER on GPIO46: 10k pull-up, pressed = low, and a strapping pin. For manual
+# download mode, hold both USER (GPIO46) and BOOT (GPIO0) while releasing RESET.
 button_active_high = false
 # Octal (OPI) PSRAM. The node table lives there: 200 nodes, as C++ on an
 # 8 MB ESP32-S3.

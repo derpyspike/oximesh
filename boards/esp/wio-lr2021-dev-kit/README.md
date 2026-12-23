@@ -27,10 +27,11 @@ cross-checked on hardware in GATE0's LR2021-LoRa board baseline
 | Camera/audio rails | expander P01/P02, driven off |
 
 The radio and OLED resets and the OLED rail sit behind the expander, whose
-lines all come up as inputs at power-on: `pca9535.rs` brings them up before
-the I2C scan (the OLED rail on with its reset released, the camera and audio
-rails off, the radio held in reset), and the radio driver's `InterfaceVariant`
-toggles the radio reset over the shared I2C bus instead of through a GPIO.
+lines all come up as inputs at power-on. Before the I2C scan, the firmware
+asserts radio reset, holds the OLED in reset while its rail starts up, then
+releases the OLED reset. It leaves the camera and audio rails off. Each radio
+reset pulse configures P13 as an output again, so a transient I2C failure
+during boot can be recovered when the radio starts.
 
 ## Quirks
 
@@ -38,8 +39,9 @@ toggles the radio reset over the shared I2C bus instead of through a GPIO.
   DIO8 (the IRQ), so the manifest passes an empty RF-switch table.
 - The panel is a CH1116 driven as the SH1106 the Wio L1 has (page
   addressing, the two-column RAM offset), as Seeed's Zephyr does.
-- GPIO45 and GPIO46 are strapping pins; holding USER while releasing RESET
-  puts the chip in download mode.
+- GPIO45 and GPIO46 are strapping pins. To enter download mode manually, hold
+  BOOT (GPIO0) and USER (GPIO46), press and release RESET, then release BOOT
+  and USER. [Seeed's strapping pin table](https://wiki.seeedstudio.com/wio_lr2021_dev_kit_getting_started/#strapping-pins)
 
 ## Status
 

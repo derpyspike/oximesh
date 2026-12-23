@@ -237,3 +237,6 @@ workspace = true
 
 [build-dependencies]
 toml.workspace = true
+
+[dev-dependencies]
+embedded-hal = "1"
