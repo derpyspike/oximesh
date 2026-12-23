@@ -207,7 +207,7 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
   |---|---|---|
   | `OFF` | the node's CR, with the long interleaver (4/7 has none) | as before |
   | 5, 6, 7, 8 | 4/5, 4/6, 4/7, 4/8, normal interleaver | every LoRa chip |
-  | 9, 10, 12 | 4/5, 4/6, 4/8, long interleaver (there is no long 4/7, so no 11) | not every chip: older ones may not |
+  | 9, 10, 12 | 4/5, 4/6, 4/8, long interleaver (there is no long 4/7, so no 11) | LR2021 and SX1262 (tested); older chips may not |
   | 13, 14 | convolutional 4/6 and 4/8 (`CONVOLUTIONAL` calls them CR8 and CR9) | **LR2021 only** |
 
   > **Warning:** CR 13 and 14 are LR2021 only. Every node with another radio

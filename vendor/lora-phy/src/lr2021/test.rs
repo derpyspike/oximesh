@@ -782,6 +782,12 @@ fn rx_payload_and_status() {
         .respond(&[0x06, 0x00, 0x01, 0x10, 0xF8, 0xC8, 0x00, 0x02, 0x00, 0x13, 0x88]);
     run(r.get_rx_packet_status()).unwrap();
     assert!(r.rx_no_crc());
+
+    // A side detector's frame: the chip reads 15, which is no coding rate.
+    r.spi
+        .respond(&[0x06, 0x00, 0x1F, 0x10, 0xF8, 0xC8, 0x00, 0x08, 0x00, 0x13, 0x88]);
+    run(r.get_rx_packet_status()).unwrap();
+    assert_eq!(run(r.get_rx_coding_rate()), Ok(None));
 }
 
 #[test]

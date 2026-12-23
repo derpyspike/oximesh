@@ -1204,8 +1204,9 @@ where
     async fn get_rx_coding_rate(&mut self) -> Result<Option<u8>, RadioError> {
         // Header CR from GetLoraPacketStatus (LR2021_cmds_lora.cpp:83): 1..=4
         // for 4/5..4/8, 5..=9 for the long-interleaver rates; read with the
-        // packet status
-        Ok(self.lora().then_some(self.rx_coding_rate))
+        // packet status. A frame from a side detector reads 15: unknown
+        // (seen 2026-12-23 at every rate).
+        Ok((self.lora() && matches!(self.rx_coding_rate, 1..=9)).then_some(self.rx_coding_rate))
     }
 
     async fn get_frequency_error(&mut self, _bandwidth_hz: u32) -> Result<Option<i32>, RadioError> {
