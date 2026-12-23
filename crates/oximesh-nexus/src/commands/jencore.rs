@@ -61,7 +61,8 @@ fn run(
         return Ok(());
     };
     let owner = context.system().long_name;
-    let mut config = jencore::config(&oximesh_store::nexus_vault::NexusVault::default());
+    // Always overwritten; a default vault here took 2.7 KB of stack.
+    let mut config = oximesh_meshcore::repeater::Config::default();
     context.with_vault(&mut |vault| config = jencore::config(vault));
     let policy = view.policy;
     let is = |name: &str| sub.eq_ignore_ascii_case(name);

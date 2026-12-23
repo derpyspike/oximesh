@@ -640,40 +640,50 @@ impl Storage {
                 add(&mut missing, part);
             }
         }
-        let (config, config_invalid) = load_or_default(
+        let mut config = Default::default();
+        let config_invalid = load_or_default(
             &mut fs,
             paths::CONFIG,
             prefs::decode_config,
             || defaults::default_config(crate::board::HAS_SCREEN),
             &mut created_defaults,
+            &mut config,
         )?;
-        let (channels, channels_invalid) = load_or_default(
+        let mut channels = Default::default();
+        let channels_invalid = load_or_default(
             &mut fs,
             paths::CHANNELS,
             prefs::decode_channels,
             defaults::default_channels,
             &mut created_defaults,
+            &mut channels,
         )?;
-        let (device_state, device_invalid) = load_or_default(
+        let mut device_state = Default::default();
+        let device_invalid = load_or_default(
             &mut fs,
             paths::DEVICE_STATE,
             prefs::decode_device_state,
             || defaults::default_device_state(hw_model, state::DEFAULT_NODE_NUM),
             &mut created_defaults,
+            &mut device_state,
         )?;
-        let (module_config, _) = load_or_default(
+        let mut module_config = Default::default();
+        load_or_default(
             &mut fs,
             paths::MODULE_CONFIG,
             prefs::decode_module_config,
             defaults::default_module_config,
             &mut created_defaults,
+            &mut module_config,
         )?;
-        let (ui_config, _) = load_or_default(
+        let mut ui_config = Default::default();
+        load_or_default(
             &mut fs,
             paths::UI_CONFIG,
             prefs::decode_ui_config,
             defaults::default_ui_config,
             &mut created_defaults,
+            &mut ui_config,
         )?;
 
         let (canned_messages, ringtone) = admin_state::load(
@@ -1011,6 +1021,8 @@ impl Storage {
     }
 }
 
+/// Whether the stored file was unusable. The value goes straight into `out`:
+/// returned by value, its copies were under the write at the first boot.
 #[inline(never)]
 fn load_or_default<M, D, F>(
     fs: &mut FilesystemMut<DynDevice<'static>>,
@@ -1018,7 +1030,8 @@ fn load_or_default<M, D, F>(
     decode: D,
     default: F,
     created_defaults: &mut bool,
-) -> Result<(M, bool), StorageError>
+    out: &mut M,
+) -> Result<bool, StorageError>
 where
     M: Default + oximesh_proto::Codec,
     D: Fn(&[u8], &mut M) -> Result<(), prefs::PrefsDecodeError>,
@@ -1026,25 +1039,27 @@ where
 {
     match fs.read_file(path) {
         Ok(bytes) => {
-            let mut value = M::default();
-            match decode(&bytes, &mut value) {
-                Ok(()) => Ok((value, false)),
+            *out = M::default();
+            match decode(&bytes, out) {
+                Ok(()) => Ok(false),
                 Err(error) => {
                     logln!("storage: {path} is corrupt ({error:?}), using the backup or defaults");
-                    Ok((default(), true))
+                    *out = default();
+                    Ok(true)
                 }
             }
         }
         Err(LfsError::NotFound) => {
-            let value = default();
-            oximesh_store::lfs::write_message(fs, path, &value)?;
+            *out = default();
+            oximesh_store::lfs::write_message(fs, path, out)?;
             *created_defaults = true;
             logln!("storage: created default {path}");
-            Ok((value, false))
+            Ok(false)
         }
         Err(error) => {
             logln!("storage: cannot read {path} ({error:?}), using defaults");
-            Ok((default(), true))
+            *out = default();
+            Ok(true)
         }
     }
 }

@@ -59,20 +59,19 @@ fn rssi(
     } else {
         writeln!(out)?;
         write!(out, "Relay:")?;
-        let mut names = 0;
-        for node in context.nodes() {
+        let mut names = heapless::Vec::<heapless::String<8>, 5>::new();
+        context.visit_nodes(&mut |node| {
             if (node.num & 0xff) as u8 == rx.relay_node && !node.short_name.is_empty() {
-                if names > 0 {
-                    write!(out, ",")?;
-                }
-                write!(out, "{}", node.short_name)?;
-                names += 1;
-                if names == 5 {
-                    break;
-                }
+                let _ = names.push(node.short_name.clone());
             }
+        });
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                write!(out, ",")?;
+            }
+            write!(out, "{name}")?;
         }
-        if names > 0 {
+        if !names.is_empty() {
             writeln!(out, " (*{:02x})", rx.relay_node)?;
         } else {
             writeln!(out, "*{:02x}", rx.relay_node)?;

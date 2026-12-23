@@ -68,16 +68,21 @@ BOOT_ONLY = ("fill_empty_slot",)
 # through `&mut dyn NexusContext`. Missing these hid a 20 KB `OXIBACKUP`
 # path that overflowed the V3 + RNode stack (2026-12-08). A pattern that
 # matches nothing is reported: the dispatcher may have been renamed or
-# inlined away.
+# inlined away. The third field: a command only gets the node methods it
+# calls, by their place in the method table (`method_table`); any method when
+# its code does not say. Without it every command seemed to reach every
+# method (`RSSI` -> `set_role`), chains that cannot run (2026-12-23).
 INDIRECT = (
     (
         r"^oximesh_node::nexus::(run_cli|handle_phone_packet|paging::tick)$"
         r"|^oximesh_node::radio_task::run_mesh_invocation$",
         r"^oximesh_nexus::commands::",
+        False,
     ),
     (
         r"^oximesh_nexus::commands::",
         r" as oximesh_nexus::context::NexusContext>::",
+        True,
     ),
 )
 
@@ -148,14 +153,60 @@ def symbol_addresses(elf, nm):
     return addresses
 
 
-def add_indirect(calls):
-    for callers, callees in INDIRECT:
+def method_table(data, starts, thumb):
+    """The vtable of the one `NexusContext` implementation: byte offset ->
+    function. Found as the longest run of function pointers with its methods
+    in it; the 3 words before the first are drop, size and align."""
+    method = re.compile(INDIRECT[1][1])
+    best = {}
+    for _n, typ, addr, off, size in sections(data):
+        if typ != 1 or not addr:
+            continue
+        run, hits = [], 0
+        words = struct.unpack_from(f"<{size // 4}I", data, off)
+        for word in (*words, 0):
+            fn = starts.get(word & ~1 if thumb and word & 1 else word)
+            if fn is not None:
+                run.append(fn)
+                hits += bool(method.search(fn))
+                continue
+            if hits > 20 and len(run) > len(best):
+                best = {12 + 4 * n: f for n, f in enumerate(run)}
+            run, hits = [], 0
+    return best
+
+
+def method_offsets(fn, calls, indirect):
+    """The table offsets `fn`, or a piece the outliner moved out of it, calls
+    through; None in the set: a call whose origin is not known."""
+    seen, todo, offsets = set(), [fn], set()
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        offsets |= indirect.get(f, set())
+        todo += [c for c in calls.get(f, ()) if "OUTLINED_FUNCTION" in c]
+    return offsets
+
+
+def add_indirect(calls, indirect, table):
+    if not table:
+        print("warning: no NexusContext method table; every command may call every method")
+    for callers, callees, by_table in INDIRECT:
         froms = [f for f in calls if re.search(callers, f)]
         tos = {f for f in calls if re.search(callees, f)}
         if not froms or not tos:
             print(f"warning: indirect calls {callers!r} -> {callees!r} match nothing")
+        added = {}
         for f in froms:
-            calls[f] |= tos - {f}
+            offsets = method_offsets(f, calls, indirect) if by_table and table else {None}
+            if None in offsets:
+                added[f] = (tos | set(table.values()) if by_table else tos) - {f}
+            else:
+                added[f] = {table[o] for o in offsets if o in table} - {f}
+        for f, more in added.items():
+            calls[f] |= more
 
 
 def drop_boot_only(calls):
@@ -210,6 +261,10 @@ def load_xtensa(elf, data, objdump, nm):
     read32 = reader(data)
 
     frames, targets, starts, fn, regs, end = {}, {}, {}, None, {}, None
+    # loads: register -> the offset it was loaded from. indirect: function ->
+    # those offsets of its calls through a register (None: not known).
+    # slots: (function, stack slot) -> the same, for what is stored there.
+    loads, indirect, slots = {}, {}, {}
     dis = subprocess.run(
         [objdump, "-d", "-C", elf], capture_output=True, text=True, check=True
     ).stdout
@@ -222,7 +277,7 @@ def load_xtensa(elf, data, objdump, nm):
             end = ends.get(start)
             frames[fn] = 0
             targets[fn] = set()
-            regs = {}
+            regs, loads = {}, {}
             continue
         if fn is None:
             continue
@@ -237,25 +292,52 @@ def load_xtensa(elf, data, objdump, nm):
         m = re.search(r"\tl32r\t(a\d+), ([0-9a-f]+)", line)
         if m:
             regs[m.group(1)] = int(m.group(2), 16)
+            loads.pop(m.group(1), None)
+            continue
+        m = re.search(r"\tl32i(?:\.n)?\t(a\d+), (a\d+), (\d+)", line)
+        if m:
+            regs.pop(m.group(1), None)
+            offset = int(m.group(3))
+            loads[m.group(1)] = (fn, offset) if m.group(2) == "a1" else offset
+            continue
+        m = re.search(r"\ts32i(?:\.n)?\t(a\d+), a1, (\d+)", line)
+        if m:
+            slots.setdefault((fn, int(m.group(2))), set()).add(loads.get(m.group(1)))
+            continue
+        m = re.search(r"\tmov(?:\.n)?\t(a\d+), (a\d+)", line)
+        if m:
+            regs.pop(m.group(1), None)
+            loads[m.group(1)] = loads.get(m.group(2))
             continue
         m = re.search(r"\tcallx(0|4|8|12)\t(a\d+)", line)
         if m:
             if m.group(2) in regs:
                 targets[fn].add(read32(regs[m.group(2)]))
+            else:
+                indirect.setdefault(fn, set()).add(loads.get(m.group(2)))
             forget_call(regs, int(m.group(1)))
+            forget_call(loads, int(m.group(1)))
             continue
         m = re.search(r"\tcall(0|4|8|12)\t([0-9a-f]+) ", line)
         if m:
             targets[fn].add(int(m.group(2), 16))
             forget_call(regs, int(m.group(1)))
+            forget_call(loads, int(m.group(1)))
             continue
         # Review H-26.3c: any other write to a register ends what an l32r
         # put there (a callx through it would read the wrong literal).
         m = re.search(r"\t([a-z][a-z0-9.]*)\t(a\d+)\b", line)
         if m and not XTENSA_READS_FIRST.match(m.group(1)):
             regs.pop(m.group(2), None)
+            loads.pop(m.group(2), None)
     calls = {f: {starts[a] for a in t if a in starts} for f, t in targets.items()}
-    return frames, calls, stack
+    for offsets in indirect.values():
+        for slot in [o for o in offsets if isinstance(o, tuple)]:
+            offsets.remove(slot)
+            stored = slots.get(slot, {None})
+            # A slot filled from another slot counts as not known.
+            offsets |= {None if isinstance(o, tuple) else o for o in stored}
+    return frames, calls, stack, indirect, method_table(data, starts, False)
 
 
 def forget_call(regs, window):
@@ -270,9 +352,36 @@ def forget_call(regs, window):
 ARM_READS_FIRST = re.compile(r"^(st|cmp|cmn|tst|teq|b|cb|push|vst|it|msr)")
 
 
+def track_loads(line, loads):
+    """Updates `loads` (register -> offset it was loaded from) for one Thumb-2
+    instruction. Anything else that may write a register forgets it."""
+    m = re.search(r"\tldr(?:\.w)?\t(r\d+|lr), \[(\w+)(?:, #(0x[0-9a-f]+|\d+))?\]\s*(?:@.*)?$", line)
+    if m and m.group(2) not in ("sp", "pc"):
+        loads[m.group(1)] = int(m.group(3) or "0", 0)
+        return
+    m = re.search(r"\t([a-z][a-z0-9.]*)\t(.*)", line)
+    if not m:
+        return
+    op, operands = m.groups()
+    if op == "bl":
+        # An outlined piece shares its caller's registers, whatever the ABI.
+        lost = list(loads) if "OUTLINED" in line else ["r0", "r1", "r2", "r3", "r12", "lr"]
+    elif op.startswith(("ldm", "pop")):
+        lost = list(loads)
+    elif op.startswith("ldrd"):
+        lost = re.findall(r"\w+", operands)[:2]
+    elif ARM_READS_FIRST.match(op):
+        return
+    else:
+        lost = re.findall(r"\w+", operands)[:1]
+    for reg in lost:
+        loads.pop(reg, None)
+
+
 def load_arm(elf, data, objdump, nm):
     read32 = reader(data)
     frames, targets, starts, fn, values = {}, {}, {}, None, {}
+    loads, indirect = {}, {}  # as in load_xtensa
     dis = subprocess.run(
         [objdump, "-d", "--no-show-raw-insn", "-C", elf],
         capture_output=True,
@@ -286,10 +395,11 @@ def load_arm(elf, data, objdump, nm):
             starts[int(m.group(1), 16)] = fn
             frames.setdefault(fn, 0)
             targets.setdefault(fn, set())
-            values = {}
+            values, loads = {}, {}
             continue
         if fn is None:
             continue
+        track_loads(line, loads)
         m = re.search(r"\s(push(?:\.w)?|vpush)\s+\{([^}]*)\}", line)
         if m:
             regs = 0
@@ -331,6 +441,14 @@ def load_arm(elf, data, objdump, nm):
             else:
                 values[m.group(1)] = value
             continue
+        # `blx rN`, or `bx rN` as a tail call (`bx lr` returns).
+        m = re.search(r"\sblx\w*\s+(r\d+|lr)\b|\sbx\w*\s+(r\d+)\b", line)
+        if m:
+            indirect.setdefault(fn, set()).add(loads.get(m.group(1) or m.group(2)))
+            for n in (0, 1, 2, 3, 12):
+                values.pop(f"r{n}", None)
+                loads.pop(f"r{n}", None)
+            continue
         m = re.search(r"\s(?:bl|b|b\.w)\s+0x([0-9a-f]+)", line)
         if m:
             targets[fn].add(int(m.group(1), 16))
@@ -349,21 +467,21 @@ def load_arm(elf, data, objdump, nm):
     addresses = symbol_addresses(elf, nm)
     top, end = addresses.get("_stack_start"), addresses.get("_stack_end")
     if top is None or end is None:
-        return frames, calls, None
+        return frames, calls, None, indirect, {}
     # The MPU guard (oximesh-fw-nrf52 `arm_stack_guard`) takes the lowest
     # MPU_GUARD bytes from the first MPU_GUARD-aligned address on.
     guard = (end + MPU_GUARD - 1) & ~(MPU_GUARD - 1)
-    return frames, calls, top - (guard + MPU_GUARD)
+    return frames, calls, top - (guard + MPU_GUARD), indirect, method_table(data, starts, True)
 
 
 def load(elf, objdump, nm):
     data = open(elf, "rb").read()
     arm = machine(data) == EM_ARM
     if arm:
-        frames, calls, stack = load_arm(elf, data, objdump, nm)
+        frames, calls, stack, indirect, table = load_arm(elf, data, objdump, nm)
     else:
-        frames, calls, stack = load_xtensa(elf, data, objdump, nm)
-    add_indirect(calls)
+        frames, calls, stack, indirect, table = load_xtensa(elf, data, objdump, nm)
+    add_indirect(calls, indirect, table)
     drop_boot_only(calls)
     return frames, calls, stack, arm
 

@@ -1247,15 +1247,6 @@ pub trait NexusContext {
     /// Calls `visit` for every peer node in NodeDB order, excluding ourselves.
     fn visit_nodes(&self, visit: &mut dyn FnMut(&NodeSummary));
 
-    /// The first [`MAX_NODE_VIEW`] peer nodes, excluding ourselves.
-    fn nodes(&self) -> Vec<NodeSummary, MAX_NODE_VIEW> {
-        let mut nodes = Vec::new();
-        self.visit_nodes(&mut |node| {
-            let _ = nodes.push(node.clone());
-        });
-        nodes
-    }
-
     /// Chip facts for `MCUINFO`, when the board crate reported them.
     fn mcu_facts(&self) -> Option<McuFacts> {
         None

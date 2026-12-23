@@ -66,9 +66,9 @@ The three nRF images of every board, each on top of the one before:
 | `-oxicore-rnode-all` | OxiRNode (`persona-rnode`): everything that fits |
 
 The Heltec V3 has no PSRAM, and its stack is the limit (`cargo xtask
-stack`, 2026-12-12 at `1c86a65`): 7,504 B of margin as released, 3,672 B
-with XModem and MeshBeacon, -4,888 B with OxiRNode. So it carries none of
-the three.
+stack`): 4,608 B of margin as released (2026-12-23 at `d0d52bf`; the limit
+is 4,096 B). XModem and MeshBeacon cost about 3.8 KB more and OxiRNode about
+12.4 KB (2026-12-12 at `1c86a65`), so it carries none of the three.
 
 ### Leaving Nexus commands out
 
@@ -103,25 +103,26 @@ release images use them is in each `boards/*/*/board.toml`; the X1's
 
 Any board builds with other features (`./build-oximesh.sh <builder>
 --targets <board> --features <list>`; the list replaces the release set,
-so start from `cargo xtask release-plan`). Flash left at `d4ca05c`
-(2026-12-23; ProMicro TCXO at `b795df7`; app region minus `firmware.bin`,
+so start from `cargo xtask release-plan`). Flash left at `d0d52bf`
+(2026-12-23; app region minus `firmware.bin`,
 built as the release does, generic; a `-spain` image is about 270 B bigger),
 and the stack margin of the biggest image (`cargo xtask stack`: the worst
-call chain it can find, not a measurement on the board):
+call chain it can find, not a measurement on the board; the limit is
+4,096 B, and the smaller images all have 15,268 B or more):
 
 | Board | plain | `-oxicore` | `-oxicore-rnode-all` | its stack margin |
 |---|---|---|---|---|
-| RAK3401 1W | 75.6 KB | 33.2 KB | 24.6 KB | 11,972 B |
-| WisMesh Tag | 72.0 KB | 29.5 KB | 20.9 KB | 11,180 B |
-| T1000-E | 68.6 KB | 26.2 KB | 17.5 KB | 10,924 B |
-| XIAO nRF52840 Kit | 58.0 KB | 14.4 KB | 5.8 KB | 10,932 B |
-| ProMicro SX1262 no-screen | 56.8 KB | 33.2 KB | 24.6 KB | 11,716 B |
-| XIAO nRF52840 NiceRF LR2021 | 41.6 KB | 12.8 KB¹ | 3.6 KB¹ | 5,316 B |
-| ProMicro NiceRF LR2021 | 37.2 KB | 13.5 KB | 4.3 KB | 5,572 B |
-| ProMicro SX1262 | 36.2 KB | 12.7 KB | 4.0 KB | 9,412 B |
-| Wio Tracker L1 | 35.1 KB | 6.4 KB¹ | 1.8 KB¹ ² | 7,836 B |
-| Mesh-Tracker X1 | 30.6 KB | 2.1 KB¹ | 1.5 KB¹ ³ | 3,684 B, under our 4,096 B limit |
-| ProMicro TCXO | 10.2 KB | 1.2 KB¹ | 0.9 KB¹ ² ⁴ | 5,772 B |
+| RAK3401 1W | 76.5 KB | 33.9 KB | 24.8 KB | 14,580 B |
+| WisMesh Tag | 72.4 KB | 30.1 KB | 21.1 KB | 13,788 B |
+| T1000-E | 69.1 KB | 26.9 KB | 17.8 KB | 13,540 B |
+| XIAO nRF52840 Kit | 58.9 KB | 15.3 KB | 6.1 KB | 13,540 B |
+| ProMicro SX1262 no-screen | 57.7 KB | 33.8 KB | 24.7 KB | 14,324 B |
+| XIAO nRF52840 NiceRF LR2021 | 42.3 KB | 13.3 KB¹ | 3.6 KB¹ | 7,924 B |
+| ProMicro NiceRF LR2021 | 38.1 KB | 14.2 KB | 4.6 KB | 8,180 B |
+| ProMicro SX1262 | 37.0 KB | 13.2 KB | 4.0 KB | 12,020 B |
+| Wio Tracker L1 | 35.8 KB | 7.1 KB¹ | 2.0 KB¹ ² | 10,444 B |
+| Mesh-Tracker X1 | 31.4 KB | 2.8 KB¹ | 1.3 KB¹ ³ | 6,292 B |
+| ProMicro TCXO | 11.3 KB | 2.0 KB¹ | 1.3 KB¹ ² ⁴ | 8,380 B |
 
 ¹ without `HELP`; ² without MeshBeacon; ³ without `ZH`, `CHANNELSTATS` and
 `LNA`; ⁴ without `PRESETSCAN` and `PRESETSWEEP`.

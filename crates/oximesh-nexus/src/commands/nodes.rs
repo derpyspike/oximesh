@@ -70,33 +70,43 @@ fn nodes(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     let search = invocation.args.trim();
-    let all = context.nodes();
     let mut matched = 0;
+    let mut known = 0;
+    let mut result = Ok(());
 
     writeln!(out, "OM NODES:")?;
-    for node in all.iter() {
-        if !matches_search(node, search) {
-            continue;
+    // One node at a time: a list of them took 4 KB of stack.
+    context.visit_nodes(&mut |node| {
+        if known == MAX_NODE_VIEW || result.is_err() {
+            return;
         }
-        matched += 1;
-        write!(out, "!{:08x} {:<8} h", node.num, node.short_name)?;
-        match node.hops_away {
-            Some(hops) => write!(out, "{hops}")?,
-            None => write!(out, "-")?,
+        known += 1;
+        if matches_search(node, search) {
+            matched += 1;
+            result = write_node(out, node);
         }
-        write!(
-            out,
-            " snr{:.2} last",
-            crate::fixed::Fixed(snr_db(node.snr_q4))
-        )?;
-        match node.last_heard_epoch {
-            Some(epoch) => write!(out, "{epoch}")?,
-            None => write!(out, "--")?,
-        }
-        writeln!(out)?;
-    }
-    writeln!(out, "{} matched / {} known", matched, all.len())?;
+    });
+    result?;
+    writeln!(out, "{matched} matched / {known} known")?;
     Ok(())
+}
+
+fn write_node(out: &mut Response, node: &NodeSummary) -> core::fmt::Result {
+    write!(out, "!{:08x} {:<8} h", node.num, node.short_name)?;
+    match node.hops_away {
+        Some(hops) => write!(out, "{hops}")?,
+        None => write!(out, "-")?,
+    }
+    write!(
+        out,
+        " snr{:.2} last",
+        crate::fixed::Fixed(snr_db(node.snr_q4))
+    )?;
+    match node.last_heard_epoch {
+        Some(epoch) => write!(out, "{epoch}")?,
+        None => write!(out, "--")?,
+    }
+    writeln!(out)
 }
 
 fn fnode(
@@ -307,11 +317,17 @@ fn neighbors(
 
 fn find_node(context: &dyn NexusContext, target: &str) -> Option<NodeSummary> {
     let wanted_id = parse_node_id(target).ok();
-    context.nodes().into_iter().find(|node| {
-        wanted_id == Some(node.num)
-            || node.short_name.as_str().eq_ignore_ascii_case(target)
-            || node.long_name.as_str().eq_ignore_ascii_case(target)
-    })
+    let mut found = None;
+    context.visit_nodes(&mut |node| {
+        if found.is_none()
+            && (wanted_id == Some(node.num)
+                || node.short_name.as_str().eq_ignore_ascii_case(target)
+                || node.long_name.as_str().eq_ignore_ascii_case(target))
+        {
+            found = Some(node.clone());
+        }
+    });
+    found
 }
 
 fn matches_search(node: &NodeSummary, search: &str) -> bool {

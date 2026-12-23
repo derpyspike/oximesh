@@ -47,8 +47,12 @@ fn run(
 ) -> Result<(), CommandError> {
     let sub = invocation.args.trim_matches(' ');
     let is = |names: &[&str]| names.iter().any(|name| sub.eq_ignore_ascii_case(name));
-    let mut settings = rnode::settings(&oximesh_store::nexus_vault::NexusVault::default());
-    context.with_vault(&mut |vault| settings = rnode::settings(vault));
+    // Not from a default vault: that took 2.7 KB of stack.
+    let mut stored = None;
+    context.with_vault(&mut |vault| stored = Some(rnode::settings(vault)));
+    let Some(settings) = stored else {
+        return Ok(());
+    };
     let store = |context: &mut dyn NexusContext, settings: Settings| {
         context.with_vault(&mut |vault| rnode::set_settings(vault, &settings));
     };
