@@ -199,6 +199,34 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
   accepts only sides; the value (`meshtastic_tx_slot` 0xFE) makes C++ switch
   TIER off when it loads such a vault. A `TXCHANNEL` side still wins for its
   channel.
+- OxiMesh only: `TIER CR <MAIN|1-3|SF5-12> <5-14|OFF>` gives a tier its own
+  coding rate for sending, for every protocol on it (OxiRNode STANDALONE keeps
+  the host's). Receiving needs no setting: the LoRa header carries the rate.
+
+  | CR | On air | Who can receive it |
+  |---|---|---|
+  | `OFF` | the node's CR, with the long interleaver (4/7 has none) | as before |
+  | 5, 6, 7, 8 | 4/5, 4/6, 4/7, 4/8, normal interleaver | every LoRa chip |
+  | 9, 10, 12 | 4/5, 4/6, 4/8, long interleaver (there is no long 4/7, so no 11) | not every chip: older ones may not |
+  | 13, 14 | convolutional 4/6 and 4/8 (`CONVOLUTIONAL` calls them CR8 and CR9) | **LR2021 only** |
+
+  > **Warning:** CR 13 and 14 are LR2021 only. Every node with another radio
+  > (SX1262, SX1276, LR1110, ...) loses all your packets on that tier, relayed
+  > ones included. Use them only where every node that must hear you has an
+  > LR2021.
+
+  A tier's CR wins over `CONVOLUTIONAL`. A higher rate means more air time, out
+  of the same duty cycle: at SF8 / 62.5 kHz, 4/8 takes about 24 to 50 % longer
+  than 4/5. `TIER MADRID` sets CR 8 on its MeshCore tier, as Spain's MeshCore
+  network uses; a table saved before that needs `TIER CR 8 8` (or `TIER MADRID`
+  again) and `SAVE`. The MeshCore app and `get radio` show the nearest of 5 to 8.
+- OxiMesh only: `TIER MCTX <MAIN|1-3|SF5-12|AUTO>` picks the tier MeshCore goes
+  out on, among those that carry it; `AUTO` is the first one, as C++. Choosing
+  an SF in the MeshCore app sets the same. `SAVE` keeps it.
+- Both are stored in bytes C++ reserves in `multi_sf` (each side's `flags`, and
+  the main tier's `reserved` byte: CR in the low 4 bits, MCTX in the high 4).
+  C++ keeps the bytes and ignores them, so it sends with its own CR and tier.
+  Setting a tier again with `MAIN` or `SIDE` clears its CR.
 - The radio side (a preset's main LoRa link, `APPLY`, clearing the side
   detectors, turning the RNode/JenCore bridges on) goes through
   `NexusContext::tier_radio`, a stub until the LR2021 driver exists.

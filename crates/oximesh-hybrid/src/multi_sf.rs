@@ -41,6 +41,12 @@ pub const CHANNELS_LEN: usize = 36;
 /// Per-channel overrides at most.
 pub const MAX_CHANNEL_OVERRIDES: usize = 8;
 
+/// The CR in a tier's CR bits: 5..=10 or 12..=14, `None` for the node's own.
+pub fn tier_cr(bits: u8) -> Option<u8> {
+    let number = bits & 0x0F;
+    matches!(number, 5..=10 | 12..=14).then_some(number)
+}
+
 /// `TierConfig`: one side detector (6 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TierConfig {
@@ -54,7 +60,9 @@ pub struct TierConfig {
     pub protocol: u8,
     /// dBm, or [`DEFAULT_POWER`].
     pub tx_power: i8,
-    /// Reserved.
+    /// `TIER CR` in the low 4 bits (see [`tier_cr`]), 0 for the node's own
+    /// CR. OxiMesh only (Jenny, 2026-12-23): C++ reserves the byte, keeps it
+    /// and does not read it.
     pub flags: u8,
 }
 
@@ -86,7 +94,9 @@ pub struct MultiSfConfig {
     pub side_count: u8,
     /// Side used for Meshtastic TX, [`MAIN_TX_SLOT`] or [`NO_TX_SLOT`].
     pub meshtastic_tx_slot: u8,
-    /// Reserved byte, kept as stored.
+    /// The main tier's `TIER CR` in the low 4 bits, as [`TierConfig::flags`],
+    /// and `TIER MCTX` in the high 4: 0 for AUTO, 1 the main tier, 2..=4 side
+    /// 1..=3. OxiMesh only, as there.
     pub reserved: u8,
     /// Side detectors.
     pub side: [TierConfig; MAX_SIDE],
@@ -94,6 +104,7 @@ pub struct MultiSfConfig {
 
 impl MultiSfConfig {
     /// Reads the vault field.
+    #[inline(never)] // nRF flash
     pub fn decode(bytes: &[u8; CONFIG_LEN]) -> Self {
         let mut side = [TierConfig::default(); MAX_SIDE];
         for (index, tier) in side.iter_mut().enumerate() {
@@ -120,6 +131,7 @@ impl MultiSfConfig {
     }
 
     /// The vault field.
+    #[inline(never)] // nRF flash
     pub fn encode(&self) -> [u8; CONFIG_LEN] {
         let mut bytes = [0; CONFIG_LEN];
         bytes[..7].copy_from_slice(&[
@@ -147,6 +159,60 @@ impl MultiSfConfig {
     /// The active sides.
     pub fn sides(&self) -> &[TierConfig] {
         &self.side[..usize::from(self.side_count).min(MAX_SIDE)]
+    }
+
+    /// The main tier's `TIER CR`, 0 for none.
+    pub fn set_main_cr(&mut self, cr: u8) {
+        self.reserved = (self.reserved & 0xF0) | (cr & 0x0F);
+    }
+
+    /// `TIER CR` of the tier at `sf` (`main_sf`: the main tier's).
+    pub fn cr_at(&self, sf: u8, main_sf: u8) -> Option<u8> {
+        if sf == main_sf {
+            return tier_cr(self.reserved);
+        }
+        self.sides()
+            .iter()
+            .find(|tier| tier.enabled != 0 && tier.sf == sf)
+            .and_then(|tier| tier_cr(tier.flags))
+    }
+
+    /// `TIER MCTX`: the tier MeshCore goes out on, 0 the main one, 1..=3 a
+    /// side. `None` (AUTO) when unset or that tier does not carry MeshCore.
+    pub fn meshcore_tx(&self) -> Option<u8> {
+        let tier = (self.reserved >> 4).checked_sub(1)?;
+        let protocol = match tier.checked_sub(1) {
+            None => self.main_protocol,
+            Some(side) => {
+                let side = self.sides().get(usize::from(side))?;
+                if side.enabled == 0 {
+                    return None;
+                }
+                side.protocol
+            }
+        };
+        carries(protocol, protocol::MESHCORE).then_some(tier)
+    }
+
+    /// Sets `TIER MCTX`: 0 the main tier, 1..=3 a side, `None` AUTO.
+    pub fn set_meshcore_tx(&mut self, tier: Option<u8>) {
+        let bits = tier.map_or(0, |tier| tier + 1);
+        self.reserved = (self.reserved & 0x0F) | (bits << 4);
+    }
+
+    /// The tier `TIER CR` and `TIER MCTX` name: 0 or the main SF for the
+    /// main one, 1..=3 a side, 5..=12 a side's SF. 0 is main, 1..=3 a side.
+    pub fn tier_at(&self, value: i32, main_sf: u8) -> Option<u8> {
+        if value == 0 || value == i32::from(main_sf) {
+            return Some(0);
+        }
+        self.sides()
+            .iter()
+            .zip(1u8..)
+            .find(|(tier, slot)| {
+                tier.enabled != 0 && (i32::from(*slot) == value || i32::from(tier.sf) == value)
+            })
+            .map(|(_, slot)| slot)
     }
 
     /// C++ `TIER TX` / `TXCHANNEL` target: `1..=3` is a side number,
@@ -267,12 +333,21 @@ impl MultiSfConfig {
         self.tx_tier()
     }
 
-    /// `sendRawFrame`'s tier for an RNode or MeshCore frame: the main tier
-    /// when it carries `wanted` (`None` SF: the main SF), else the first
+    /// `sendRawFrame`'s tier for an RNode or MeshCore frame: `TIER MCTX`'s
+    /// for MeshCore when set, else the main tier when it carries `wanted` (`None` SF: the main SF), else the first
     /// side that does; `None` when no tier carries it.
     pub fn raw_tier(&self, wanted: u8) -> Option<(Option<u8>, u8)> {
         if self.enabled == 0 {
             return None;
+        }
+        let chosen = if wanted == protocol::MESHCORE {
+            self.meshcore_tx()
+        } else {
+            None
+        };
+        if let Some(side) = chosen.and_then(|tier| tier.checked_sub(1)) {
+            let tier = self.sides().get(usize::from(side))?;
+            return Some((Some(tier.sf), tier.syncword));
         }
         if carries(self.main_protocol, wanted) {
             return Some((None, self.main_syncword));
@@ -482,7 +557,12 @@ pub const MADRID: Preset = Preset {
         [
             TierConfig::new(6, 0x2B, protocol::MESHTASTIC),
             TierConfig::new(7, 0x2B, protocol::MESHTASTIC),
-            TierConfig::new(8, 0x12, protocol::MESHCORE),
+            // 4/8, as Spain's MeshCore network (Jenny, 2026-12-23); C++
+            // sends the node's own CR.
+            TierConfig {
+                flags: 8,
+                ..TierConfig::new(8, 0x12, protocol::MESHCORE)
+            },
         ],
         3,
     ),
@@ -672,6 +752,38 @@ mod tests {
     }
 
     #[test]
+    fn mctx_and_cr_live_in_the_reserved_bytes() {
+        let mut cfg = MADRID.config;
+        assert_eq!(cfg.cr_at(8, 5), Some(8));
+        assert_eq!(cfg.cr_at(7, 5), None);
+        assert_eq!(cfg.cr_at(5, 5), None);
+        assert_eq!(cfg.meshcore_tx(), None);
+        // MeshCore on the main tier and on SF8: AUTO takes main, as C++.
+        cfg.main_protocol = protocol::DOUBLESHARED;
+        assert_eq!(cfg.raw_tier(protocol::MESHCORE), Some((None, 0x12)));
+        cfg.set_main_cr(14);
+        cfg.set_meshcore_tx(Some(3));
+        let cfg = MultiSfConfig::decode(&cfg.encode());
+        assert_eq!(cfg.cr_at(5, 5), Some(14));
+        assert_eq!(cfg.meshcore_tx(), Some(3));
+        assert_eq!(cfg.raw_tier(protocol::MESHCORE), Some((Some(8), 0x12)));
+        // RNode does not follow it.
+        assert_eq!(cfg.raw_tier(protocol::RNODE), Some((None, 0x12)));
+        // A tier without MeshCore, or bits that mean nothing: AUTO, no CR.
+        let mut odd = cfg;
+        odd.set_meshcore_tx(Some(1));
+        assert_eq!(odd.raw_tier(protocol::MESHCORE), Some((None, 0x12)));
+        odd.reserved = 0xFB;
+        assert_eq!((odd.meshcore_tx(), odd.cr_at(5, 5)), (None, None));
+        assert_eq!(validate(&odd, 5, 62.5), Ok(()));
+        assert_eq!(cfg.tier_at(0, 5), Some(0));
+        assert_eq!(cfg.tier_at(5, 5), Some(0));
+        assert_eq!(cfg.tier_at(3, 5), Some(3));
+        assert_eq!(cfg.tier_at(8, 5), Some(3));
+        assert_eq!(cfg.tier_at(9, 5), None);
+    }
+
+    #[test]
     fn a_tx_channel_override_picks_its_meshtastic_side() {
         let madrid = MADRID.config;
         let mut channels = TierChannels::default();
@@ -723,7 +835,8 @@ mod tests {
                 1, 2, 0x12, 0x7F, 3, 1, 0, //
                 1, 6, 0x2B, 1, 0x7F, 0, //
                 1, 7, 0x2B, 1, 0x7F, 0, //
-                1, 8, 0x12, 3, 0x7F, 0,
+                // CR 8 is ours; C++ leaves the byte 0.
+                1, 8, 0x12, 3, 0x7F, 8,
             ]
         );
         assert_eq!(MultiSfConfig::decode(&bytes), MADRID.config);

@@ -32,7 +32,7 @@ use crate::response::Response;
 const MAX_CHANNELS: u8 = crate::commands::channels::MAX_CHANNELS;
 
 /// The usage of `TIER`, for its replies too.
-const TIER_USAGE: &str = "TIER [STATUS|MADRID|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <MAIN|1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>]";
+const TIER_USAGE: &str = "TIER [STATUS|MADRID|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <MAIN|1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>|CR <MAIN|1-3|SF5-12> <5-14|OFF>|MCTX <MAIN|1-3|SF5-12|AUTO>]";
 
 /// `TIER`.
 pub const TIER: CommandSpec = CommandSpec {
@@ -69,6 +69,7 @@ fn read_channels(vault: &NexusVault) -> TierChannels {
     )
 }
 
+#[inline(never)]
 fn store_config(context: &mut dyn NexusContext, config: &MultiSfConfig) {
     context.with_vault(&mut |vault| vault.set_bytes(fields::MULTI_SF, &config.encode()));
 }
@@ -209,6 +210,8 @@ fn tier_lr2021(
                     config.main_protocol = protocol;
                     config.main_syncword = sync;
                     config.main_tx_power = DEFAULT_POWER;
+                    config.set_main_cr(0);
+                    config.set_meshcore_tx(config.meshcore_tx());
                     if config.meshtastic_tx_slot == 0 && config.side_count == 0 {
                         config.meshtastic_tx_slot = NO_TX_SLOT;
                     }
@@ -276,6 +279,26 @@ fn tier_lr2021(
             &mut channels,
             rest.trim_start_matches(' '),
         )?;
+    } else if let Some(rest) = word_rest(sub, "CR") {
+        if !set_coding_rate(&mut config, rest, main_sf) {
+            write!(
+                out,
+                "OM TIER: CR <MAIN|1-3|SF> <5-8|9|10|12 (long)|13|14 (LR2021 only)|OFF>"
+            )?;
+            return Ok(());
+        }
+        store_config(context, &config);
+        write_status(out, &config, &channels, main_sf, bw_khz)?;
+    } else if let Some(rest) = word_rest(sub, "MCTX") {
+        let rest = rest.trim();
+        let tier = tier_target(&config, rest, main_sf);
+        config.set_meshcore_tx(tier);
+        if config.meshcore_tx().is_none() && !rest.eq_ignore_ascii_case("AUTO") {
+            write!(out, "OM TIER: MCTX needs a MeshCore tier or AUTO")?;
+            return Ok(());
+        }
+        store_config(context, &config);
+        write_status(out, &config, &channels, main_sf, bw_khz)?;
     } else if let Some(arg) = sub
         .get(..3)
         .filter(|head| head.eq_ignore_ascii_case("TX "))
@@ -327,16 +350,23 @@ fn write_status(
 ) -> core::fmt::Result {
     write!(
         out,
-        "OM TIER: {} main=SF{main_sf}/{}:0x{:02X} sides={} tx=",
+        "OM TIER: {} main=SF{main_sf}/{}:0x{:02X}",
         if config.enabled != 0 { "ON" } else { "OFF" },
         protocol_name(config.main_protocol),
         config.main_syncword,
-        config.side_count,
     )?;
+    write_cr(out, config.reserved)?;
+    write!(out, " sides={} tx=", config.side_count)?;
     match config.meshtastic_tx_slot {
         NO_TX_SLOT => write!(out, "0")?,
         MAIN_TX_SLOT => write!(out, "main")?,
         slot => write!(out, "{}", i32::from(slot) + 1)?,
+    }
+    // OxiMesh only, so shown only when set.
+    match config.meshcore_tx() {
+        None => {}
+        Some(0) => write!(out, " mctx=main")?,
+        Some(side) => write!(out, " mctx={side}")?,
     }
     write!(out, " txch={}", channels.len())?;
     // C++ loops over side_count, which a stored table may set above 3.
@@ -349,6 +379,7 @@ fn write_status(
             protocol_name(tier.protocol),
             tier.syncword
         )?;
+        write_cr(out, tier.flags)?;
     }
     if config.enabled != 0 {
         match validate(config, main_sf, bw_khz) {
@@ -357,6 +388,55 @@ fn write_status(
         }
     }
     Ok(())
+}
+
+/// A tier's `TIER CR` in `STATUS`, when it has one.
+fn write_cr(out: &mut Response, bits: u8) -> core::fmt::Result {
+    match multi_sf::tier_cr(bits) {
+        Some(cr) => write!(out, "/CR{cr}"),
+        None => Ok(()),
+    }
+}
+
+/// The tier a `CR` or `MCTX` target names: 0 the main one, 1..=3 a side.
+fn tier_target(config: &MultiSfConfig, target: &str, main_sf: u8) -> Option<u8> {
+    if config.enabled == 0 {
+        return None;
+    }
+    if target.eq_ignore_ascii_case("MAIN") {
+        return Some(0);
+    }
+    config.tier_at(sf_number(target)? as i32, main_sf)
+}
+
+/// `8` or `SF8`.
+fn sf_number(text: &str) -> Option<i64> {
+    let digits = match text.get(..2) {
+        Some(head) if head.eq_ignore_ascii_case("SF") => &text[2..],
+        _ => text,
+    };
+    strtol_whole(digits, 10)
+}
+
+/// `TIER CR <MAIN|1-3|SF5-12> <5-14|OFF>` (OxiMesh only, Jenny,
+/// 2026-12-23): the coding rate everything sent on that tier has. False when
+/// there is no such tier or rate.
+fn set_coding_rate(config: &mut MultiSfConfig, mut rest: &str, main_sf: u8) -> bool {
+    let tier = token(&mut rest, 8).and_then(|target| tier_target(config, target, main_sf));
+    let cr = token(&mut rest, 8).and_then(|cr| {
+        if cr.eq_ignore_ascii_case("OFF") {
+            return Some(0);
+        }
+        multi_sf::tier_cr(strtol_whole(cr, 10).filter(|cr| (5..=14).contains(cr))? as u8)
+    });
+    let (Some(tier), Some(cr)) = (tier, cr) else {
+        return false;
+    };
+    match tier.checked_sub(1) {
+        None => config.set_main_cr(cr),
+        Some(side) => config.side[usize::from(side)].flags = cr,
+    }
+    true
 }
 
 /// `stageTierPreset`.
@@ -407,10 +487,17 @@ fn side(
             return write!(out, "OM TIER: side {slot} is not configured");
         }
         let count = usize::from(config.side_count).min(multi_sf::MAX_SIDE);
+        // MCTX follows its side, or goes back to AUTO with it.
+        let meshcore = match config.meshcore_tx() {
+            Some(side) if i32::from(side) == slot => None,
+            Some(side) if i32::from(side) > slot => Some(side - 1),
+            other => other,
+        };
         config
             .side
             .copy_within(usize::from(index) + 1..count, usize::from(index));
         config.side_count -= 1;
+        config.set_meshcore_tx(meshcore);
         if config.meshtastic_tx_slot == index {
             config.meshtastic_tx_slot = NO_TX_SLOT;
         } else if usize::from(config.meshtastic_tx_slot) < multi_sf::MAX_SIDE
@@ -430,16 +517,10 @@ fn side(
     let protocol_token = token(&mut cursor, 24);
     let sync_token = token(&mut cursor, 16);
     let parsed = match (sf_token, protocol_token, sync_token) {
-        (Some(sf), Some(protocol), Some(sync)) => {
-            let digits = match sf.get(..2) {
-                Some(head) if head.eq_ignore_ascii_case("SF") => &sf[2..],
-                _ => sf,
-            };
-            strtol_whole(digits, 10)
-                .filter(|sf| (5..=12).contains(sf))
-                .zip(parse_protocol(protocol))
-                .map(|(sf, protocol)| (sf as u8, protocol, sync))
-        }
+        (Some(sf), Some(protocol), Some(sync)) => sf_number(sf)
+            .filter(|sf| (5..=12).contains(sf))
+            .zip(parse_protocol(protocol))
+            .map(|(sf, protocol)| (sf as u8, protocol, sync)),
         _ => None,
     };
     let Some((sf, protocol, sync)) = parsed else {
@@ -480,6 +561,7 @@ fn side(
         config.side_count = slot as u8;
     }
     config.enabled = 1;
+    config.set_meshcore_tx(config.meshcore_tx());
     if config.meshtastic_tx_slot == NO_TX_SLOT && multi_sf::carries(protocol, protocol::MESHTASTIC)
     {
         config.meshtastic_tx_slot = index;
@@ -612,7 +694,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local TIER"),
-            "OM TIER: ON main=SF5/RNODE:0x12 sides=3 tx=2 txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF7/MESHTASTIC:0x2B | 3:SF8/MESHCORE:0x12 [OK]"
+            "OM TIER: ON main=SF5/RNODE:0x12 sides=3 tx=2 txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF7/MESHTASTIC:0x2B | 3:SF8/MESHCORE:0x12/CR8 [OK]"
         );
         // The main SF is the live one: on SF6 the table no longer fits.
         context.lora.spread_factor = 6;
@@ -719,7 +801,7 @@ mod tests {
         }
         assert_eq!(
             run(&mut context, "/nexus-local TIER"),
-            "OM TIER: ON main=SF5/TRIPLESHARED:0x1B sides=3 tx=main txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF7/MESHTASTIC:0x2B | 3:SF8/MESHCORE:0x12 [OK]"
+            "OM TIER: ON main=SF5/TRIPLESHARED:0x1B sides=3 tx=main txch=0 | 1:SF6/MESHTASTIC:0x2B | 2:SF7/MESHTASTIC:0x2B | 3:SF8/MESHCORE:0x12/CR8 [OK]"
         );
         let config = read_config(&context.vault);
         assert!(config.main_tx());
@@ -730,6 +812,72 @@ mod tests {
         // A main tier without Meshtastic drops it back to the first side.
         run(&mut context, "/nexus-local TIER MAIN RNODE 0x12");
         assert!(run(&mut context, "/nexus-local TIER").contains(" tx=0 "));
+    }
+
+    #[test]
+    fn cr_sets_each_tiers_coding_rate() {
+        let mut context = lr2021();
+        const USAGE: &str =
+            "OM TIER: CR <MAIN|1-3|SF> <5-8|9|10|12 (long)|13|14 (LR2021 only)|OFF>";
+        assert_eq!(run(&mut context, "/nexus-local TIER CR MAIN 8"), USAGE);
+        run(&mut context, "/nexus-local TIER MADRID");
+        for args in ["MAIN 5", "SF6 9", "7 12"] {
+            run(&mut context, &std::format!("/nexus-local TIER CR {args}"));
+        }
+        // It answers with the new STATUS.
+        assert_eq!(
+            run(&mut context, "/nexus-local TIER CR 3 13"),
+            "OM TIER: ON main=SF5/RNODE:0x12/CR5 sides=3 tx=2 txch=0 | 1:SF6/MESHTASTIC:0x2B/CR9 | 2:SF7/MESHTASTIC:0x2B/CR12 | 3:SF8/MESHCORE:0x12/CR13 [OK]"
+        );
+        for bad in [
+            "", "9 8", "4 8", "x 8", "3", "3 11", "3 4", "3 15", "3 0", "3 21", "3 -3", "3 x",
+        ] {
+            assert_eq!(
+                run(&mut context, &std::format!("/nexus-local TIER CR {bad}")),
+                USAGE,
+                "{bad}"
+            );
+        }
+        assert_eq!(read_config(&context.vault).cr_at(8, 5), Some(13));
+        assert!(
+            run(&mut context, "/nexus-local TIER CR 8 off").ends_with("| 3:SF8/MESHCORE:0x12 [OK]")
+        );
+        assert_eq!(read_config(&context.vault).cr_at(8, 5), None);
+        // A new main tier starts without a CR.
+        run(&mut context, "/nexus-local TIER MAIN RNODE 0x12");
+        assert_eq!(read_config(&context.vault).cr_at(5, 5), None);
+    }
+
+    #[test]
+    fn mctx_picks_the_meshcore_tier_and_follows_it() {
+        let mut context = lr2021();
+        run(&mut context, "/nexus-local TIER MADRID");
+        for bad in ["", "MAIN", "7", "1", "9", "x"] {
+            assert_eq!(
+                run(&mut context, &std::format!("/nexus-local TIER MCTX {bad}")),
+                "OM TIER: MCTX needs a MeshCore tier or AUTO",
+                "{bad}"
+            );
+        }
+        run(&mut context, "/nexus-local TIER MAIN DOUBLESHARED 0x12");
+        assert!(
+            run(&mut context, "/nexus-local TIER MCTX main").contains(" tx=2 mctx=main txch=0 ")
+        );
+        assert!(run(&mut context, "/nexus-local TIER MCTX SF8").contains(" tx=2 mctx=3 txch=0 "));
+        // Side 3 becomes side 2, and MCTX with it; its CR too.
+        run(&mut context, "/nexus-local TIER SIDE 1 OFF");
+        let config = read_config(&context.vault);
+        assert_eq!(config.meshcore_tx(), Some(2));
+        assert_eq!(config.cr_at(8, 5), Some(8));
+        // Its side gone, or no longer MeshCore: AUTO again.
+        run(&mut context, "/nexus-local TIER SIDE 2 OFF");
+        assert_eq!(read_config(&context.vault).reserved, 0);
+        run(&mut context, "/nexus-local TIER MCTX MAIN");
+        run(&mut context, "/nexus-local TIER MAIN RNODE 0x12");
+        assert_eq!(read_config(&context.vault).reserved, 0);
+        run(&mut context, "/nexus-local TIER MAIN DOUBLESHARED 0x12");
+        assert!(run(&mut context, "/nexus-local TIER MCTX 0").contains(" mctx=main "));
+        assert!(!run(&mut context, "/nexus-local TIER MCTX auto").contains("mctx"));
     }
 
     #[test]

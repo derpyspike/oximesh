@@ -176,6 +176,9 @@ where
         if let Some(ldro) = link.packet.ldro {
             modulation.low_data_rate_optimize = u8::from(ldro);
         }
+        if let Some(coding) = link.packet.tx_coding {
+            modulation.raw_coding_rate = coding.chip_value();
+        }
         Ok(modulation)
     }
 

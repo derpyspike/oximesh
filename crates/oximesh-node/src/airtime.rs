@@ -284,9 +284,11 @@ pub fn packet_time_ms(payload_len: usize, link: &LinkConfig) -> u32 {
     };
     // CONVOLUTIONAL: RadioLib times raw 8 and 9 as 4/8 and 4/9, at or
     // above their real overhead (C++ LR20x0Band.h)
-    let denominator = match crate::convolutional::raw() {
-        0 => params.coding_rate.clamp(5, 8),
-        raw => raw,
+    let denominator = match (link.packet.tx_coding, crate::convolutional::raw()) {
+        // TIER CR
+        (Some(coding), _) => coding.airtime_denominator(),
+        (None, 0) => params.coding_rate.clamp(5, 8),
+        (None, raw) => raw,
     };
     lora_time_ms(payload_len, link, params, denominator)
 }
@@ -336,6 +338,7 @@ pub fn max_rx_frame_ms(link: &LinkConfig) -> u32 {
         params.coding_rate = 8;
     }
     worst.packet.crc = true;
+    worst.packet.tx_coding = None;
     packet_time_ms(255, &worst)
 }
 
@@ -544,5 +547,21 @@ mod tests {
             packet_time_ms(50, &at_4_8)
         );
         assert!(lora_time_ms(50, &link, params, 9) > lora_time_ms(50, &link, params, 8));
+    }
+
+    #[test]
+    fn a_tier_cr_is_timed_as_itself() {
+        let mut link = link();
+        let Modulation::Lora(params) = link.modulation else {
+            unreachable!()
+        };
+        for (number, denominator) in [(8, 8), (9, 5), (12, 8), (13, 8), (14, 9)] {
+            link.packet.tx_coding = oximesh_radio::TxCoding::new(number);
+            assert_eq!(
+                packet_time_ms(50, &link),
+                lora_time_ms(50, &link, params, denominator),
+                "CR{number}"
+            );
+        }
     }
 }

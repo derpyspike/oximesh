@@ -136,6 +136,7 @@ pub fn link(lora: &LinkConfig, setting: &Setting) -> LinkConfig {
             invert_iq: false,
             fixed_length: None,
             ldro: None,
+            tx_coding: None,
         },
     }
 }

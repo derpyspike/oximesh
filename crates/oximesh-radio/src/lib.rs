@@ -200,6 +200,60 @@ pub struct PacketConfig {
     /// (Semtech's rule, as RadioLib and Meshtastic), `Some` forces it for a
     /// peer with its own rule (RNode).
     pub ldro: Option<bool>,
+    /// LR2021 LoRa sending: the exact coding rate and interleaver, in place
+    /// of the link's `coding_rate`. `None`: that one, as the driver sends it.
+    pub tx_coding: Option<TxCoding>,
+}
+
+/// An LR2021's LoRa coding rates for sending, in `TIER CR` numbers: 5..=8
+/// 4/5 to 4/8 with the normal interleaver; 9, 10 and 12 4/5, 4/6 and 4/8
+/// with the long one (there is no long 4/7, so no 11); 13 and 14
+/// convolutional 4/6 and 4/8, which only LR20xx chips decode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TxCoding(u8);
+
+impl TxCoding {
+    /// The rate `TIER CR` calls `number`.
+    pub const fn new(number: u8) -> Option<Self> {
+        match number {
+            5..=10 | 12..=14 => Some(Self(number)),
+            _ => None,
+        }
+    }
+
+    /// Its `TIER CR` number.
+    pub const fn number(self) -> u8 {
+        self.0
+    }
+
+    /// The chip's value (LR2021 datasheet Table 9-4).
+    pub const fn chip_value(self) -> u8 {
+        match self.0 {
+            // No long 4/7: the chip's numbers close the gap.
+            12..=14 => self.0 - 5,
+            number => number - 4,
+        }
+    }
+
+    /// The nearest plain denominator, 5..=8, for whoever knows only those.
+    pub const fn denominator(self) -> u8 {
+        match self.0 {
+            5..=8 => self.0,
+            13 => 6,
+            14 => 8,
+            number => number - 4,
+        }
+    }
+
+    /// The denominator its air time is counted with: RadioLib times the
+    /// convolutional 4/6 and 4/8 as 4/8 and 4/9.
+    pub const fn airtime_denominator(self) -> u8 {
+        match self.0 {
+            13 => 8,
+            14 => 9,
+            _ => self.denominator(),
+        }
+    }
 }
 
 impl PacketConfig {
@@ -211,6 +265,7 @@ impl PacketConfig {
             invert_iq: false,
             fixed_length: None,
             ldro: None,
+            tx_coding: None,
         }
     }
 }
@@ -544,7 +599,32 @@ pub trait Radio {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoRaParams, Modulation, RadioCaps, SyncWord};
+    use super::{LoRaParams, Modulation, RadioCaps, SyncWord, TxCoding};
+
+    #[test]
+    fn tx_coding_numbers_map_to_the_chips_values() {
+        let of = |number| {
+            TxCoding::new(number)
+                .map(|cr| (cr.chip_value(), cr.denominator(), cr.airtime_denominator()))
+        };
+        let expected = [
+            (4, None),
+            (5, Some((1, 5, 5))),
+            (6, Some((2, 6, 6))),
+            (7, Some((3, 7, 7))),
+            (8, Some((4, 8, 8))),
+            (9, Some((5, 5, 5))),
+            (10, Some((6, 6, 6))),
+            (11, None),
+            (12, Some((7, 8, 8))),
+            (13, Some((8, 6, 8))),
+            (14, Some((9, 8, 9))),
+            (15, None),
+        ];
+        for (number, values) in expected {
+            assert_eq!(of(number), values, "CR{number}");
+        }
+    }
 
     #[test]
     fn default_radio_config_matches_a_direct_sx1262_board() {

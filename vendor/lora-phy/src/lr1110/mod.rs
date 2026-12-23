@@ -2081,6 +2081,7 @@ where
             coding_rate,
             low_data_rate_optimize,
             frequency_in_hz,
+            raw_coding_rate: 0,
         })
     }
 

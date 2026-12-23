@@ -212,6 +212,9 @@ pub struct ModulationParams {
     pub low_data_rate_optimize: u8,
     /// Channel frequency in Hertz
     pub frequency_in_hz: u32,
+    /// LR20xx only: the chip's own coding rate value (1..=9, datasheet Table
+    /// 9-4) in place of `coding_rate`; 0 for none. Other chips ignore it.
+    pub raw_coding_rate: u8,
 }
 
 impl From<ModulationParams> for BaseBandModulationParams {

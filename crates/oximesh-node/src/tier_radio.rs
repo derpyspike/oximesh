@@ -15,12 +15,12 @@
 //! tier their request came in on, and RNode/MeshCore frames on theirs.
 
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use critical_section::Mutex;
 use oximesh_hybrid::multi_sf::{
-    carries, protocol, tx_syncword, MultiSfConfig, TierChannels, CHANNELS_LEN, CONFIG_LEN,
-    DEFAULT_POWER, MAX_SIDE,
+    protocol, tx_syncword, MultiSfConfig, TierChannels, CHANNELS_LEN, CONFIG_LEN, DEFAULT_POWER,
+    MAX_SIDE,
 };
 use oximesh_mesh::PacketHeader;
 use oximesh_proto::meshtastic::{Data, PortNum};
@@ -205,7 +205,7 @@ pub fn tx_home(link: LinkConfig) -> LinkConfig {
                 protocol::MESHTASTIC,
                 meshtastic_sync(&link),
             );
-            with_sync_byte(link, sync)
+            with_cr(&config, with_sync_byte(link, sync), home_sf())
         }
         None => link,
     }
@@ -249,7 +249,7 @@ fn tier_tx(
     }
     let link = with_sync_byte(with_sf(*home, tier.sf), sync);
     Some((
-        link,
+        with_cr(config, link, home.spreading_factor().unwrap_or(0)),
         (tier.tx_power != DEFAULT_POWER).then_some(tier.tx_power),
     ))
 }
@@ -258,58 +258,57 @@ fn tier_tx(
 /// `sendRawFrame`): the tier that carries its protocol. `None` leaves the
 /// persona's own link.
 pub fn raw_link(link: LinkConfig, wanted: u8) -> Option<LinkConfig> {
-    let config = active()?;
-    let chosen = (wanted == protocol::MESHCORE)
-        .then(|| meshcore_tier_at(&config, MESHCORE_SF.load(Ordering::Relaxed)))
-        .flatten();
-    let (sf, sync) = chosen.or_else(|| config.raw_tier(wanted))?;
+    raw_tier_link(&active()?, link, wanted)
+}
+
+fn raw_tier_link(config: &MultiSfConfig, link: LinkConfig, wanted: u8) -> Option<LinkConfig> {
+    let (sf, sync) = config.raw_tier(wanted)?;
     let sync = tx_syncword(sync, wanted, meshtastic_sync(&link));
-    let link = sf.map_or(link, |sf| with_sf(link, sf));
-    Some(with_sync_byte(link, sync))
+    let main_sf = link.spreading_factor().unwrap_or(0);
+    let link = with_sf(link, sf.unwrap_or(main_sf));
+    Some(with_cr(config, with_sync_byte(link, sync), main_sf))
 }
 
-/// The MeshCore app's SF among the tiers that carry MeshCore (RAM only;
-/// 0: none, the first such tier as C++ `sendRawFrame`).
-static MESHCORE_SF: AtomicU8 = AtomicU8::new(0);
-
-/// The tier at `sf` when it carries MeshCore, as `raw_tier` gives it
-/// (`None` SF: the main tier).
-fn meshcore_tier_at(config: &MultiSfConfig, sf: u8) -> Option<(Option<u8>, u8)> {
-    if sf == 0 {
-        return None;
+/// `link` with the `TIER CR` of the tier at its SF, if that has one; every
+/// tier has its own SF.
+fn with_cr(config: &MultiSfConfig, mut link: LinkConfig, main_sf: u8) -> LinkConfig {
+    if let Modulation::Lora(params) = &mut link.modulation {
+        if let Some(coding) = config
+            .cr_at(params.spreading_factor, main_sf)
+            .and_then(oximesh_radio::TxCoding::new)
+        {
+            params.coding_rate = coding.denominator();
+            link.packet.tx_coding = Some(coding);
+        }
     }
-    if sf == home_sf() && carries(config.main_protocol, protocol::MESHCORE) {
-        return Some((None, config.main_syncword));
-    }
-    config
-        .sides()
-        .iter()
-        .find(|tier| {
-            tier.enabled != 0 && tier.sf == sf && carries(tier.protocol, protocol::MESHCORE)
-        })
-        .map(|tier| (Some(tier.sf), tier.syncword))
+    link
 }
 
-/// The SF OxiCore transmits on with TIER on: the app's choice, else the
-/// first tier that carries MeshCore. `None` with TIER off or no such tier.
-pub fn meshcore_sf() -> Option<u8> {
-    let config = active()?;
-    let chosen = meshcore_tier_at(&config, MESHCORE_SF.load(Ordering::Relaxed));
-    let (sf, _) = chosen.or_else(|| config.raw_tier(protocol::MESHCORE))?;
-    Some(sf.unwrap_or_else(home_sf))
+/// [`with_cr`] for a frame pinned to an SF; unchanged with TIER off.
+pub fn pinned_cr(link: LinkConfig, home: &LinkConfig) -> LinkConfig {
+    match active() {
+        Some(config) => with_cr(&config, link, home.spreading_factor().unwrap_or(0)),
+        None => link,
+    }
 }
 
 /// `SET_RADIO_PARAMS` from the MeshCore app with TIER on: only the SF
-/// counts, and only as a choice between tiers that carry MeshCore. False
-/// when no such tier runs at `sf`.
+/// counts, and only as a choice between tiers that carry MeshCore, kept as
+/// `TIER MCTX` does (the vault in RAM). False when no such tier runs at `sf`.
 pub fn choose_meshcore_sf(sf: u8) -> bool {
-    let Some(config) = active() else {
+    let Some(mut config) = active() else {
         return false;
     };
-    if meshcore_tier_at(&config, sf).is_none() {
+    let tier = config.tier_at(i32::from(sf), home_sf());
+    // 1..=3 are side numbers there, not SFs.
+    if sf < 5 || tier.is_none() {
         return false;
     }
-    MESHCORE_SF.store(sf, Ordering::Relaxed);
+    config.set_meshcore_tx(tier);
+    if config.meshcore_tx() != tier {
+        return false;
+    }
+    state::with_nexus_vault(|vault| vault.set_bytes(fields::MULTI_SF, &config.encode()));
     true
 }
 
@@ -488,6 +487,27 @@ mod tests {
         config.side_count = 1;
         config.side[0] = config.side[2];
         assert!(tier_tx(&config, &TierChannels::default(), 0, &home).is_none());
+    }
+
+    #[test]
+    fn a_tiers_cr_goes_with_every_frame_on_it() {
+        let (mut config, home) = madrid_home();
+        let coding = |link: &LinkConfig| link.packet.tx_coding.map(|cr| cr.number());
+        // MADRID: MeshCore on SF8 at 4/8, the others as the node's CR.
+        let link = raw_tier_link(&config, home, protocol::MESHCORE).unwrap();
+        assert_eq!((link.spreading_factor(), coding(&link)), (Some(8), Some(8)));
+        assert_eq!(link.coding_rate(), Some(8));
+        let link = raw_tier_link(&config, home, protocol::RNODE).unwrap();
+        assert_eq!((link.spreading_factor(), coding(&link)), (Some(5), None));
+        let (link, _) = tier_tx(&config, &TierChannels::default(), 0, &home).unwrap();
+        assert_eq!(coding(&link), None);
+        // Meshtastic's SF7 tier convolutional, the main tier long 4/8.
+        config.side[1].flags = 13;
+        config.set_main_cr(12);
+        let (link, _) = tier_tx(&config, &TierChannels::default(), 0, &home).unwrap();
+        assert_eq!((coding(&link), link.coding_rate()), (Some(13), Some(6)));
+        let link = raw_tier_link(&config, home, protocol::RNODE).unwrap();
+        assert_eq!((coding(&link), link.coding_rate()), (Some(12), Some(8)));
     }
 
     #[test]

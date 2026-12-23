@@ -186,7 +186,7 @@ fn pinned_override(pin: Pin, home: &LinkConfig) -> TxOverride {
         link.sync_word = oximesh_radio::SyncWord::Lora(state::sx126x_sync_word(byte));
     }
     TxOverride {
-        link,
+        link: crate::tier_radio::pinned_cr(link, home),
         power_dbm: pin
             .power_dbm
             .map(state::limit_tx_power)

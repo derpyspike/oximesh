@@ -139,6 +139,7 @@ pub const fn link() -> LinkConfig {
             invert_iq: false,
             fixed_length: Some(DATA_LEN as u16),
             ldro: None,
+            tx_coding: None,
         },
     }
 }

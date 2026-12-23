@@ -1419,6 +1419,30 @@ fn convolutional_coding_rate_replaces_the_configured_one() {
 }
 
 #[test]
+fn a_raw_coding_rate_wins_over_the_configured_and_the_convolutional_one() {
+    let mut r = radio(Config {
+        long_interleave: true,
+        ..Default::default()
+    });
+    let mut m = mod_params(
+        &r,
+        SpreadingFactor::_7,
+        Bandwidth::_125KHz,
+        CodingRate::_4_5,
+        869_525_000,
+    );
+    assert!(r.set_convolutional(0x09));
+    // 4 is 4/8 with the short interleaver, which `coding_rate` can't ask for
+    // here; 0 leaves it to CONVOLUTIONAL
+    for (raw, cr_byte) in [(4, 0x40), (7, 0x70), (8, 0x80), (0, 0x90)] {
+        m.raw_coding_rate = raw;
+        r.spi.ops.clear();
+        run(r.set_modulation_params(&m)).unwrap();
+        assert_eq!(r.spi.ops[0], w(&[0x02, 0x20, 0x74, cr_byte]));
+    }
+}
+
+#[test]
 fn settings_the_chip_holds_are_not_written_again() {
     let mut r = radio(Config::default());
     let m = mod_params(

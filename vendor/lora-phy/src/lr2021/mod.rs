@@ -705,6 +705,7 @@ where
             coding_rate,
             low_data_rate_optimize: ldro as u8,
             frequency_in_hz,
+            raw_coding_rate: 0,
         })
     }
 
@@ -819,9 +820,9 @@ where
                 .write_modulation(OpCode::SetFlrcModulationParams, flrc_modulation_params(&flrc)?)
                 .await;
         }
-        let coding_rate = match self.convolutional {
-            0 => coding_rate_value(mdltn_params.coding_rate, self.config.long_interleave),
-            raw => raw,
+        let coding_rate = match (mdltn_params.raw_coding_rate, self.convolutional) {
+            (0, 0) => coding_rate_value(mdltn_params.coding_rate, self.config.long_interleave),
+            (0, raw) | (raw, _) => raw,
         };
         let params = lora_modulation_params(
             spreading_factor_value(mdltn_params.spreading_factor),
