@@ -14,14 +14,14 @@ use serde::Deserialize;
 
 /// A pin as written in a manifest.
 ///
-/// ESP32-S3 boards use an integer GPIO number; nRF52840 boards use a port
-/// name such as `P1_14`.
+/// ESP32-S3 boards use an integer GPIO number or, for radio reset, a supported
+/// expander line. nRF52840 boards use a port name such as `P1_14`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum PinRef {
     /// ESP32 GPIO number.
     Number(u8),
-    /// nRF52 port/pin name.
+    /// nRF52 port/pin name or ESP32 radio reset expander line.
     Name(String),
 }
 
@@ -475,6 +475,32 @@ impl BoardManifest {
         }
 
         self.radio.validate()?;
+        if let ("esp32s3", PinRef::Name(reset)) = (self.mcu.as_str(), &self.radio.reset) {
+            if reset != "pca9535-p13" {
+                return Err(format!(
+                    "unsupported ESP32-S3 radio reset {reset:?}; expected a GPIO number or pca9535-p13"
+                ));
+            }
+            if self.radio.rxen.is_some() || self.radio.frontend.is_some() {
+                return Err(
+                    "pca9535-p13 radio reset does not support rxen or a radio frontend".to_owned(),
+                );
+            }
+            if !self.i2c.iter().any(|bus| {
+                bus.name == "oled"
+                    && matches!(bus.sda, PinRef::Number(_))
+                    && matches!(bus.scl, PinRef::Number(_))
+                    && bus
+                        .devices
+                        .iter()
+                        .any(|device| device.kind == "pca9535" && device.address == 0x21)
+            }) {
+                return Err(
+                    "pca9535-p13 radio reset requires a PCA9535 at 0x21 on the oled I2C bus"
+                        .to_owned(),
+                );
+            }
+        }
 
         for (role, pin) in &self.pins {
             if role.trim().is_empty() {
@@ -614,7 +640,7 @@ pub fn describe(manifest: &BoardManifest) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{by_name, load_all};
+    use super::{by_name, load_all, PinRef};
 
     #[test]
     fn an_alias_finds_its_board() {
@@ -664,6 +690,37 @@ mod tests {
                 "wio-lr2021-dev-kit",
             ]
         );
+    }
+
+    #[test]
+    fn wio_radio_reset_requires_a_supported_line_and_expander() {
+        let board = by_name("wio-lr2021").unwrap();
+
+        let mut bad_line = board.clone();
+        bad_line.radio.reset = PinRef::Name("pca9535-p12".to_owned());
+        assert!(bad_line
+            .validate(&board.name)
+            .unwrap_err()
+            .contains("unsupported ESP32-S3 radio reset"));
+
+        let mut wrong_bus = board.clone();
+        wrong_bus.i2c[0].name = "other".to_owned();
+        assert!(wrong_bus.validate(&board.name).is_err());
+
+        let mut missing_expander = board.clone();
+        missing_expander.i2c[0]
+            .devices
+            .retain(|device| device.kind != "pca9535");
+        assert!(missing_expander.validate(&board.name).is_err());
+
+        let mut wrong_address = board.clone();
+        let expander = wrong_address.i2c[0]
+            .devices
+            .iter_mut()
+            .find(|device| device.kind == "pca9535")
+            .unwrap();
+        expander.address = 0x20;
+        assert!(wrong_address.validate(&board.name).is_err());
     }
 
     #[test]

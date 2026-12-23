@@ -542,9 +542,7 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
 
     log_heap();
 
-    // The Wio-LR2021 Dev Kit's radio reset is the PCA9535 expander's P13,
-    // not a GPIO: the expander holds the radio in reset from `pca9535::init`
-    // until this releases it, one I2C write per level change.
+    // The Wio-LR2021 Dev Kit resets the radio via P13 on the shared I2C bus.
     #[cfg(oximesh_pin = "radio_reset_pca9535-p13")]
     let reset = oximesh_fw_esp32s3::pca9535::RadioReset::new(
         shared_i2c.expect("the expander sits on the board's OLED I2C bus"),

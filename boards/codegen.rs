@@ -625,12 +625,11 @@ fn pins_of(manifest: &Table, family: Family, path: &Path) -> Vec<Pin> {
                     });
                 (key, name.clone(), Some(port * 32 + pin))
             }
-            // An I/O expander line ("<expander>-<pin>", as the Wio-LR2021
-            // Dev Kit's radio reset): no GPIO number and no HAL field. Its
-            // cfg value carries the line, so the firmware can tell it from
-            // a GPIO of the same role and build an expander-backed driver
-            // around it.
-            (Family::Esp, Value::String(name)) => (format!("{key}_{name}"), String::new(), None),
+            // The Wio-LR2021's reset has no HAL field. The cfg selects its
+            // PCA9535-backed driver.
+            (Family::Esp, Value::String(name)) if key == "radio_reset" && name == "pca9535-p13" => {
+                (format!("{key}_{name}"), String::new(), None)
+            }
             _ => panic!(
                 "{}: {key} = {value} is not a pin for this family",
                 path.display()
