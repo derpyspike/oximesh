@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
-//! CayenneLPP payloads (C++ `JenWANPayload`), which TTN decodes by itself.
+//! CayenneLPP payloads (C++ `JenWANPayload`). TTN's own decoder does not know
+//! all the types: `docs/oxiwan-decoder.js` does.
 
 use heapless::Vec;
 use oximesh_proto::meshtastic::{DeviceMetrics, EnvironmentMetrics, Position, PowerMetrics};

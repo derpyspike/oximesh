@@ -54,7 +54,7 @@ protocols at once, on one radio:
 - **TIER.** Several spreading factors on one LR2021 radio at once, each
   protocol or protocols on its own tier.
 - **LoRaWAN (OxiWAN).** The node can send its telemetry and position to a
-  LoRaWAN gateway too. See [OxiWAN](docs/esp915.md).
+  LoRaWAN gateway too. See [OxiWAN](docs/oxiwan.md).
 - **ADS-B.** On LR2021 boards the radio can be switched to 1090 MHz to
   receive aircraft position broadcasts (`/nexus-local SETADSB ON`); whole
   Mode S frames go to the phone over the raw tunnel. The mesh pauses while
@@ -217,8 +217,8 @@ docs/                           plans, architecture, ADRs, bring-up notes
 - [`docs/oxicore-repeater-admin.md`](docs/oxicore-repeater-admin.md): logging
   in to an OxiMesh node from the MeshCore app, as to a MeshCore repeater
   (optional feature).
-- [`docs/esp915.md`](docs/esp915.md) and [`docs/oxilns.md`](docs/oxilns.md):
-  LoRaWAN at 915 MHz in Spain, and the server for it.
+- [`docs/oxiwan.md`](docs/oxiwan.md): telemetry over LoRaWAN, with our own
+  server or The Things Network.
 - [`docs/architecture/storage-migration.md`](docs/architecture/storage-migration.md):
   how existing nodes keep their config, keys and NodeDB.
 - [`docs/oracle.md`](docs/oracle.md): the pinned C++ reference.

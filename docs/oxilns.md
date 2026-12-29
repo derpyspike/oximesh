@@ -1,6 +1,6 @@
-# oxilns: a LoRaWAN server for JenWAN nodes
+# OxiLNS: a LoRaWAN server for OxiWAN nodes
 
-`tools/oxilns` is the network side of [JenWAN on ESP915](esp915.md): one
+`tools/oxilns` is the network side of [OxiWAN](oxiwan.md) on [ESP915](esp915.md): one
 program that takes the frames of one gateway, keeps the nodes and their
 readings, shows them on a web page and hands them to MQTT, where Home
 Assistant finds them by itself. **ESP915 is only for Spain.**
@@ -37,15 +37,8 @@ satellites and position. Take `gps_tty_path` out of the forwarder's
 carry its key: type them on the node itself, not over a mesh channel. They are
 shown once; "New key" makes others.
 
-The node sends every 15 minutes; `JW INTERVAL` changes that. What is due at
-about the same time goes in one message, as far as it fits. The radio leaves the mesh for about
-two seconds each time.
-
-How the mesh radio is doing (noise floor, Wi-Fi signal, channel use, airtime, bad packets, free
-memory and uptime) is off at first:
-
-    /nexus-local JW SOURCE RADIO ON
-    /nexus-local JW INTERVAL RADIO 900
+The node sends every 15 minutes; `JW INTERVAL` changes that. [OxiWAN](oxiwan.md#what-it-sends)
+has the other readings it can send, such as position and noise floor.
 
 ## MQTT
 
@@ -69,31 +62,8 @@ the node does with it.
 
 ## Readings
 
-Nodes send CayenneLPP. The type of a value is the standard's, the channel is
-ours:
-
-| Channel | |
-|---|---|
-| 1 | Position |
-| 2 | The node: battery, chip temperature (C++) |
-| 3 | Weather |
-| 4 | INA voltage and current |
-| 5 | Power bank (C++, Mesh Pocket V2): battery, voltage, cell temperature, state |
-| 6 | Its bus: voltage, current, fast charge protocol |
-| 7, 8 | Its ports C1 and C2: 0 idle, 1 charges the bank, 2 powers a device |
-| 9 | Its wireless pad: power, protocol |
-| 10, 11 | Its board temperatures |
-| 12 | Noise floor on the mesh channel in dBm (analog input), uptime in seconds (generic, 0x64) |
-| 13 | Wi-Fi signal in dBm |
-| 14, 15 | Mesh airtime of everybody, and of the node itself, in % |
-| 16 | Mesh packets received damaged since the last report, in % |
-| 17 | Free memory in KiB |
-
-13 to 17 are analog inputs (0x02): signed, in steps of 0.01.
-
-The state has a bit each for charging, plugged in, live, asleep, too hot,
-object on the pad and wireless active, from bit 0. A power bank with nothing
-plugged in only sends channel 5. Anything else shows as
+Nodes send CayenneLPP; [OxiWAN](oxiwan.md#format) has the list of channels.
+Anything else shows as
 `channel_40_type_67` with the number as it was sent, and not in Home
 Assistant.
 
