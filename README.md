@@ -65,8 +65,6 @@ The mesh does not have to be LoRa either:
 - **FSK and FLRC** (`SETFSK`, `SETFLRC`): faster links between nodes that are
   near each other. FSK works between SX1262 and LR2021 boards, FLRC is
   LR2021 only. See [FSK and FLRC](docs/fsk-flrc.md).
-- **The Maxi presets**: 1000 kHz wide LoRa at 863.525 MHz, up to
-  104 kbit/s, LR2021 only. See [Maxi presets](docs/maxi-presets.md).
 - **IP modem**: IP packets between two computers over the radio, on ESP32-S3
   images built with it. See [IP modem](docs/ip-modem.md).
 
