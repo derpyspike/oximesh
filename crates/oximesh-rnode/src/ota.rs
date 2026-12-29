@@ -167,6 +167,14 @@ impl Reassembler {
     }
 }
 
+impl Reassembler {
+    /// True when `frame` is the second half of a packet that is certainly
+    /// Reticulum's.
+    pub fn continues_certainly(&self, frame: &[u8]) -> bool {
+        self.continues(frame) && is_reticulum(&self.buffer[..self.len])
+    }
+}
+
 impl Default for Reassembler {
     fn default() -> Self {
         Self::new()
@@ -185,6 +193,32 @@ pub fn looks_like_rnode(frame: &[u8]) -> bool {
     frame.len() > MIN_PACKET
         && frame[0] & 0x0E == 0
         && (frame[1] & IFAC_FLAG != 0 || frame[2] <= MAX_HOPS)
+}
+
+/// True when `frame` also keeps the rules of Reticulum's own header, so it is
+/// all but certainly RNode's (about 1 foreign Meshtastic DM in 1,600
+/// passes, no broadcast): a transport ID exactly when the packet is in
+/// transport, a context byte Reticulum knows, and data behind it. A packet
+/// with an access code is masked and never certain.
+pub fn is_certainly_rnode(frame: &[u8]) -> bool {
+    // The first of two frames is always a full one.
+    looks_like_rnode(frame)
+        && (frame[0] & FLAG_SPLIT == 0 || frame.len() == MAX_FRAME)
+        && is_reticulum(&frame[1..])
+}
+
+fn is_reticulum(packet: &[u8]) -> bool {
+    const HASH: usize = 16;
+    let Some(&flags) = packet.first() else {
+        return false;
+    };
+    let two_addresses = flags & 0x40 != 0;
+    let in_transport = flags & 0x10 != 0;
+    let context = 2 + if two_addresses { 2 * HASH } else { HASH };
+    flags & IFAC_FLAG == 0
+        && two_addresses == in_transport
+        && packet.len() > context + 1
+        && matches!(packet[context], 0x00..=0x0E | 0xFA..=0xFF)
 }
 
 /// Reticulum header byte 0, bit 7: the packet carries an interface access
@@ -341,5 +375,43 @@ mod tests {
         frame[1] = 0x80 | 0x15;
         frame[2] = 0xE7;
         assert!(looks_like_rnode(&frame));
+    }
+
+    #[test]
+    fn only_reticulums_header_is_certain() {
+        // RNode header, flags, hops, one address, context, data.
+        let mut frame = [0u8; 40];
+        frame[0] = 0xB0;
+        assert!(is_certainly_rnode(&frame));
+        assert!(!is_certainly_rnode(&frame[..20]), "no data");
+        frame[19] = 0x40;
+        assert!(!is_certainly_rnode(&frame), "unknown context");
+        frame[19] = 0xFE;
+        assert!(is_certainly_rnode(&frame));
+        // In transport: both bits, and the context after two addresses.
+        frame[1] = 0x10;
+        assert!(!is_certainly_rnode(&frame));
+        frame[1] = 0x50;
+        assert!(is_certainly_rnode(&frame));
+        frame[35] = 0x77;
+        assert!(!is_certainly_rnode(&frame));
+        // An access code masks the header.
+        frame[1] = 0x80;
+        assert!(looks_like_rnode(&frame) && !is_certainly_rnode(&frame));
+    }
+
+    #[test]
+    fn a_split_packet_is_certain_in_both_halves() {
+        let packet = [0u8; 300];
+        let mut joiner = Reassembler::new();
+        let mut out = [0u8; MAX_FRAME];
+        let first = write_frame(0x51, &packet, 0, &mut out);
+        assert!(is_certainly_rnode(&out[..first]));
+        assert!(!is_certainly_rnode(&out[..100]), "a short first half");
+        assert!(joiner.push(&out[..first]).is_none());
+        let second = write_frame(0x51, &packet, 1, &mut out);
+        assert!(joiner.continues_certainly(&out[..second]));
+        out[0] = 0x61;
+        assert!(!joiner.continues_certainly(&out[..second]));
     }
 }

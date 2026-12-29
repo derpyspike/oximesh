@@ -26,6 +26,9 @@ document-features = "0.2.8"
 ## Use [`defmt`](https://docs.rs/defmt/0.3.8/defmt/index.html) for logging.
 defmt-03 = ["dep:defmt", "lora-modulation/defmt-03"]
 
+## GFSK on the SX126x and LR2021 (`RadioKind::set_gfsk`).
+gfsk = []
+
 [dev-dependencies]
 
 [lints.rust]

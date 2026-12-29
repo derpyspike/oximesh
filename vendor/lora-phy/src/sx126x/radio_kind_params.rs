@@ -52,6 +52,7 @@ pub enum Register {
     /// Number of symbols given as SX126X_REG_LR_SYNCH_TIMEOUT[7:3] * 2 ^ (2*SX126X_REG_LR_SYNCH_TIMEOUT[2:0] + 1)
     /// Info from SDK (not present in user manual).
     SynchTimeout = 0x0706,
+    CrcInitial = 0x06BC,            // GFSK CRC start value, then its polynomial
     Syncword = 0x06C0,              // Syncword values
     LoRaSyncword = 0x0740,          // LoRa Syncword value
     GeneratedRandomNumber = 0x0819, //32-bit generated random number
@@ -291,8 +292,92 @@ pub fn bandwidth_value(bandwidth: Bandwidth) -> Result<u8, RadioError> {
         Bandwidth::_125KHz => Ok(0x04),
         Bandwidth::_250KHz => Ok(0x05),
         Bandwidth::_500KHz => Ok(0x06),
-        Bandwidth::_406KHz | Bandwidth::_812KHz => Err(RadioError::UnavailableBandwidth),
+        Bandwidth::_203KHz | Bandwidth::_406KHz | Bandwidth::_812KHz | Bandwidth::_1000KHz => {
+            Err(RadioError::UnavailableBandwidth)
+        }
     }
+}
+
+/// GFSK receive filters: bandwidth in Hz and its code (datasheet Table
+/// 13-45), narrowest first
+const GFSK_RX_BANDWIDTHS: [(u32, u8); 21] = [
+    (4_800, 0x1F),
+    (5_800, 0x17),
+    (7_300, 0x0F),
+    (9_700, 0x1E),
+    (11_700, 0x16),
+    (14_600, 0x0E),
+    (19_500, 0x1D),
+    (23_400, 0x15),
+    (29_300, 0x0D),
+    (39_000, 0x1C),
+    (46_900, 0x14),
+    (58_600, 0x0C),
+    (78_200, 0x1B),
+    (93_800, 0x13),
+    (117_300, 0x0B),
+    (156_200, 0x1A),
+    (187_200, 0x12),
+    (234_300, 0x0A),
+    (312_000, 0x19),
+    (373_600, 0x11),
+    (467_000, 0x09),
+];
+
+/// SetModulationParams for GFSK (datasheet 13.4.5): bit rate as
+/// 32 * 32 MHz / rate, no pulse shaping, the next wider receive filter (the
+/// widest for more), deviation in steps of 32 MHz / 2^25
+pub fn gfsk_modulation_params(params: &GfskParams) -> Result<[u8; 9], RadioError> {
+    if !(600..=300_000).contains(&params.bitrate_bps) || !(600..=200_000).contains(&params.deviation_hz) {
+        return Err(RadioError::InvalidConfiguration);
+    }
+    let br = (32 * 32_000_000 / params.bitrate_bps).to_be_bytes();
+    let dev = (((u64::from(params.deviation_hz) << 25) / 32_000_000) as u32).to_be_bytes();
+    let filter = GFSK_RX_BANDWIDTHS
+        .iter()
+        .find(|(hz, _)| *hz >= params.rx_bandwidth_hz)
+        .map_or(0x09, |(_, code)| *code);
+    const SHAPING_NONE: u8 = 0x00;
+    Ok([
+        OpCode::SetModulationParams.value(),
+        br[1],
+        br[2],
+        br[3],
+        SHAPING_NONE,
+        filter,
+        dev[1],
+        dev[2],
+        dev[3],
+    ])
+}
+
+/// SetPacketParams for GFSK (datasheet 13.4.6): a 32-bit sync word, no
+/// address filter, a length byte in front of the payload, inverted CRC-16,
+/// no whitening
+pub fn gfsk_packet_params(preamble_bits: u16, payload_len: u8) -> Result<[u8; 10], RadioError> {
+    if preamble_bits < u16::from(GFSK_PREAMBLE_DETECT_BITS) {
+        return Err(RadioError::InvalidConfiguration);
+    }
+    // 0x04 for 8 bits, one more for every 8 after them
+    const DETECT: u8 = 0x03 + GFSK_PREAMBLE_DETECT_BITS / 8;
+    const SYNC_WORD_BITS: u8 = 32;
+    const NO_ADDRESS: u8 = 0x00;
+    const VARIABLE_LENGTH: u8 = 0x01;
+    const CRC_2_BYTE_INVERTED: u8 = 0x06;
+    const NO_WHITENING: u8 = 0x00;
+    let [p1, p0] = preamble_bits.to_be_bytes();
+    Ok([
+        OpCode::SetPacketParams.value(),
+        p1,
+        p0,
+        DETECT,
+        SYNC_WORD_BITS,
+        NO_ADDRESS,
+        VARIABLE_LENGTH,
+        payload_len,
+        CRC_2_BYTE_INVERTED,
+        NO_WHITENING,
+    ])
 }
 
 pub fn coding_rate_value(coding_rate: CodingRate) -> Result<u8, RadioError> {

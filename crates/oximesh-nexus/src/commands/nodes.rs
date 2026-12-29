@@ -4,10 +4,8 @@
 
 use core::fmt::Write as _;
 
-use heapless::String;
-
 use crate::args::{parse_node_id, Args};
-use crate::command::{Category, CommandSpec, Scope};
+use crate::command::{Category, CommandSpec, Origin, Scope};
 use crate::commands::format::snr_db;
 use crate::context::{NexusContext, NodeDetail, NodeSummary, MAX_NODE_VIEW};
 use crate::error::CommandError;
@@ -64,49 +62,62 @@ pub const NEIGHBORS: CommandSpec = CommandSpec {
     run: neighbors,
 };
 
+/// Node entries `NODES` sends to a requester on the mesh: with the title and
+/// the last line they fill four pages, so the answer is five messages, not
+/// the thirty of a full NodeDB (Jenny, 2026-12-25). Local apps get them all.
+const MESH_LIST_BYTES: usize = 730;
+
 fn nodes(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
     let search = invocation.args.trim();
-    let mut matched = 0;
-    let mut known = 0;
-    let mut result = Ok(());
-
-    writeln!(out, "OM NODES:")?;
+    // As C++: a short reply, the nodes paged as "NodeDB".
+    write!(out, "OM: NodeDB results paged...")?;
+    out.start_report("NodeDB");
+    let report = out.report();
+    let over_mesh = invocation.origin == Origin::Mesh;
+    let mut used = 0;
+    let mut left_out = 0;
     // One node at a time: a list of them took 4 KB of stack.
     context.visit_nodes(&mut |node| {
-        if known == MAX_NODE_VIEW || result.is_err() {
-            return;
-        }
-        known += 1;
-        if matches_search(node, search) {
-            matched += 1;
-            result = write_node(out, node);
+        if node.has_user && (search.is_empty() || fnode_matches(node, search)) {
+            let mut entry = heapless::String::<64>::new();
+            let _ = write_node(&mut entry, node);
+            if over_mesh && (left_out > 0 || used + entry.len() > MESH_LIST_BYTES) {
+                left_out += 1;
+            } else {
+                used += entry.len();
+                let _ = report.write_str(&entry);
+            }
         }
     });
-    result?;
-    writeln!(out, "{matched} matched / {known} known")?;
+    if left_out > 0 {
+        write!(report, "\n{left_out} more: NODES <name>")?;
+    }
     Ok(())
 }
 
-fn write_node(out: &mut Response, node: &NodeSummary) -> core::fmt::Result {
-    write!(out, "!{:08x} {:<8} h", node.num, node.short_name)?;
-    match node.hops_away {
-        Some(hops) => write!(out, "{hops}")?,
-        None => write!(out, "-")?,
-    }
+fn write_node(out: &mut impl core::fmt::Write, node: &NodeSummary) -> core::fmt::Result {
+    let key = match node.public_key {
+        Some(key) if key != [0; 32] => {
+            if node.key_verified {
+                "KV"
+            } else {
+                "K+"
+            }
+        }
+        _ => "K-",
+    };
     write!(
         out,
-        " snr{:.2} last",
+        "!{:08x}:{}:{}:{:.0}:{key} ",
+        node.num,
+        node.short_name,
+        node.hops_away.map_or(-1, i32::from),
         crate::fixed::Fixed(snr_db(node.snr_q4))
-    )?;
-    match node.last_heard_epoch {
-        Some(epoch) => write!(out, "{epoch}")?,
-        None => write!(out, "--")?,
-    }
-    writeln!(out)
+    )
 }
 
 fn fnode(
@@ -330,17 +341,6 @@ fn find_node(context: &dyn NexusContext, target: &str) -> Option<NodeSummary> {
     found
 }
 
-fn matches_search(node: &NodeSummary, search: &str) -> bool {
-    if search.is_empty() {
-        return true;
-    }
-    let mut id = String::<12>::new();
-    let _ = write!(id, "{:08x}", node.num);
-    contains_ignore_ascii_case(id.as_str(), search)
-        || contains_ignore_ascii_case(node.short_name.as_str(), search)
-        || contains_ignore_ascii_case(node.long_name.as_str(), search)
-}
-
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
@@ -355,7 +355,9 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::{DBINFO, FNODE, NEIGHBORS, NODEDB, NODES};
+    use crate::command::Origin;
     use crate::context::TestContext;
     use crate::invocation::parse;
     use crate::response::Response;
@@ -367,21 +369,52 @@ mod tests {
     ) -> heapless::String<1024> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         heapless::String::try_from(response.reply()).unwrap()
     }
 
     #[test]
-    fn nodes_lists_and_filters() {
-        let mut context = TestContext::default();
-        let text = run(NODES, "/nexus-local NODES", &mut context);
-        assert!(text.contains("!0a1b2c67 Uxie"));
-        assert!(text.contains("!2c3d4ef0 Vulp"));
-        assert!(text.contains("2 matched / 2 known"));
+    fn nodes_sends_the_mesh_five_messages_at_most() {
+        let mut context = TestContext {
+            crowd: 248,
+            ..TestContext::default()
+        };
+        let mut nodes = |origin| {
+            let mut invocation = parse("/nexus NODES").unwrap();
+            invocation.origin = origin;
+            let mut response = Response::new();
+            NODES
+                .answer(&invocation, &mut context, &mut response)
+                .unwrap();
+            response
+        };
+        let mesh = nodes(Origin::Mesh);
+        assert_eq!(mesh.messages(crate::response::Signature::Unsigned).len(), 5);
+        assert!(mesh.next_window().is_none());
+        let shown = mesh.report_text().matches('!').count();
+        let end = std::format!("\n{} more: NODES <name>", 250 - shown);
+        assert!(shown > 30 && mesh.report_text().ends_with(&end), "{shown}");
+        // Our own app gets the whole list, window after window.
+        assert!(nodes(Origin::Local).next_window().is_some());
+    }
 
-        let text = run(NODES, "/nexus-local NODES uxie", &mut context);
-        assert!(text.contains("!0a1b2c67"));
-        assert!(!text.contains("!2c3d4ef0"));
+    #[test]
+    fn nodes_pages_every_node_as_cpp() {
+        let mut context = TestContext::default();
+        let mut nodes = |line: &str| {
+            let invocation = parse(line).unwrap();
+            let mut response = Response::new();
+            NODES
+                .answer(&invocation, &mut context, &mut response)
+                .unwrap();
+            assert_eq!(response.reply(), "OM: NodeDB results paged...");
+            std::string::String::from(response.report_text())
+        };
+        let all = nodes("/nexus-local NODES");
+        assert!(all.starts_with("OM NodeDB:\n!0a1b2c67:Uxie:"), "{all}");
+        assert!(all.contains("!2c3d4ef0:Vulp:"));
+        let one = nodes("/nexus-local NODES uxie");
+        assert!(one.contains("!0a1b2c67") && !one.contains("!2c3d4ef0"));
     }
 
     #[test]
@@ -394,7 +427,9 @@ mod tests {
 
         let invocation = parse("/nexus-local FNODE uxie").unwrap();
         let mut response = Response::new();
-        (FNODE.run)(&invocation, &mut context, &mut response).unwrap();
+        FNODE
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.reply(), "OM: Detail results paged...\n");
         // C++ `FNODE` layout, values from the test context.
         assert_eq!(
@@ -411,7 +446,9 @@ mod tests {
         // `!id` matches exactly; a node without a detail record pages nothing.
         let invocation = parse("/nexus-local FNODE !2c3d4ef0").unwrap();
         let mut response = Response::new();
-        (FNODE.run)(&invocation, &mut context, &mut response).unwrap();
+        FNODE
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.report_text(), "OM Node Detail:\n");
     }
 
@@ -438,7 +475,9 @@ mod tests {
 
         let invocation = parse("/nexus-local NEIGHBORS").unwrap();
         let mut response = Response::new();
-        (NEIGHBORS.run)(&invocation, &mut context, &mut response).unwrap();
+        NEIGHBORS
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.reply(), "OM: Paging neighbors to mesh...\n");
         // Only the 0-hop node, in the C++ `!id:name(snr) ` form.
         assert_eq!(

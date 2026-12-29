@@ -12,7 +12,7 @@ use oximesh_meshcore::policy::{
     FEATURE_NAME_SET, FEATURE_ROUTE_INTERVENE, FEATURE_TRACE_ALERT, NAME_LEN,
 };
 
-use crate::args::{atoi, skip_token};
+use crate::args::{int, skip_token};
 use crate::context::{JenCoreView, NexusContext};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -29,7 +29,8 @@ command!(
     run
 );
 
-const USAGE: &str = "OM OXICORE: Usage: JC [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|ADVTYPE AUTO/COMPANION/REPEATER|ADVTAG ON/OFF|BRIDGE ON/OFF|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|READONLY ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
+#[cfg(not(feature = "no-cmd-help"))]
+const USAGE: &str = "JC [ON/OFF|STATUS|POLICY|IDENTITY|NAME <name>|OFF|TRACEALERT ON/OFF|BLOCK TRACE|PING|DISC ON/OFF|RELAY ON/OFF|PATHSIZE <1-3>|ADVTYPE AUTO/COMPANION/REPEATER|ADVTAG ON/OFF|BRIDGE ON/OFF|FLOODMAX <gen> <unscoped> <advert>|DISCOVER|NEIGHBORS|TRACE [1|2|4] <hex>|PING <hex>|NEIGHBOR <n>|REGION ...|ADVERT ...|CONTACTS|ADMIN ...|GUEST ...|READONLY ...|BURNER <hex6>|OFF|MULTIBURNER <hex6>...|OFF|ROUTE ON/OFF|HYBRID ON/OFF|CHANNELS ...|STATS]";
 
 const fn on_off(on: bool) -> &'static str {
     if on {
@@ -107,7 +108,7 @@ fn run(
                 config.path_hash_size
             )?;
         } else {
-            let bytes = atoi(arg);
+            let bytes = int(arg);
             if !(1..=3).contains(&bytes) {
                 write!(out, "OM OXICORE: PATHSIZE must be 1, 2 or 3")?;
             } else {
@@ -321,7 +322,18 @@ fn run(
     } else if is("STATS") {
         stats(&view, out)?;
     } else {
-        write!(out, "{USAGE}")?;
+        #[cfg(not(feature = "no-cmd-help"))]
+        if is("HELP") {
+            write!(out, "OM OXICORE: paging the usage...")?;
+            out.start_report("OxiCore");
+            write!(out.report(), "{USAGE}")?;
+            return Ok(());
+        }
+        // One short message: the whole usage is four.
+        write!(
+            out,
+            "OM OXICORE: '{sub}' is unknown or lacks a value (JC HELP)"
+        )?;
     }
     Ok(())
 }
@@ -630,15 +642,18 @@ fn ping(
         .filter(|head| head.eq_ignore_ascii_case("NEIGHBOR "))
         .map(|_| &arg[9..])
     {
-        let n = atoi(index);
+        let n = int(index);
         let wanted = skip_token(index);
-        let wanted = if wanted.is_empty() { 4 } else { atoi(wanted) };
+        let wanted = if wanted.is_empty() { 4 } else { int(wanted) };
         if ![1, 2, 4].contains(&wanted) {
             write!(out, "{SIZES_ONLY}")?;
             return Ok(());
         }
         let Some(neighbor) = usize::try_from(n).ok().and_then(|n| view.neighbors.get(n)) else {
-            write!(out, "OM OXICORE: no neighbour {n} (run DISCOVER first)")?;
+            write!(
+                out,
+                "OM OXICORE: no neighbour '{index}' (run DISCOVER first)"
+            )?;
             return Ok(());
         };
         size = wanted as u8;
@@ -1096,8 +1111,10 @@ fn advert(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     let Some(interval) = word(arg, "INTERVAL") else {
-        let flood = !(arg.eq_ignore_ascii_case("LOCAL") || arg == "0");
-        if !config.enabled {
+        let flood = arg.is_empty() || arg.eq_ignore_ascii_case("FLOOD");
+        if !flood && !arg.eq_ignore_ascii_case("LOCAL") && arg != "0" {
+            write!(out, "OM OXICORE: usage: ADVERT [FLOOD|LOCAL|INTERVAL ...]")?;
+        } else if !config.enabled {
             write!(out, "OM OXICORE: OFF (use JC ON first)")?;
         } else if context.jencore_advert(flood) {
             write!(
@@ -1129,7 +1146,7 @@ fn advert(
         )?;
         return Ok(());
     }
-    let (local, flood) = (atoi(interval), atoi(flood_arg));
+    let (local, flood) = (int(interval), int(flood_arg));
     if !(0..=10_080).contains(&local) || !(0..=10_080).contains(&flood) {
         write!(out, "OM OXICORE: intervals must be 0..10080 minutes")?;
         return Ok(());
@@ -1247,11 +1264,11 @@ fn floodmax(
         )?;
         return Ok(());
     }
-    let max = atoi(arg);
+    let max = int(arg);
     let second = skip_token(arg);
-    let unscoped = atoi(second);
+    let unscoped = int(second);
     let third = skip_token(second);
-    let advert = atoi(third);
+    let advert = int(third);
     let valid = |n: i32| (1..=64).contains(&n);
     if !valid(max) || !valid(unscoped) || !valid(advert) || !skip_token(third).is_empty() {
         write!(
@@ -1310,7 +1327,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> StdString {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response.reply().into()
     }
 
@@ -1441,7 +1458,9 @@ mod tests {
             "OM OXICORE: HybridSync OFF (standard 0x2B)"
         );
         assert!(run(&mut context, &JENCORE, "/nexus-local JC BOGUS")
-            .starts_with("OM OXICORE: Usage: JC [ON/OFF|"));
+            .starts_with("OM OXICORE: 'BOGUS' is unknown"));
+        assert!(run(&mut context, &JENCORE, "/nexus-local JC ADVERT foo")
+            .starts_with("OM OXICORE: usage: ADVERT"));
         assert_eq!(
             run(&mut context, &JENCORE, "/nexus-local JC ID"),
             "OM OXICORE: identity not loaded yet (advertise once or run JC ON)"
@@ -1603,7 +1622,7 @@ mod tests {
         );
         // Read-only: on while it has a password, and never another's.
         for taken in ["secreto", "hola"] {
-            let line = format!("/nexus JC READONLY PW {taken}");
+            let line = std::format!("/nexus JC READONLY PW {taken}");
             assert!(run(&mut context, &JENCORE, &line).contains("must differ"));
         }
         assert!(run(&mut context, &JENCORE, "/nexus JC READONLY PW mirar")
@@ -1765,7 +1784,7 @@ mod tests {
         );
         assert_eq!(
             run("/nexus-local JC PING NEIGHBOR 0"),
-            "OM OXICORE: no neighbour 0 (run DISCOVER first)"
+            "OM OXICORE: no neighbour '0' (run DISCOVER first)"
         );
         assert_eq!(
             run("/nexus-local JC PING NEIGHBOR 0 3"),

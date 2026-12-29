@@ -6,7 +6,8 @@
 //! functions so the byte layouts can be unit tested without a bus.
 
 use crate::mod_params::{
-    Bandwidth, CodingRate, FlrcCodingRate, FlrcParams, FlrcShaping, RadioError, SideDetector, SpreadingFactor,
+    Bandwidth, CodingRate, FlrcCodingRate, FlrcParams, FlrcShaping, GFSK_CRC_INIT, GFSK_CRC_POLY,
+    GFSK_PREAMBLE_DETECT_BITS, GfskParams, RadioError, SideDetector, SpreadingFactor,
 };
 
 /// LR2021 SPI opcodes (LR2021_commands.h:9-146). All opcodes are 16 bit,
@@ -58,6 +59,11 @@ pub enum OpCode {
     SetLoraCadParams = 0x0227,
     SetLoraCad = 0x0228,
     GetLoraPacketStatus = 0x022A,
+    SetGfskModulationParams = 0x0240,
+    SetGfskPacketParams = 0x0241,
+    SetGfskCrcParams = 0x0243,
+    SetGfskSyncword = 0x0244,
+    GetGfskPacketStatus = 0x0247,
     SetFlrcModulationParams = 0x0248,
     SetFlrcPacketParams = 0x0249,
     GetFlrcPacketStatus = 0x024B,
@@ -111,6 +117,9 @@ pub mod irq {
     /// ADS-B receive: whole frames and failed CRCs only. The OOK detector's
     /// preamble flag would wake the host on noise.
     pub const ADSB_RX: u32 = RX_DONE | TIMEOUT | CRC_ERROR;
+    /// GFSK receive: the end of a frame only, as for FLRC. A frame (up to
+    /// 255 bytes) always fits the FIFO.
+    pub const GFSK_RX: u32 = RX_DONE | TIMEOUT | CRC_ERROR;
     /// FLRC receive: the end of a frame only, as RadioLib routes it
     /// (`setDioIrqConfig(irqFlags & irqMask)`, LR2021.cpp:1016, with
     /// Meshtastic's mask RX_DONE). FLRC's preamble detector fires on noise
@@ -189,6 +198,113 @@ pub const RX_BOOST_HF_DEFAULT: u8 = 0x04;
 
 /// SetPacketType LoRa (LR2021_commands.h:355)
 pub const PACKET_TYPE_LORA: u8 = 0x00;
+
+/// SetPacketType GFSK (LR2021_commands.h:356)
+pub const PACKET_TYPE_GFSK: u8 = 0x02;
+
+/// GFSK receive filters: bandwidth in Hz and its code
+/// (LR2021_commands.h:439-466), narrowest first
+const GFSK_RX_BANDWIDTHS: [(u32, u8); 28] = [
+    (4_800, 39),
+    (5_800, 215),
+    (7_400, 87),
+    (9_700, 38),
+    (12_000, 30),
+    (14_900, 86),
+    (19_200, 37),
+    (23_100, 213),
+    (29_800, 85),
+    (38_500, 36),
+    (46_300, 212),
+    (59_500, 84),
+    (76_900, 35),
+    (92_600, 211),
+    (119_000, 83),
+    (153_800, 34),
+    (185_200, 210),
+    (238_100, 82),
+    (307_700, 33),
+    (370_400, 209),
+    (476_200, 81),
+    (555_600, 216),
+    (666_700, 152),
+    (769_200, 24),
+    (1_111_000, 200),
+    (2_222_000, 192),
+    (2_666_000, 128),
+    (3_076_000, 0),
+];
+
+/// The bit rate an SX126x really sends for `bitrate_bps`: its clock divider
+/// takes whole numbers only, so 300 kbit/s is 300029 bit/s. The LR2021 does
+/// any rate but loses long frames that are 0.01 % off (0 of 20 frames of 200
+/// bytes from an SX1262 at 300 kbit/s, 2026-12-26), so it follows the SX126x
+/// where that chip can go. Two LR2021 don't mind that difference.
+fn sx126x_bitrate(bitrate_bps: u32) -> u32 {
+    const SX126X_CLOCK: u32 = 32 * 32_000_000;
+    if bitrate_bps > 300_000 {
+        return bitrate_bps;
+    }
+    let divider = SX126X_CLOCK / bitrate_bps;
+    (SX126X_CLOCK + divider / 2) / divider
+}
+
+/// SetGfskModulationParams: bit rate in bit/s, no pulse shaping, the next
+/// wider receive filter (the widest for more), deviation in Hz
+/// (LR2021_cmds_gfsk.cpp:10-18; ranges of LR2021_config.cpp)
+pub fn gfsk_modulation_params(params: &GfskParams) -> Result<[u8; 9], RadioError> {
+    if !(500..=2_000_000).contains(&params.bitrate_bps) || !(600..=500_000).contains(&params.deviation_hz) {
+        return Err(RadioError::InvalidConfiguration);
+    }
+    let filter = GFSK_RX_BANDWIDTHS
+        .iter()
+        .find(|(hz, _)| *hz >= params.rx_bandwidth_hz)
+        .map_or(0, |(_, code)| *code);
+    const SHAPING_NONE: u8 = 0x00;
+    let br = sx126x_bitrate(params.bitrate_bps).to_be_bytes();
+    let dev = params.deviation_hz.to_be_bytes();
+    Ok([br[0], br[1], br[2], br[3], SHAPING_NONE, filter, dev[1], dev[2], dev[3]])
+}
+
+/// SetGfskPacketParams (LR2021_cmds_gfsk.cpp:20-28): no address filter, an
+/// 8-bit length in front of the payload, inverted CRC-16, no whitening
+pub fn gfsk_packet_params(preamble_bits: u16, payload_len: u8) -> Result<[u8; 7], RadioError> {
+    if preamble_bits < u16::from(GFSK_PREAMBLE_DETECT_BITS) {
+        return Err(RadioError::InvalidConfiguration);
+    }
+    const VARIABLE_8BIT: u8 = 0x01;
+    const CRC16_INVERTED: u8 = 0x0A;
+    let [p1, p0] = preamble_bits.to_be_bytes();
+    Ok([
+        p1,
+        p0,
+        GFSK_PREAMBLE_DETECT_BITS,
+        VARIABLE_8BIT,
+        0,
+        payload_len,
+        CRC16_INVERTED << 4,
+    ])
+}
+
+/// SetGfskCrcParams: polynomial, then start value (LR2021_cmds_gfsk.cpp:38)
+pub const fn gfsk_crc_params() -> [u8; 8] {
+    let poly = GFSK_CRC_POLY.to_be_bytes();
+    let init = GFSK_CRC_INIT.to_be_bytes();
+    [0, 0, poly[0], poly[1], 0, 0, init[0], init[1]]
+}
+
+/// SetGfskSyncword: right-aligned in 8 bytes, then MSB first and its length
+/// in bits (LR2021_cmds_gfsk.cpp:48-55)
+pub const fn gfsk_sync_word_params(word: u32) -> [u8; 9] {
+    let w = word.to_be_bytes();
+    [0, 0, 0, 0, w[0], w[1], w[2], w[3], 0x80 | 32]
+}
+
+/// Average RSSI of a GetGfskPacketStatus reply, in -0.5 dBm steps
+/// (LR2021_cmds_gfsk.cpp:77-99)
+pub const fn gfsk_rssi_raw(status: &[u8; 6]) -> i16 {
+    ((status[2] as i16) << 1) | ((status[4] as i16 & 0x04) >> 2)
+}
 
 /// SetPacketType FLRC (RadioLib 7.8.1 LR2021_commands.h:369)
 pub const PACKET_TYPE_FLRC: u8 = 0x05;
@@ -684,8 +800,10 @@ pub fn bandwidth_value(bw: Bandwidth) -> Result<u8, RadioError> {
         Bandwidth::_125KHz => Ok(0x04),
         Bandwidth::_250KHz => Ok(0x05),
         Bandwidth::_500KHz => Ok(0x06),
+        Bandwidth::_203KHz => Ok(0x0D),
         Bandwidth::_406KHz => Ok(0x0E),
         Bandwidth::_812KHz => Ok(0x0F),
+        Bandwidth::_1000KHz => Ok(0x07),
         Bandwidth::_7KHz | Bandwidth::_10KHz | Bandwidth::_15KHz | Bandwidth::_20KHz => {
             Err(RadioError::UnavailableBandwidth)
         }

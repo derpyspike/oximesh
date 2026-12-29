@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
+
+# Who reaches this address can add nodes and send to them: there is no login.
+web = "127.0.0.1:8080"
+data = "/var/lib/oxilns"
+
+# The gateway's own GPS. The packet forwarder must not read it as well: take
+# gps_tty_path out of its file.
+# gps = "/dev/ttyS0"
+
+# Where the packet forwarder sends to, and the power of our answers in dBm.
+# gateway = "127.0.0.1:1700"
+# gateway_dbm = 14
+
+# The password goes to /etc/credstore/oxilns.mqtt-password, for root only.
+# [mqtt]
+# host = "broker.example"
+# user = "jenwan"
+# port = 1883
+# topic = "jenwan"
+# discovery = "homeassistant"
+# Lets everyone who may write to the broker command the nodes.
+# commands = false

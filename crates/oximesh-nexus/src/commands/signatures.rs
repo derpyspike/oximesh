@@ -13,8 +13,8 @@ use core::fmt::Write as _;
 
 use oximesh_store::nexus_vault::{fields, NexusVault};
 
+use crate::args::int;
 use crate::command::{Category, CommandSpec, Scope};
-use crate::commands::limits::atoi;
 use crate::context::NexusContext;
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -253,7 +253,7 @@ fn fsig(
         write!(out, "OM: Paging signatures...")?;
     } else if has_prefix("SET ") {
         let rest = args[4..].trim_start();
-        let slot = atoi(rest);
+        let slot = int(rest);
         if !(1..=8).contains(&slot) {
             write!(out, "OM: Slot must be 1-8.")?;
             return Ok(());
@@ -284,7 +284,7 @@ fn fsig(
             }
         }
     } else if has_prefix("OFF ") {
-        let slot = atoi(&args[4..]);
+        let slot = int(&args[4..]);
         if (1..=8).contains(&slot) {
             context.with_vault(&mut |vault| write_slot(vault, slot as usize - 1, None));
             write!(out, "OM: S{slot} cleared.")?;
@@ -306,7 +306,7 @@ mod tests {
     fn run(line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (FSIG.run)(&invocation, context, &mut response);
+        let _ = FSIG.answer(&invocation, context, &mut response);
         response
     }
 

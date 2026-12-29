@@ -46,31 +46,6 @@ fn word(text: &str, name: &str) -> bool {
         || (crate::args::starts_ci(text, name) && text.as_bytes().get(name.len()) == Some(&b' '))
 }
 
-/// C `strtoul(text, NULL, 16)` cast to a byte: leading spaces, a sign, an
-/// optional `0x`, then hex digits up to the first other character.
-fn strtoul_hex_byte(text: &str) -> u8 {
-    let text = text.trim_start_matches([' ', '\t']);
-    let (negative, text) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let text = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit()))
-        .unwrap_or(text);
-    let mut value: u64 = 0;
-    for digit in text.chars().map_while(|c| c.to_digit(16)) {
-        value = value.wrapping_mul(16).wrapping_add(u64::from(digit));
-    }
-    let value = if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    };
-    value as u8
-}
-
 /// `zeroHopListMask`: which list a view shows. `None` = all (the effective
 /// set); `Err` for an unknown name.
 fn list_target(target: &str) -> Result<(Option<Which>, &'static str), ()> {
@@ -174,15 +149,19 @@ fn zh(
         || prefix(p, "CB ").is_some()
     {
         switch(context, skip_token(p), config::AUTO_CLIENT);
-    } else if let Some(rest) = prefix(p, "ADD ") {
-        let id = strtoul_hex_byte(rest);
-        update_manual(context, &mut |mask| zero_hop::set(mask, id, true));
-        write!(out, "OM: ZH ID 0x{id:02X} ADDED")?;
-        return Ok(());
-    } else if let Some(rest) = prefix(p, "DEL ") {
-        let id = strtoul_hex_byte(rest);
-        update_manual(context, &mut |mask| zero_hop::set(mask, id, false));
-        write!(out, "OM: ZH ID 0x{id:02X} REMOVED")?;
+    } else if let Some(rest) = prefix(p, "ADD ").or_else(|| prefix(p, "DEL ")) {
+        let add = prefix(p, "ADD ").is_some();
+        match crate::args::relay_id(rest) {
+            Some(id) => {
+                update_manual(context, &mut |mask| zero_hop::set(mask, id, add));
+                let done = if add { "ADDED" } else { "REMOVED" };
+                write!(out, "OM: ZH ID 0x{id:02X} {done}")?;
+            }
+            None => {
+                let rest = crate::args::capped(rest, 20);
+                write!(out, "OM: ZH: '{rest}' is not a hex relay ID")?;
+            }
+        }
         return Ok(());
     } else if is("SYNC") {
         let mut ids = heapless::Vec::<u8, 128>::new();
@@ -428,7 +407,7 @@ mod tests {
     fn run(context: &mut TestContext, line: &str) -> (StdString, StdString) {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (ZH.run)(&invocation, context, &mut response).unwrap();
+        ZH.answer(&invocation, context, &mut response).unwrap();
         (response.reply().into(), response.report_text().into())
     }
 
@@ -481,7 +460,7 @@ mod tests {
             "OM: ZH ID 0x67 ADDED"
         );
         assert_eq!(
-            reply(&mut context, "/nexus-local ZH ADD zz"),
+            reply(&mut context, "/nexus-local ZH ADD 0"),
             "OM: ZH ID 0x00 ADDED"
         );
         assert_eq!(
@@ -559,14 +538,19 @@ mod tests {
 
     #[test]
     fn sync_and_hex_parsing() {
-        assert_eq!(strtoul_hex_byte(" 1FF"), 0xFF);
-        assert_eq!(strtoul_hex_byte("-1"), 0xFF);
-        assert_eq!(strtoul_hex_byte("0xg"), 0);
         let mut context = TestContext::default();
         // Neither test node is a favourite infrastructure node.
         assert_eq!(
             reply(&mut context, "/nexus-local ZH SYNC"),
             "OM: ZH SYNC OK (0 nodes)"
+        );
+        assert_eq!(
+            reply(&mut context, "/nexus-local ZH ADD xyz"),
+            "OM: ZH: 'xyz' is not a hex relay ID"
+        );
+        assert_eq!(
+            reply(&mut context, "/nexus-local ZH ADD !0a1b2c67"),
+            "OM: ZH ID 0x67 ADDED"
         );
     }
 }

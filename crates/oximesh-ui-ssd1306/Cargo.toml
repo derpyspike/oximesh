@@ -10,6 +10,12 @@ authors.workspace = true
 publish.workspace = true
 description = "SSD1306 status renderer for OxiMesh"
 
+[features]
+# The waypoints tab.
+waypoints = ["oximesh-ui/waypoints"]
+# The page that sends canned messages.
+canned = ["oximesh-ui/canned"]
+
 [dependencies]
 display-interface = "0.5"
 embedded-graphics.workspace = true

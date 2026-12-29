@@ -81,6 +81,9 @@ pub enum Route {
     /// Nowhere to answer later (the MeshCore app's CLI gets one reply per
     /// command): a late reply goes to the log.
     Log,
+    /// Back over LoRaWAN.
+    #[cfg(feature = "jenwan")]
+    JenWan,
 }
 
 impl Route {
@@ -90,6 +93,8 @@ impl Route {
             Route::Phone(route) => route.id,
             Route::Mesh(route) => route.header.id.as_u32(),
             Route::Log => 0,
+            #[cfg(feature = "jenwan")]
+            Route::JenWan => 0,
         }
     }
 }
@@ -128,7 +133,9 @@ pub(crate) fn place_ready() {
 /// is no storage task, so its jobs fail at once, and a full queue says so.
 pub fn wait(job: Deferred, route: Route) {
     // `EXT` runs on the external-flash task, not on internal storage.
-    let needs_storage = !matches!(job, Deferred::Ext(_));
+    // The readings come from the sensor tasks.
+    let is_reading = matches!(job, Deferred::Reading(_));
+    let needs_storage = !is_reading && !matches!(job, Deferred::Ext(_));
     if needs_storage && state::storage_unreadable() {
         let mut response = Response::new();
         if !matches!(job, Deferred::Files(_)) {
@@ -158,11 +165,28 @@ pub fn wait(job: Deferred, route: Route) {
         state::request_save(SaveRequest::NexusFiles);
     } else if is_ext_job {
         crate::ext_contacts::wake();
+    } else if is_reading {
+        crate::sensors::ask();
     }
 }
 
-/// Removes and returns the waiting jobs `pick` selects.
-fn take_waiting(pick: impl Fn(&Deferred) -> bool) -> Vec<(Deferred, Route), MAX_WAITING> {
+/// Called by the last sensor task that was asked for a reading: answers
+/// `TELEMETRY`, `ENV`, `POWER` and `SENSORS`.
+#[inline(never)]
+pub fn readings_done() {
+    for (job, route) in take_waiting(&|job| matches!(job, Deferred::Reading(_))) {
+        let Deferred::Reading(reading) = job else {
+            continue;
+        };
+        let mut response = Response::new();
+        let _ = reading.show(&mut super::NodeContext, &mut response);
+        deliver(route, &response);
+    }
+}
+
+/// Removes and returns the waiting jobs `pick` selects. One copy for all.
+#[inline(never)]
+fn take_waiting(pick: &dyn Fn(&Deferred) -> bool) -> Vec<(Deferred, Route), MAX_WAITING> {
     let mut taken = Vec::new();
     critical_section::with(|cs| {
         let mut waiting = WAITING.borrow(cs).borrow_mut();
@@ -190,7 +214,7 @@ pub fn save_finished(request: &SaveRequest, ok: bool) {
                 | (Deferred::FlushNodes { .. }, SaveRequest::Nodes)
         )
     };
-    for (job, route) in take_waiting(finished_by) {
+    for (job, route) in take_waiting(&finished_by) {
         let mut response = Response::new();
         job.finish(ok, &mut response);
         deliver(route, &response);
@@ -203,7 +227,7 @@ pub fn save_finished(request: &SaveRequest, ok: bool) {
 
 /// Called by the storage task: runs every waiting file command.
 pub fn run_file_jobs(files: &mut dyn Files) {
-    for (job, route) in take_waiting(|job| matches!(job, Deferred::Files(_))) {
+    for (job, route) in take_waiting(&|job| matches!(job, Deferred::Files(_))) {
         let Deferred::Files(job) = job else {
             continue;
         };
@@ -223,7 +247,7 @@ pub fn run_file_jobs(files: &mut dyn Files) {
 pub fn run_ext_jobs(
     run: &mut dyn FnMut(&oximesh_nexus::commands::ext::ExtJob) -> heapless::String<200>,
 ) {
-    for (job, route) in take_waiting(|job| matches!(job, Deferred::Ext(_))) {
+    for (job, route) in take_waiting(&|job| matches!(job, Deferred::Ext(_))) {
         let Deferred::Ext(job) = job else {
             continue;
         };
@@ -258,6 +282,8 @@ pub(crate) fn deliver(route: Route, response: &Response) {
             let _ = RADIO_COMMANDS.try_send(RadioCommand::SendDeferredReplies);
         }
         Route::Log => logln!("nexus: late reply: {}", response.reply()),
+        #[cfg(feature = "jenwan")]
+        Route::JenWan => crate::jenwan::answer(response),
     }
 }
 

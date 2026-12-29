@@ -520,6 +520,14 @@ type Decoded = (Event, Option<heapless::Vec<u8, 32>>);
 /// channel key of a group text), and whether it was addressed to us.
 #[inline(never)]
 fn decode(frame: &[u8]) -> (Option<Decoded>, bool) {
+    // The signature of an ADVERT takes tens of milliseconds: not under the
+    // companion's lock, where no interrupt runs.
+    let advert = oximesh_meshcore::FrameInfo::parse(frame)
+        .filter(|info| info.payload_type == oximesh_meshcore::PayloadType::Advert)
+        .map(|info| oximesh_meshcore::repeater::verify_advert(&frame[info.header_len..]));
+    if advert == Some(false) {
+        return (None, false);
+    }
     let channels = jc_channels();
     // The MeshCore app's own channels too, marked so their texts stay the
     // app's.
@@ -528,6 +536,9 @@ fn decode(frame: &[u8]) -> (Option<Decoded>, bool) {
     let wanted = with(|companion| companion.frame_secrets_needed(frame));
     make_secrets(&wanted);
     let (event, for_us, news) = with(|companion| {
+        if advert.is_some() {
+            companion.advert_is_verified();
+        }
         let event = companion.handle_frame(
             frame,
             channels

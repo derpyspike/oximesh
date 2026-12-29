@@ -194,6 +194,10 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
         board::HAS_GPS && cfg!(feature = "module-position-gps"),
     );
     oximesh_node::defaults::set_board_has_screen(board::HAS_SCREEN);
+    oximesh_node::defaults::set_screen_found(cfg!(any(
+        oximesh_pin = "i2c_oled_sda",
+        oximesh_display = "epd290"
+    )));
     // What OxiRNode answers about this device (RNode_Firmware values).
     #[cfg(feature = "persona-rnode")]
     oximesh_node::rnode::init(oximesh_rnode::host::Device {
@@ -275,12 +279,33 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
             oximesh_fw_esp32s3::display_task::display_task(i2c_bus, oled_reset, vext)
                 .expect("display task"),
         );
-        #[cfg(any(feature = "sensor-bme280", feature = "sensor-ina"))]
+        #[cfg(all(
+            any(feature = "sensor-bme280", feature = "sensor-ina"),
+            not(oximesh_pin = "i2c_sensors_sda")
+        ))]
         spawner.spawn(oximesh_fw_esp32s3::sensor_task::run(i2c_bus).expect("sensor task"));
         Some(i2c_bus)
     };
     #[cfg(not(oximesh_pin = "i2c_oled_sda"))]
     let shared_i2c: Option<&'static oximesh_fw_esp32s3::SharedI2c> = None;
+    // The board's second bus (C++ `Wire1`), where its sensors are.
+    #[cfg(all(
+        any(feature = "sensor-bme280", feature = "sensor-ina"),
+        oximesh_pin = "i2c_sensors_sda"
+    ))]
+    {
+        let mut i2c = I2c::new(
+            peripherals.I2C1,
+            I2cConfig::default().with_frequency(Rate::from_khz(100)),
+        )
+        .expect("sensor I2C config")
+        .with_sda(board_pin!(peripherals, i2c_sensors_sda))
+        .with_scl(board_pin!(peripherals, i2c_sensors_scl));
+        oximesh_i2c::scan::scan(&mut i2c, oximesh_fw_esp32s3::state::add_i2c_device);
+        static SENSOR_BUS: StaticCell<oximesh_fw_esp32s3::SharedI2c> = StaticCell::new();
+        let bus = SENSOR_BUS.init(critical_section::Mutex::new(RefCell::new(i2c)));
+        spawner.spawn(oximesh_fw_esp32s3::sensor_task::run(bus).expect("sensor task"));
+    }
     // Only the expander's radio reset reads the bus a second time.
     #[cfg(not(oximesh_pin = "radio_reset_pca9535-p13"))]
     let _ = shared_i2c;
@@ -400,14 +425,15 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
     {
         let uart = Uart::new(
             peripherals.UART0,
-            UartConfig::default().with_baudrate(115_200),
+            // Half of the 128 bytes: time for the interrupt to come.
+            UartConfig::default()
+                .with_baudrate(115_200)
+                .with_rx(esp_hal::uart::RxConfig::default().with_fifo_full_threshold(64)),
         )
         .expect("UART config")
         .with_rx(peripherals.GPIO44)
-        .with_tx(peripherals.GPIO43)
-        .into_async();
-        let (rx, tx) = uart.split();
-        spawner.spawn(oximesh_fw_esp32s3::phone_task::run_uart(tx, rx).expect("phone task"));
+        .with_tx(peripherals.GPIO43);
+        spawner.spawn(oximesh_fw_esp32s3::phone_task::run_uart(uart).expect("phone task"));
     }
     // The GPS on UART1: enable and standby lines owned by the GPS power
     // task, which follows gps_mode (enable at GPS_EN_ACTIVE, standby high to
@@ -477,6 +503,14 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
     #[cfg(feature = "module-status-message")]
     spawner
         .spawn(oximesh_fw_esp32s3::radio_task::status_message_task().expect("StatusMessage task"));
+    #[cfg(feature = "module-remote-hardware")]
+    spawner.spawn(oximesh_node::remote_hardware::watch_task().expect("GPIO report task"));
+    #[cfg(feature = "module-detection-sensor")]
+    spawner.spawn(oximesh_node::detection_sensor::task().expect("detection sensor task"));
+    #[cfg(feature = "module-serial")]
+    spawner.spawn(oximesh_fw_esp32s3::serial_task::run(peripherals.UART2).expect("serial task"));
+    #[cfg(feature = "module-store-forward")]
+    spawner.spawn(oximesh_node::store_forward::task().expect("Store & Forward task"));
     #[cfg(feature = "module-mesh-beacon")]
     spawner.spawn(oximesh_fw_esp32s3::radio_task::mesh_beacon_task().expect("MeshBeacon task"));
     #[cfg(feature = "radio-ota")]

@@ -125,7 +125,7 @@ fn defer(out: &mut Response, job: FileJob) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// `CAT` and `RM` need a file name; alone they are unknown, as in C++.
+/// `CAT` and `RM` need a file name.
 fn with_file(
     invocation: &Invocation<'_>,
     out: &mut Response,
@@ -133,8 +133,7 @@ fn with_file(
 ) -> Result<(), CommandError> {
     let name = invocation.args.trim_start_matches(' ');
     if name.is_empty() {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Ok(());
+        return Err(CommandError::Usage);
     }
     let name = &name[..floor_char_boundary(name, 63)];
     defer(
@@ -531,7 +530,8 @@ mod tests {
             .find(|spec| spec.matches(invocation.command))
             .unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, &mut TestContext::default(), &mut response).unwrap();
+        spec.answer(&invocation, &mut TestContext::default(), &mut response)
+            .unwrap();
         match response.deferred() {
             Some(Deferred::Files(job)) => job.clone(),
             other => panic!("{other:?}"),
@@ -660,11 +660,11 @@ mod tests {
     }
 
     #[test]
-    fn bare_cat_is_unknown() {
+    fn bare_cat_shows_its_usage() {
         let invocation = parse("/nexus-local CAT").unwrap();
         let mut response = Response::new();
-        (CAT.run)(&invocation, &mut TestContext::default(), &mut response).unwrap();
-        assert_eq!(response.reply(), "OM: Unknown command 'CAT'");
+        let _ = CAT.answer(&invocation, &mut TestContext::default(), &mut response);
+        assert!(response.reply().starts_with("OM: Usage: CAT"));
         assert_eq!(response.deferred(), None);
     }
 

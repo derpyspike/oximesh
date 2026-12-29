@@ -28,7 +28,8 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | CPU | CPU, CPUFREQ | OxiMesh-only: show/set ESP32 CPU clock (80/160/240 MHz), not saved |
 | G3 | G3, FRONTEND | Station G3 PA/LNA: C++ texts, jumper detection, vault bits staged until SAVE. Other boards answer `OM G3: only on a Station G3` (C++ does not build it there) |
 | WIFIOTA | WIFIOTA, OTA, OTAINFO | C++ text for `app1`, plus OxiMesh `Mode:` and `Booted:` lines |
-| OTAMODE | OTAMODE | OxiMesh-only: update through the OTA loader (MT) or A/B slots |
+| BLEOTA | BLEOTA, BLEDFU | OxiMesh-only, nRF52: reboots after 20 s into the bootloader's Bluetooth update mode (GPREGRET `0xA8`, as C++ `enterOTADfu`); needs a target from the mesh, like `REBOOT`. Not in the TCXO's `-oxicore-rnode-all` (flash) |
+| OTAMODE | OTAMODE | OxiMesh-only, ESP32 (nRF: "Only available on ESP32", as `WIFIOTA` and `ROLLBACK`): update through the OTA loader (MT) or A/B slots |
 | ROLLBACK | ROLLBACK | OxiMesh-only: boot the firmware in the other app slot |
 | OXIOTA | OXIOTA | OxiMesh-only, images with `radio-ota`: signed firmware updates over LoRa. `OXIOTA OFFER [ch]` offers the images this node holds to its neighbours (and serves them for a while), `OXIOTA QUERY [ch]` asks the neighbours what they hold, `OXIOTA STOP` ends receiving and serving, bare `OXIOTA` shows the status. See [`ota-protocol.md`](ota-protocol.md) and [`ota-plan.md`](ota-plan.md) |
 | SDS | SDS | OxiMesh-only, ESP32-S3 (deep sleep): `SDS [seconds]` puts the node into super deep sleep now: radio asleep, screen off, the chip in deep sleep, the wall clock kept in RTC memory. The timer (1 to 4,294,967 s, about 49.7 days) or the board's button wakes it, then it boots normally. Bare `SDS` sleeps the Meshtastic `power.sds_secs`, or the C++ default (a day for routers, else until the button); on a board without a wake button "until the button" is refused. Targeted only: never from a broadcast. nRF answers `not on this board` |
@@ -41,7 +42,7 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | ZH | ZH | Zero-Hop switches, manual mask (ADD/DEL/SYNC/CLEAR/EXPORT/IMPORT), the RAM-only auto router/client masks, LIST/SHORT/PAGED/LISTS views. Identical to C++ (text-diffed against Phantump) |
 | SETREBROADCAST | SETREBROADCAST, REBROADCAST | `SETREBROADCAST <mode>` and bare `REBROADCAST` only, as C++. Applies live and saves; C++ reboots (see differences) |
 | INFRA | INFRA | paged list of routers/repeaters with a user, our own node first; C++ title quirk `OM OM Infrastructure:`. Identical to C++ |
-| RELAYS | RELAYS, RY | per relay byte: direct/relayed/total, one byte or paged list. Identical to C++ |
+| RELAYS | RELAYS, RY | per relay byte: direct/relayed/total, one byte (always read as hex; C++ reads it as decimal without `0x`) or paged list |
 | SORTEDRELAYSTATS | SORTEDRELAYSTATS, SRY | the same sorted by total (top N), with shares. Identical to C++ |
 | HOPSTATS | HOPSTATS, HS | packets by hops used. Identical to C++ |
 | HOPMATRIX | HOPMATRIX, HM | packets by hop start and hops used. Identical to C++ |
@@ -60,7 +61,7 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | SETROLE | SETROLE | saved through the admin rules (role defaults, router NONE→ALL, NodeInfo ≥ 1 h) or `RAM`; applied at once (C++ reboots on a saved role change) |
 | SETPOWER / GETTXPOWER / IGNOREMQTT | SETPOWER, SETTXPOWER, SETPWR, GETTXPOWER, IGNOREMQTT, IGNORMQTT | Identical to C++ |
 | SETPREAMBLE / SETSYNCWORD | SETPREAMBLE, SETPRE, SETSYNCWORD, SETSW | vault overrides (RAM until SAVE), applied to the radio 5 s later. HW: SW 0x12 and back, preamble 32 |
-| SETLORA / PRESET | SETLORA, PRESET, SETPRESET | all 57 C++ presets (159 names, generated from the C++ table), band checks by radio chip; staged and applied 5 s later |
+| SETLORA / PRESET | SETLORA, PRESET, SETPRESET | all 57 C++ presets (159 names, generated from the C++ table) and the [Maxi presets](maxi-presets.md) (OxiMesh only, LR2021), band checks by radio chip; staged and applied 5 s later |
 | LORA-STATUS | LORA-STATUS, LRS | Identical to C++ (Hyb `OFF/0x14B4`: OxiMesh does not listen on the hybrid word yet) |
 | ADDCH / DELCH / SETCHNAME / SETCHPSK | ADDCH, DELCH, UDELCH, SETCHNAME, USETCHNAME, SETCHPSK, USETCHPSK | trusted channels protected unless the U form. Identical to C++; HW round trip on the V3 |
 | SHARE / DU | SHARE, DU, DECODEURL, ADDURL | SHARE byte-identical to C++ (nanopb's fixed macaddr included). DU/ADDURL also read the URL-safe `-`/`_` (deliberate difference, Jenny 2026-11-28: C++ skips them and cannot read most SHARE links) |
@@ -83,12 +84,12 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | HOPSCALE / HSC WANTS | HOPSCALE, HSC | HopScaling ported with its 21 C++ tests: hop histogram of RF-only packets, a run 30 s after boot then every 5 min, the state saved to `/prefs/hopScalingState.bin` (C++ layout, 522 B) at most once a day and before a graceful reboot (Jenny 2026-11-30; C++ after every hourly roll), congestion gate on the ~21 min smoothed channel utilisation (now in `airtime`), our own POSITION/TELEMETRY/NODEINFO/NEIGHBORINFO broadcasts capped to its hop. Upstream feature, so exactly as C++, quirks included (Jenny 2026-11-28): trimmed entries come back on reload, the 13-roll hold starts at the first scale-down. C++ texts, one line each (C++ runs the paged lines together). HW (V3): texts as Phantump; a traceroute from Phantump added an entry |
 | EXT / XFLASH | EXT, XFLASH | Wio Tracker L1 only, as C++: the P25Q16H on QSPI (single line, 2 MHz), partitions as C++ `NexusExtLayout.h` (2026-12-02): raw `ota` (1 MiB, the 16-byte OxiOTA header, v0 written when blank), then `ext` and `sec` (2 MiB: 256K + 768K, 8 MiB: 512K + 6.5M, other sizes 1/4 + 3/4 of the rest); an old layout needs `EXT FORMAT all`; background check/erase/format, STATUS/FORMAT/TEST with the C++ texts. littlefs v2 (C++ v1; a C++ volume is reformatted, it holds nothing). Other boards: unknown command, as C++ builds without it. Not yet on hardware |
 | RSSILOG / RSSITEL / SIGSTATS / LCS | RSSILOG, PL, RSSITEL, RT, SIGSTATS, SS, LORACHIPSTATS, LCS | C++ texts. RSSILOG: a 32-packet ring of new wire packets. SIGSTATS: wire/private counts and the noise floor (20 instant-RSSI readings, one per 5 s while the receiver idles, as C++). LCS: one chip sample per second, TX from our own transmits, the rest from an SX126x GetStatus read (no BUSY-pin check: lora-phy waits on BUSY instead). RT as SR plus channel/TX use, battery, power/environment sensors, die temperature and uptime days. HW (V3): all over serial and via `/nexus-device` from Phantump; texts as Phantump |
-| NOISE / FREQSCAN | NOISE, FREQSCAN | 100 instant-RSSI readings 10 ms apart (15 s / 300 bad readings at most), every 4th listed, avg/min/max. FREQSCAN moves to its frequency at SF7 for 5 s (deaf and silent) and back. Deliberate: the frequency/bandwidth line shows the real link (C++ prints `override_frequency`/`bandwidth`, 0 on a preset); a bare `FREQSCAN` answers the usage. HW (V3): NOISE at 869.62 MHz -99.5 dBm avg, FREQSCAN 869.40/125 and back |
-| PRESETSCAN / PRESETSWEEP | PRESETSCAN, PRESETSWEEP | OxiMesh only (not in C++). `PRESETSCAN <preset> [1-60 min]` (default 5) listens on a preset, sends nothing, and answers once back home: noise average, deviation, min and max, packets by protocol (MT Meshtastic, MC MeshCore, RN RNode, `?` unclear), bad CRCs and the strongest packet. `PRESETSWEEP [min]` does it for every different link in the preset table the radio can take (38 on an SX1262, 46 with 2.4 GHz on an LR2021), 5 min at home after each one. `CANCEL` stops either; over the mesh it is heard at home only. Over the mesh both need a targeted request. SX1262/SX1268 and LR2021 listen on the hybrid word, other radios on Meshtastic's (the answer says so). A signal the radio cannot decode there, such as another SF on the same frequency, counts as noise and shows as a high deviation and max. The protocol is judged by each packet's shape, so the counts are a good guess. While away the node is off its mesh and TX is off; RAM only, a reboot ends it. HW (V4, 2026-12-22): SFNARROW 14-17 packets a minute, a V3 there counted 14; back home it received as before 2.4 GHz on two LR2021 nodes, 2026-12-22 at -1 dBm: packets both ways on MADRID24 (406.25 kHz) and LF24 (812.5 kHz). |
+| NOISE | NOISE | 100 instant-RSSI readings 10 ms apart (15 s / 300 bad readings at most), every 4th listed, avg/min/max. Deliberate: the frequency/bandwidth line shows the real link (C++ prints `override_frequency`/`bandwidth`, 0 on a preset). HW (V3): NOISE at 869.62 MHz -99.5 dBm avg |
+| PRESETSCAN / PRESETSWEEP / FREQSCAN | PRESETSCAN, PRESETSWEEP, FREQSCAN | OxiMesh only (not in C++, whose FREQSCAN is a noise snapshot). `PRESETSCAN <preset> [1-60 min]` (default 5) listens on a preset, sends nothing, and answers once back home: noise average, deviation, min and max, packets by protocol (MT Meshtastic, MC MeshCore, RN RNode, `?` unclear), bad CRCs and the strongest packet. `PRESETSWEEP [min]` does it for every different link in the preset table the radio can take (38 on an SX1262, 46 with 2.4 GHz on an LR2021), 5 min at home after each one. `FREQSCAN <MHz> <kHz> [SF 5-12] [1-60 min]` (default SF7, 5 min; since 2026-12-26) is a PRESETSCAN on any link: 31, 62, 125, 250 or 500 kHz, 1000 on an LR2021, and 200, 400 and 800 for 2.4 GHz. `CANCEL` stops any of them; over the mesh it is heard at home only. Over the mesh all need a targeted request. SX1262/SX1268 and LR2021 listen on the hybrid word, other radios on Meshtastic's (the answer says so). A signal the radio cannot decode there, such as another SF on the same frequency, counts as noise and shows as a high deviation and max. The protocol is judged by each packet's shape, so the counts are a good guess. While away the node is off its mesh and TX is off; RAM only, a reboot ends it. HW (V4, 2026-12-22): SFNARROW 14-17 packets a minute, a V3 there counted 14; back home it received as before 2.4 GHz on two LR2021 nodes, 2026-12-22 at -1 dBm: packets both ways on MADRID24 (406.25 kHz) and LF24 (812.5 kHz). |
 | NETSCAN / CLIENTSCAN | NETSCAN, CLIENTSCAN | NETSCAN: a zero-hop broadcast traceroute, 60 s of every decoded sender (strongest signal kept), then the C++ report. CLIENTSCAN: sends `CLIENTSCAN Start (Ns)` with a fresh id and lists who repeats it (relay names, delay, RSSI, hops, SNR). A report that fits one message is sent as C++; a longer one is paged (C++ hand-splits it into `NETSCAN P2:` messages). Unit-tested; not run on air yet (they broadcast to the real mesh) |
 | SPLIT / APC | SPLIT, APC | C++ texts; the config is the vault `SPLIT_CONFIG` (SAVE persists it). Per frame, at queue time: CLIENT sends our frames on the second preset; ROOF sends relays from outside to the indoor nodes on it and relays from indoor nodes (zero-hop relay byte or favourite) to the mesh, with ECHO also indoors; APC lowers a unicast to a direct peer above 4 dB SNR by the excess (not below MIN). Deliberate: every SPLIT error form answers (C++ returns before replying); an echo is the same frame queued twice (C++ gives the copy a new id, which no longer matches the encryption nonce); ROOF_MSF refused without an LR2021, as C++. HW (V3): SPLIT CLIENT PWR=-9 arrived at Phantump at -48 dBm instead of -36; APC: traceroutes to Phantump at 5 dBm instead of 10 (log), -37.5 instead of -35 dBm at Phantump |
-| SETFSK / SETFLRC | SETFSK, SETFLRC | SETFLRC on an LR2021 (since 2026-12-04): the mesh link on FLRC, C++'s checks, texts and framing; RX wakes the host for whole frames only, as RadioLib routes it. Elsewhere "not supported on this radio". No driver has FSK, so SETFSK is refused (C++ claims FSK on an SX126x and accepts it, but its SX126x driver never switches modem) |
-| TM / ACC | TM, ACC | no traffic management module or accelerometer yet: the C++ texts of builds without them (as Phantump answers) |
+| SETFSK / SETFLRC | SETFSK, SETFLRC | The mesh link on FSK (SX1262 and LR2021, which hear each other) or FLRC (LR2021), RAM only, with C++'s checks, texts and wire format; elsewhere "not supported on this radio". See [`fsk-flrc.md`](fsk-flrc.md). FSK is in all ESP32-S3 images and in the nRF ones with room for it |
+| TM / ACC | TM, ACC | `TM`: counters and settings of traffic management, in images with the module, else the C++ text of builds without it. `ACC`: no accelerometer yet, the C++ text too (as Phantump answers) |
 | ALIAS | ALIAS | 16 four-letter names in the vault; every node lookup reads them. Identical to C++ |
 | MACRO | MACRO, MC, MR | 4 stored commands. One command answers for itself; a `;` sequence runs a step every 10 s and answers where `MR` came from; nesting stops at 3 with the C++ error. HW: steps 10.0 s apart |
 | GROUP | GROUP | 4 groups in the vault; `/nexus-group NAME cmd` over the mesh runs only on members. HW: member answered, non-member silent |
@@ -111,7 +112,7 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | RSSI | RSSI, RS | last decoded packet. **Differs from C++**, which reports the command packet's own signal and stays silent for a local command |
 | SHORTRSSI | SHORTRSSI, SR | |
 | CHASH | CHASH, CH, CHANNELS, CHHASHES | list only |
-| NODES | NODES | search by id/name substring |
+| NODES | NODES | search by id/name substring; asked over the mesh it sends five messages at most, then `N more: NODES <name>` (C++ sends them all) |
 | FNODE | FNODE | C++ detail block per match, paged as `Node Detail`; `!id` exact, >4 chars long name only |
 | NODEDB | NODEDB, DB | id/short/long lookup |
 | DBINFO | DBINFO | |
@@ -120,9 +121,9 @@ including its own (`CPU`, `OTAMODE`, `ROLLBACK`, `OXIOTA`, `SDS`, `WINTER`,
 | TELEMETRY | TELEMETRY | device metrics only |
 | UTIL | UTIL | |
 | LORA | LORA, LR | read-only |
-| CONVOLUTIONAL | CONVOLUTIONAL, CONV | C++ Nexus `93ee8a325`: an LR2021 sends every LoRa packet with the long interleaver and convolutional coding, `ON` or `8` = CR8 (4/6), `9` = CR9 (4/8), `OFF`. Only LR20xx chips decode it; receiving is unaffected (the header carries the rate). RAM only, gone after a reboot. LoRa only (refused while `SETFSK`/`SETFLRC` is on); other radios answer "LR2021 only". Its replies start with `JT`, not `OM` |
+| CONVOLUTIONAL | CONVOLUTIONAL, CONV | C++ Nexus `93ee8a325`: an LR2021 sends every LoRa packet with the long interleaver and convolutional coding, `ON` or `8` = CR8 (4/6), `9` = CR9 (4/8), `OFF`. Only LR20xx chips decode it; receiving is unaffected (the header carries the rate). Its air time is counted as sent, 4/6 or 4/8 (measured); C++ counts 4/8 or 4/9, so its duty cycle runs out sooner. RAM only, gone after a reboot. LoRa only (refused while `SETFSK`/`SETFLRC` is on); other radios answer "LR2021 only". Its replies start with `JT`, not `OM` |
 | SETADSB | SETADSB | OxiMesh-only, LR2021 images with `adsb`: `SETADSB ON` turns the radio into an ADS-B receiver on 1090 MHz instead of the mesh, `OFF` goes back. Local only. See [`quick-start.md`](quick-start.md) |
-| TIER | TIER | the C++ command (STATUS, MADRID, CAT, EU868, MAIN, SIDE, CLEAR, OFF, APPLY, SAVE, TX, TXCHANNEL), vault fields `multi_sf`/`tier_channels`; LR2021 boards only, as C++. The whole radio side of Nexus 2.8.301 (side detectors, main sync word, protocol by detector, TX on the channel's tier, replies on the request's tier, raw frames on their tier; see `docs/parity-plan.md`), 2026-12-01. `TIER CHUTIL` works on every board, as C++. OxiMesh only: `TX MAIN`, `CR <tier> <5-14\|OFF>` (a coding rate per tier; 13 and 14 are LR2021 only) `MCTX <tier\|AUTO>` (the tier MeshCore goes out on), `PWR <tier> <dBm\|OFF>`, `SPLIT` / `BRIDGE <MT\|MC> <tier> <tier>` (relays between two tiers) and `MADTEST1`-`4`, see `docs/architecture/hybrid-personas.md` |
+| TIER | TIER | the C++ command (STATUS, MADRID, CAT, EU868, MAIN, SIDE, CLEAR, OFF, APPLY, SAVE, TX, TXCHANNEL), vault fields `multi_sf`/`tier_channels`; LR2021 boards only, as C++. The whole radio side of Nexus 2.8.301 (side detectors, main sync word, protocol by detector, TX on the channel's tier, replies on the request's tier, raw frames on their tier; see `docs/parity-plan.md`), 2026-12-01. `TIER CHUTIL` works on every board, as C++. OxiMesh only: `TX MAIN`, `CR <tier> <5-14\|OFF>` (a coding rate per tier; 13 and 14 are LR2021 only) `MCTX <tier\|AUTO>` (the tier MeshCore goes out on), `PWR <tier> <dBm\|OFF>`, `SPLIT` / `BRIDGE` / `KEEP <MT\|MC> <tier> <tier>` (relays between two tiers, or each on its own) and `MADTEST1`-`4`, see `docs/architecture/hybrid-personas.md` |
 | BLE | BLE | Nexus 2.8.301: Bluetooth TX power, live and not saved. nRF52840 with S140 (every nRF release build): the SoftDevice levels -40..8 dBm as C++, applied to the connection at once and to advertising from its next start. Deliberate: ESP32-S3 shows its power (9 dBm, set at controller start) but cannot change it, since the controller blob and ROM have no runtime power call (`esp_ble_tx_power_set` is IDF source esp-radio does not carry), so `BLE <dBm>` answers "fixed on this build"; the same on the unused nRF trouble/SDC stack (0 dBm). Builds without BLE answer C++'s "no Bluetooth on this build" |
 | CHUTIL | CHUTIL, MSF CHUTIL, TIER CHUTIL | Nexus 2.8.301: channel use (60 s) and TX use (1 h) per SF, `*` the SF we send on, `?` frames of unknown SF; the C++ texts. `MSF` answers only `MSF CHUTIL` (the LR2021 `MSF` table command is not ported) |
 | TEXTSF / TEXTCSF | TEXTSF, TEXTCSF | Nexus 2.8.301: TEXT / TEXTC sent at `<sf>` with the sync word and power of the Meshtastic tier on that SF (pinned, so TIER leaves it); the C++ texts. SF5..12 on every radio. OxiMesh only: a message typed in the phone app as `/sf <5-12> <text>` goes out the same way, without the prefix (any channel or DM; anything else is sent as typed) |
@@ -168,10 +169,15 @@ Registered and answering; what is still missing:
 - **TIER**: the whole command, stored in the vault; only answers on LR2021
   boards (as C++), and its radio actions (preset switch, `APPLY`, clearing
   detectors) wait for the LR2021 driver.
-- **SETFSK / SETFLRC, mini presets**: answer "not supported on this radio" on
-  SX126x, as C++ does without an LR2021.
+- **SETFLRC, mini presets**: answer "not supported on this radio" on SX126x,
+  as C++ does without an LR2021. **SETFSK** answers it in the nRF images without FSK
+  ([`fsk-flrc.md`](fsk-flrc.md)).
 - **ENV / POWER / SENSORS**: read the sensors OxiMesh drives (BME280/BMP280,
   INA219/INA260 on the V3); the other C++ sensor drivers are not ported.
+  They and **TELEMETRY** read the sensors when asked and answer then; a
+  MeshCore CLI, which takes one answer at once, gets the last reading.
+- **Arguments**: a number, switch or name that cannot be read is refused and
+  nothing changes. C++ takes it as 0 or OFF.
 - **HELP**: topics exist for every registered command.
 
 ## Missing
@@ -179,9 +185,9 @@ Registered and answering; what is still missing:
 | Names | Waits for |
 |---|---|
 | `RNS` | the RNode status alias; `JRNODE STATUS` answers instead |
-| `FULLCONFIGDUMP` / `FCD` | not ported (a dump of every LocalConfig and ModuleConfig) |
-| `JW` / `LW` / `JENWAN` | JenWAN, not ported |
-| `JENTAG` | OxiTag, not ported |
+| `FULLCONFIGDUMP` / `FCD` | a dump of every LocalConfig and ModuleConfig, behind `cmd-full-config-dump` (ESP32 with PSRAM); needs a target |
+| `JW` / `LW` / `JENWAN` | JenWAN, the node as a LoRaWAN 1.0 end device, behind `jenwan` (ESP32 with PSRAM); EU868, EU433, IN865 and [ESP915](esp915.md) (Spain only); needs a target |
+| `JENTAG` | OxiTag, behind `jentag` (ESP32 with PSRAM); needs a target |
 
 ## Deliberate differences from C++
 
@@ -225,7 +231,7 @@ Registered and answering; what is still missing:
   OxiMesh had marked it dirty on every decoded packet and written it every
   5 minutes, and every write erases 4 KiB pages under the 128-byte
   LittleFS blocks (not safe against a reset mid-write).
-- OxiMesh-only commands: `CPU`, `OTAMODE`, `ROLLBACK`, `MQTT RAW`,
+- OxiMesh-only commands: `BLEOTA`, `CPU`, `OTAMODE`, `ROLLBACK`, `MQTT RAW`,
   `FAULTS` (alias `HEALTH`: subsystems running degraded or failed; each
   fault also goes to the phones' debug log as `fault: <part> <state>`
   lines, live and again to every phone that connects, like a crash report;
@@ -276,7 +282,7 @@ Registered and answering; what is still missing:
   own v76 layout with the same magic and CRC. Vaults before v77 load with
   no per-SF overrides.
 - Nexus vault v78 (OxiMesh, 2026-12-23): `tier_split` (16 bytes) is appended
-  for `TIER SPLIT` / `BRIDGE`; saved as v78 only while one is set, else as v77
+  for `TIER SPLIT` / `BRIDGE` / `KEEP`; saved as v78 only while one is set, else as v77
   (`docs/architecture/hybrid-personas.md` §7).
 - Oxi Backup on ESP32-S3 (2026-12-01): the same record in the first 4 KiB
   sector of the `coredump` partition (0x7F0000 on `default_8MB.csv`,
@@ -306,7 +312,9 @@ Registered and answering; what is still missing:
   (`crates/oximesh-store/tests/nrf_power_loss.rs`).
 - Failures degrade instead of stopping the node (Jenny, 2026-11-30): a
   radio that fails or hangs in init is reported (`FAULTS`) and parked
-  while BLE, USB, Wi-Fi and Nexus keep running; on nRF BLE starts before
+  while BLE, USB, Wi-Fi and Nexus keep running; a chip that
+  stays in standby for 10 s with the receiver armed is reported too (not on
+  the LR2021, which does not tell its state); on nRF BLE starts before
   the radio. A storage partition that does not mount is formatted only
   when it is fully erased: otherwise it is left untouched and the node
   runs on RAM defaults (a new BLE bond lives in RAM). On nRF a reset during
@@ -326,8 +334,8 @@ Registered and answering; what is still missing:
   (cyan new, yellow a dupe, green our own packet repeated by another node),
   and a magenta 50 ms flash every 2 s while `/nexus FAULTS` lists anything.
   C++ holds red and blue off.
-- `FULLCONFIGDUMP`/`FCD` is removed (Jenny, 2026-11-30: unused, and it
-  cost ~16 KB of nRF flash).
+- `FULLCONFIGDUMP`/`FCD` is not in the nRF images (Jenny, 2026-11-30:
+  unused, and it cost ~16 KB of nRF flash).
 - LR11x0 and LR2021 transmit with the long interleaver from boot (4/5, 4/6,
   4/8; 4/7 has none). C++ starts short (RadioLib `begin()` has no
   long-interleave option) and switches to long only on a live
@@ -414,4 +422,4 @@ answers.
 
 1. `STATS` breakdowns and full `COMPILATION` / `MCUINFO`.
 2. Sensor drivers beyond BME280/BMP280/INA219/INA260 (C++ has about 50).
-3. FSK on the LR2021.
+3. FSK in the nRF images that have no flash left for it.

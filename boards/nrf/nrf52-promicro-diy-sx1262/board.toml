@@ -37,6 +37,8 @@ dio1 = "P0_10"
 dio2_rf_switch = true
 rxen = "P0_17"
 tcxo_voltage_mv = 1800
+# Some modules have a crystal instead (C++ TCXO_OPTIONAL).
+tcxo_optional = true
 dcdc = true
 rx_boost = true
 
@@ -68,7 +70,7 @@ address = 0x3C
 # image's features and its subvariants. No `LNA`/`SETLNA`: no ProMicro DIY
 # board has a switchable LNA (Jenny, 2026-12-22).
 [release]
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin", "no-cmd-lna"]
+features = ["ble-s140", "module-traffic-management", "gfsk", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin", "sensor-bme280", "sensor-ina", "no-cmd-lna"]
 
 # The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
 # the full app (repeater and room-server management); repeater admin of this
@@ -80,7 +82,7 @@ features = ["meshcore-app", "mcapp-full"]
 # and everything that fits, OxiRNode included.
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "persona-rnode"]
+features = ["meshcore-app", "mcapp-full", "persona-rnode", "no-cmd-help"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

@@ -35,6 +35,9 @@ pub struct PhoneSession {
     notify: u32,
     streaming_reported: bool,
     disconnect_requested: bool,
+    /// The next stored reading the phone still gets ([`state::replay_packet`]).
+    #[cfg(feature = "module-status-message-rx")]
+    replay: Option<usize>,
 }
 
 impl PhoneSession {
@@ -47,6 +50,8 @@ impl PhoneSession {
             notify: 0,
             streaming_reported: false,
             disconnect_requested: false,
+            #[cfg(feature = "module-status-message-rx")]
+            replay: None,
         }
     }
 
@@ -85,6 +90,10 @@ impl PhoneSession {
     pub fn handle_frame(&mut self, payload: &[u8]) {
         match self.api.handle_to_radio(payload, &mut self.packet) {
             Ok(ToRadioEvent::ConfigRequested(_)) => {
+                #[cfg(feature = "module-status-message-rx")]
+                {
+                    self.replay = Some(0);
+                }
                 self.bump();
                 self.update_presence();
             }
@@ -134,6 +143,13 @@ impl PhoneSession {
                         let mut ours = outgoing.clone();
                         ours.from = state::our_num();
                         state::queue_phone_packet(ours);
+                    }
+                    #[cfg(feature = "module-waypoint")]
+                    if let Some(oximesh_proto::meshtastic::MeshPacket_::PayloadVariant::Decoded(
+                        data,
+                    )) = &outgoing.payload_variant
+                    {
+                        crate::waypoints::on_packet(state::our_num(), data);
                     }
                     let (id, channel) = (outgoing.id, outgoing.channel);
                     if RADIO_COMMANDS
@@ -307,6 +323,16 @@ impl PhoneSession {
         }
         while !self.api.is_packet_queue_full() {
             let Some(packet) = state::pop_text_backlog() else {
+                break;
+            };
+            if !self.api.push_packet(packet) {
+                break;
+            }
+        }
+        #[cfg(feature = "module-status-message-rx")]
+        while !self.api.is_packet_queue_full() {
+            let Some(packet) = self.replay.as_mut().and_then(state::replay_packet) else {
+                self.replay = None;
                 break;
             };
             if !self.api.push_packet(packet) {

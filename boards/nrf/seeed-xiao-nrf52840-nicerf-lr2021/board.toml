@@ -80,7 +80,7 @@ qspi_io3 = "P0_23"
 
 # Release images: the XIAO kit's, with the LR2021's ADS-B and without GPS.
 [release]
-features = ["ble-s140", "crash-capture", "module-external-notification", "persona-oxicore", "ext-contacts", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
+features = ["ble-s140", "module-traffic-management", "gfsk", "crash-capture", "module-external-notification", "persona-oxicore", "ext-contacts", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
 
 [[release.variant]]
 suffix = "oxicore"
@@ -92,6 +92,8 @@ suffix = "oxicore-rnode-all"
 # Without the Nexus `HELP` command and its texts (1,984 B over with it at
 # 4ed6208; Jenny, 2026-12-22).
 features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help"]
+# Without SETFSK: flash (2026-12-26).
+without = ["gfsk"]
 
 # As the kit's C++ env: the satellite NodeDBs off.
 [satellites]

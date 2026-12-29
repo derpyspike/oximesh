@@ -6,6 +6,10 @@ mod radio_kind_params;
 #[cfg(all(test, lora_phy_upstream_tests))]
 mod test;
 
+#[cfg(test)]
+mod clock_test;
+
+use core::sync::atomic::{AtomicBool, Ordering};
 use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::spi::*;
 pub use radio_kind_params::TcxoCtrlVoltage;
@@ -17,6 +21,9 @@ use crate::{InterfaceVariant, RadioKind, SpiInterface};
 use lora_modulation::BaseBandModulationParams;
 mod variant;
 pub use variant::*;
+
+/// A chip with `tcxo_optional` turned out to run from a crystal.
+pub static CRYSTAL_FOUND: AtomicBool = AtomicBool::new(false);
 
 // Maximum number of registers that can be added to the retention list
 const MAX_RETENTION_REGS: usize = 4;
@@ -35,6 +42,9 @@ const SX126X_MAX_LORA_SYMB_NUM_TIMEOUT: u8 = 248;
 
 // Time required for the TCXO to wakeup [ms].
 const BRD_TCXO_WAKEUP_TIME: u32 = 10;
+
+// GetDeviceErrors, low byte: the 32 MHz oscillator did not start.
+const XOSC_START_ERR: u8 = 1 << 5;
 
 // SetRx timeout argument for enabling continuous mode
 const RX_CONTINUOUS_TIMEOUT: u32 = 0xffffff;
@@ -59,6 +69,9 @@ pub struct Config<C: Sx126xVariant + Sized> {
     /// set `tcxo_ctrl` to `None`. An incorrect setting will cause transmission & receiving
     /// functions (e.g., `lora.tx()`, `lora.rx()`) to hang indefinitely.
     pub tcxo_ctrl: Option<TcxoCtrlVoltage>,
+    /// The module may have a crystal instead of the TCXO: if the TCXO does
+    /// not start, `init_lora` drops `tcxo_ctrl` and asks for another reset.
+    pub tcxo_optional: bool,
     /// Whether board is using optional DCDC in addition to LDO
     pub use_dcdc: bool,
     /// Whether to boost receive
@@ -70,6 +83,8 @@ pub struct Sx126x<SPI, IV, C: Sx126xVariant + Sized> {
     intf: SpiInterface<SPI, IV>,
     config: Config<C>,
     rx_no_crc: bool,
+    /// GFSK while set, read through [`Self::gfsk`]
+    gfsk: Option<GfskParams>,
 }
 
 impl<SPI, IV, C> Sx126x<SPI, IV, C>
@@ -85,7 +100,20 @@ where
             intf,
             config,
             rx_no_crc: false,
+            gfsk: None,
         }
+    }
+
+    /// The GFSK settings while the chip runs GFSK. Always `None` without the
+    /// `gfsk` feature, which leaves all GFSK code out.
+    fn gfsk(&self) -> Option<GfskParams> {
+        if cfg!(feature = "gfsk") { self.gfsk } else { None }
+    }
+
+    async fn set_packet_type(&mut self, packet_type: PacketType) -> Result<(), RadioError> {
+        self.intf
+            .write(&[OpCode::SetPacketType.value(), packet_type.value()], false)
+            .await
     }
 
     // Utility functions
@@ -234,6 +262,9 @@ where
         exit_mode: u8,
         timeout_ms: u32,
     ) -> Result<(), RadioError> {
+        if self.gfsk().is_some() {
+            return Err(RadioError::InvalidRadioMode);
+        }
         self.intf.iv.enable_rf_switch_rx().await?;
 
         let mut rx_gain_final = 0x94u8;
@@ -327,12 +358,24 @@ where
                 .write(&[OpCode::Calibrate.value(), 0b0111_1111], false)
                 .await?;
             self.intf.iv.wait_on_busy().await?;
+
+            if self.config.tcxo_optional {
+                self.config.tcxo_optional = false;
+                self.intf
+                    .read_with_status(&[OpCode::GetDeviceErrors.value()], &mut buf)
+                    .await?;
+                if buf[1] & XOSC_START_ERR != 0 {
+                    self.config.tcxo_ctrl = None;
+                    CRYSTAL_FOUND.store(true, Ordering::Relaxed);
+                    // Only a reset takes DIO3 back from the TCXO.
+                    return Err(RadioError::ResetNeeded);
+                }
+            }
         }
 
         // Enable LoRa packet engine...
-        self.intf
-            .write(&[OpCode::SetPacketType.value(), PacketType::LoRa.value()], false)
-            .await?;
+        self.gfsk = None;
+        self.set_packet_type(PacketType::LoRa).await?;
         // ...and network syncword
         let word = sync_word.to_be_bytes();
         let lora_syncword_set = [
@@ -346,6 +389,43 @@ where
         // Update register list to support warm starts from sleep mode
         self.update_retention_list().await?;
         Ok(())
+    }
+
+    fn supports_gfsk(&self) -> bool {
+        cfg!(feature = "gfsk")
+    }
+
+    /// The LoRa sync word has a register of its own and stays as it was.
+    async fn set_gfsk(&mut self, params: Option<GfskParams>) -> Result<bool, RadioError> {
+        if !cfg!(feature = "gfsk") {
+            return Ok(params.is_none());
+        }
+        let Some(params) = params else {
+            if self.gfsk.take().is_some() {
+                self.set_packet_type(PacketType::LoRa).await?;
+            }
+            return Ok(true);
+        };
+        // Checked before the chip changes modem
+        let modulation = gfsk_modulation_params(&params)?;
+        let packet = gfsk_packet_params(params.preamble_bits, u8::MAX)?;
+        self.set_packet_type(PacketType::GFSK).await?;
+        self.intf.write(&modulation, false).await?;
+        // 1 for any (G)FSK configuration, see `set_modulation_params`
+        let tx_modulation = self.reg_r_8(Register::TxModulation).await?;
+        self.reg_w_8(Register::TxModulation, tx_modulation | 0b100).await?;
+        self.intf.write(&packet, false).await?;
+        let [i1, i0] = GFSK_CRC_INIT.to_be_bytes();
+        let [p1, p0] = GFSK_CRC_POLY.to_be_bytes();
+        for (register, value) in [
+            (Register::CrcInitial, [i1, i0, p1, p0]),
+            (Register::Syncword, params.sync_word.to_be_bytes()),
+        ] {
+            let address = [OpCode::WriteRegister.value(), register.addr1(), register.addr2()];
+            self.intf.write_with_payload(&address, &value, false).await?;
+        }
+        self.gfsk = Some(params);
+        Ok(true)
     }
 
     async fn set_lora_sync_word(&mut self, sync_word: u16) -> Result<(), RadioError> {
@@ -512,6 +592,10 @@ where
     }
 
     async fn set_modulation_params(&mut self, mdltn_params: &ModulationParams) -> Result<(), RadioError> {
+        if self.gfsk().is_some() {
+            // `set_gfsk` wrote them, and they keep until the next switch
+            return Ok(());
+        }
         let spreading_factor_val = spreading_factor_value(mdltn_params.spreading_factor)?;
         let bandwidth_val = bandwidth_value(mdltn_params.bandwidth)?;
         let coding_rate_val = coding_rate_value(mdltn_params.coding_rate)?;
@@ -543,6 +627,10 @@ where
     }
 
     async fn set_packet_params(&mut self, pkt_params: &PacketParams) -> Result<(), RadioError> {
+        if let Some(gfsk) = self.gfsk() {
+            let params = gfsk_packet_params(gfsk.preamble_bits, pkt_params.short_payload_length()?)?;
+            return self.intf.write(&params, false).await;
+        }
         let op_code_and_pkt_params = [
             OpCode::SetPacketParams.value(),
             ((pkt_params.preamble_length >> 8) & 0xFF) as u8,
@@ -637,7 +725,9 @@ where
             RxMode::DutyCycle(_) | RxMode::Continuous | RxMode::SingleMs(_) => 0,
             RxMode::Single(n) => n,
         };
-        self.set_lora_symbol_num_timeout(num_symbols).await?;
+        if self.gfsk().is_none() {
+            self.set_lora_symbol_num_timeout(num_symbols).await?;
+        }
 
         let val = if self.config.rx_boost { 0x96 } else { 0x94 };
         self.reg_w_8(Register::RxGain, val).await?;
@@ -731,6 +821,13 @@ where
         if OpStatusErrorMask::is_error(read_status) {
             return Err(RadioError::OpError(read_status));
         }
+        if self.gfsk().is_some() {
+            // RxStatus, RssiSync, RssiAvg: no SNR. RssiAvg, as RadioLib.
+            return Ok(PacketStatus {
+                rssi: Rssi::from_quarter_dbm(-2 * pkt_status[2] as i16),
+                snr: Snr::from_quarter_db(0),
+            });
+        }
         // RssiPkt = -raw / 2 dBm, SnrPkt = raw (signed) / 4 dB
         let rssi = Rssi::from_quarter_dbm(-2 * pkt_status[0] as i16);
         let snr = Snr::from_quarter_db(pkt_status[1] as i8 as i16);
@@ -756,6 +853,10 @@ where
     }
 
     async fn get_frequency_error(&mut self, bandwidth_hz: u32) -> Result<Option<i32>, RadioError> {
+        if self.gfsk().is_some() {
+            self.rx_no_crc = false;
+            return Ok(None);
+        }
         let register = Register::FreqErrorRxCrc;
         let mut raw = [0u8; 3];
         self.rx_no_crc = false;
@@ -777,6 +878,9 @@ where
     }
 
     async fn get_rx_coding_rate(&mut self) -> Result<Option<u8>, RadioError> {
+        if self.gfsk().is_some() {
+            return Ok(None);
+        }
         let raw = self.reg_r_8(Register::LoraRxCodingRate).await?;
         Ok(Some((raw & 0x70) >> 4))
     }
@@ -804,6 +908,12 @@ where
             Some(RadioMode::Transmit) => {
                 irq_mask = IrqMask::TxDone.value() | IrqMask::RxTxTimeout.value();
                 dio1_mask = IrqMask::TxDone.value() | IrqMask::RxTxTimeout.value();
+            }
+            // GFSK: the end of a frame only. The preamble detector fires on
+            // noise and would keep waking the host.
+            Some(RadioMode::Receive(_)) if self.gfsk().is_some() => {
+                irq_mask = IrqMask::RxDone.value() | IrqMask::RxTxTimeout.value() | IrqMask::CRCError.value();
+                dio1_mask = irq_mask;
             }
             Some(RadioMode::Receive(_)) => {
                 irq_mask = IrqMask::All.value();
@@ -966,7 +1076,10 @@ where
                 if IrqMask::RxTxTimeout.is_set(irq_flags) {
                     return Err(RadioError::ReceiveTimeout);
                 }
-                if IrqMask::PreambleDetected.is_set(irq_flags) || IrqMask::HeaderValid.is_set(irq_flags) {
+                if IrqMask::HeaderValid.is_set(irq_flags) {
+                    return Ok(Some(IrqState::HeaderReceived));
+                }
+                if IrqMask::PreambleDetected.is_set(irq_flags) {
                     return Ok(Some(IrqState::PreambleReceived));
                 }
             }
@@ -1046,5 +1159,55 @@ mod frequency_error_tests {
         // full range at 500 kHz stays in i32
         assert_eq!(frequency_error_hz(0x0007_FFFF, 500_000), Some(253_952));
         assert_eq!(frequency_error_hz(10_000, 0), None);
+    }
+}
+
+#[cfg(test)]
+mod gfsk_tests {
+    use super::*;
+
+    /// 50 kbit/s, 25 kHz deviation, 117.3 kHz filter, 32 preamble bits, on
+    /// the numbers RadioLib's `beginFSK` computes for them.
+    #[test]
+    fn encodings_follow_radiolib() {
+        let params = GfskParams {
+            bitrate_bps: 50_000,
+            deviation_hz: 25_000,
+            rx_bandwidth_hz: 117_300,
+            preamble_bits: 32,
+            sync_word: 0x2D4B_D493,
+        };
+        assert_eq!(
+            gfsk_modulation_params(&params),
+            Ok([0x8B, 0x00, 0x50, 0x00, 0x00, 0x0B, 0x00, 0x66, 0x66])
+        );
+        // between two filters the wider one, above all the widest
+        let filter = |rx_bandwidth_hz| {
+            gfsk_modulation_params(&GfskParams {
+                rx_bandwidth_hz,
+                ..params
+            })
+            .unwrap()[5]
+        };
+        assert_eq!(filter(100_000), 0x0B);
+        assert_eq!(filter(4_800), 0x1F);
+        assert_eq!(filter(500_000), 0x09);
+        assert_eq!(
+            gfsk_packet_params(32, 200),
+            Ok([0x8C, 0, 32, 0x05, 32, 0, 0x01, 200, 0x06, 0])
+        );
+        for bad in [
+            GfskParams {
+                bitrate_bps: 300_001,
+                ..params
+            },
+            GfskParams {
+                deviation_hz: 200_001,
+                ..params
+            },
+        ] {
+            assert_eq!(gfsk_modulation_params(&bad), Err(RadioError::InvalidConfiguration));
+        }
+        assert_eq!(gfsk_packet_params(8, 200), Err(RadioError::InvalidConfiguration));
     }
 }

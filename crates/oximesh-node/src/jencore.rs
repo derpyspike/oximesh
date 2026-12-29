@@ -187,7 +187,7 @@ pub fn rx_link(link: LinkConfig) -> LinkConfig {
 
 /// `link` on a LoRa sync word; an FLRC link keeps its own.
 fn with_sync(mut link: LinkConfig, sync: u16) -> LinkConfig {
-    if !crate::flrc::is_flrc(&link) {
+    if !crate::alt_modem::is_alt(&link) {
         link.sync_word = oximesh_radio::SyncWord::Lora(sync);
     }
     link
@@ -408,33 +408,31 @@ pub fn advert_name() -> heapless::String<40> {
 /// Our signed ADVERT as a flood frame, not sent (the MeshCore app's
 /// `EXPORT_CONTACT` for ourselves); `None` without identity or time.
 pub fn self_advert(out: &mut [u8; repeater::MAX_FRAME_LEN]) -> Option<usize> {
+    signed_advert(out, true)
+}
+
+/// Our signed ADVERT. Signed outside the repeater's lock: no interrupt runs
+/// under it, and a signature takes tens of milliseconds.
+#[inline(never)]
+fn signed_advert(out: &mut [u8; repeater::MAX_FRAME_LEN], flood: bool) -> Option<usize> {
     let now_s = state::epoch_now()?;
-    let name = advert_name();
     let role = crate::routing::role().0 as u32;
     let position = crate::mc_companion::advert_position();
-    with(|repeater| {
+    let advertiser = with(|repeater| {
         repeater.node_type = repeater.config.advert_type_for_role(role);
         repeater.advert_position = position;
-        repeater.build_advert(out, &name, now_s, true)
-    })
+        repeater.advertiser(flood)
+    })?;
+    Some(advertiser.frame(&advert_name(), now_s, out))
 }
 
 fn queue_advert(flood: bool) -> bool {
-    let Some(now_s) = state::epoch_now() else {
+    let mut frame = [0u8; repeater::MAX_FRAME_LEN];
+    let Some(len) = signed_advert(&mut frame, flood) else {
         return false;
     };
-    let name = advert_name();
-    let role = crate::routing::role().0 as u32;
     let now = state::now_ms();
-    let position = crate::mc_companion::advert_position();
-    let queued = with(|repeater| {
-        repeater.node_type = repeater.config.advert_type_for_role(role);
-        repeater.advert_position = position;
-        let mut frame = [0u8; repeater::MAX_FRAME_LEN];
-        repeater
-            .build_advert(&mut frame, &name, now_s, flood)
-            .is_some_and(|len| repeater.queue_own_frame(&frame[..len], 0, now))
-    });
+    let queued = with(|repeater| repeater.queue_own_frame(&frame[..len], 0, now));
     if queued {
         state::log(format_args!(
             "jencore: {} ADVERT queued",
@@ -768,6 +766,14 @@ pub fn relay_due(now: u32) -> bool {
 /// Takes the due frame: its length and whether it is ours.
 pub fn take_due(out: &mut [u8; repeater::MAX_FRAME_LEN]) -> Option<(usize, bool)> {
     let now = state::now_ms();
+    // An ADVERT to relay is checked first, outside the lock (as signing).
+    while let Some((len, hash)) =
+        peek(|repeater| repeater.and_then(|repeater| repeater.advert_to_check(out, now)))
+    {
+        let valid = oximesh_meshcore::FrameInfo::parse(&out[..len])
+            .is_some_and(|info| repeater::verify_advert(&out[info.header_len..len]));
+        with_existing(|repeater| repeater.advert_checked(hash, valid));
+    }
     let mut taken = None;
     with_existing(|repeater| {
         taken = repeater

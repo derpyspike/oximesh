@@ -121,26 +121,32 @@ address = 0x5A
 [release]
 # OxiCore contacts on the QSPI flash; no Nexus GPIO (Jenny, 2026-12-03:
 # flash for OxiRNode).
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "module-environment-telemetry", "sensor-spa06", "persona-oxicore", "ext-contacts", "no-gpio", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
+features = ["ble-s140", "module-traffic-management", "gfsk", "crash-capture", "module-position-gps", "module-external-notification", "module-environment-telemetry", "sensor-spa06", "persona-oxicore", "ext-contacts", "no-gpio", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
 
 # The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
 # the full app (repeater and room-server management) and repeater admin of
 # this node,
 [[release.variant]]
 suffix = "oxicore"
-# Without the Nexus `HELP` command and its texts (3,136 B over with it at
-# 4ed6208; Jenny, 2026-12-22).
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "no-cmd-help"]
+# without the Nexus `HELP` command and its texts (Jenny, 2026-12-22) and `ZH`
+# (not needed on the X1; Jenny, 2026-12-27).
+features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "no-cmd-help", "no-cmd-zerohop"]
 
-# and everything that fits, OxiRNode included. Without the Nexus `HELP`
-# command and its texts: flash (320 B over with it at 3d42775; Jenny,
-# 2026-12-17). Nor `LNA`/`SETLNA`: the X1 has no front-end module
-# (Jenny, 2026-12-20). Nor `ZH`: the review fixes took the last of the
-# flash (Jenny, 2026-12-20). Nor `CHANNELSTATS`/`SORTEDCHANNELSTATS`: 864 B
-# over with `TIER SPLIT` (Jenny, 2026-12-23).
+# and everything that fits, OxiRNode included. Without repeater admin (18 KB):
+# the X1 is a tracker, hardly ever a repeater (Jenny, 2026-12-27). Nor `HELP`
+# and `ZH`, as above, nor `LNA`/`SETLNA`: the X1 has no front-end module
+# (Jenny, 2026-12-20).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help", "no-cmd-lna", "no-cmd-zerohop", "no-cmd-chs"]
+features = ["meshcore-app", "mcapp-full", "persona-rnode", "no-cmd-help", "no-cmd-zerohop", "no-cmd-lna"]
+
+# With LoRaWAN (JenWAN), for a node in a pocket: without what only a fixed
+# node needs (Jenny, 2026-12-28).
+[[release.variant]]
+suffix = "oxicore-rnode-jenwan"
+features = ["meshcore-app", "mcapp-full", "persona-rnode", "jenwan", "no-cmd-help", "no-cmd-zerohop", "no-cmd-lna", "no-cmd-chs", "no-cmd-netscan", "no-cmd-packetstats", "no-cmd-relaystats", "no-cmd-clientscan", "no-cmd-watch", "no-cmd-fwstats", "no-cmd-ratelimit", "no-cmd-fsig", "no-cmd-sfrole"]
+# FSK is the next to go when this gets too big (3.7 KB).
+without = ["module-traffic-management", "module-neighbor-info"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

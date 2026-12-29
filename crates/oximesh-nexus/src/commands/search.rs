@@ -44,13 +44,6 @@ pub const NODECRC: CommandSpec = CommandSpec {
     run: node_crc,
 };
 
-/// C++ matches these only with an argument (`"SEARCHRELAY "`); without one
-/// they are unknown commands.
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
 fn search_relay(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -58,23 +51,12 @@ fn search_relay(
 ) -> Result<(), CommandError> {
     let args = invocation.args.trim_start_matches(' ');
     if args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
-    // The documented "*A4" display form is hex, as the reply shows it (C++
-    // reads it with base 0, so *A4 was 0 and *12 was 0x0c); a bare number
-    // keeps C++ base 0 (240, 0xf0).
-    let id = match args.strip_prefix('*') {
-        Some(hex) => {
-            let digits = hex
-                .strip_prefix("0x")
-                .or_else(|| hex.strip_prefix("0X"))
-                .unwrap_or(hex);
-            let end = digits
-                .find(|c: char| !c.is_ascii_hexdigit())
-                .unwrap_or(digits.len());
-            u64::from_str_radix(&digits[..end], 16).unwrap_or(0) as u8
-        }
-        None => crate::args::strtoul_base0(args) as u8,
+    // Always hex, as the reply shows it (C++ too since 2026-12-15).
+    let Some(id) = crate::args::relay_id(args) else {
+        crate::args::not_a_relay(out, args)?;
+        return Ok(());
     };
     let names = relay_names::<63>(context, id);
     if names.is_empty() {
@@ -99,7 +81,7 @@ fn search_key(
 ) -> Result<(), CommandError> {
     let args = invocation.args.trim_start_matches(' ');
     if args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let mut key = [0u8; 32];
     if base64_decode(args, &mut key) != Some(32) {
@@ -175,7 +157,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> (StdString, StdString) {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         (response.reply().into(), response.report_text().into())
     }
 
@@ -183,7 +165,7 @@ mod tests {
     fn search_relay_forms() {
         let mut context = TestContext::default();
         assert_eq!(
-            run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY *0x67").0,
+            run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY 0x67").0,
             "OM Relay *67 Matches:\nUxie"
         );
         // The display form is hex: *67 and *f0, as the replies show them.
@@ -196,16 +178,16 @@ mod tests {
             "OM Relay *f0 Matches:\nVulp"
         );
         assert_eq!(
-            run(&mut context, &SEARCHRELAY, "/nexus-local SEARCHRELAY 240").0,
+            run(&mut context, &SEARCHRELAY, "/nexus-local SEARCHRELAY f0").0,
             "OM Relay *f0 Matches:\nVulp"
         );
         assert_eq!(
-            run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY 0x11").0,
+            run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY 11").0,
             "OM Relay *11: No matches in NodeDB"
         );
         assert_eq!(
             run(&mut context, &SEARCHRELAY, "/nexus-local SRELAY").0,
-            "OM: Unknown command 'SRELAY'"
+            "OM: Usage: SEARCHRELAY <[*]relay byte>"
         );
     }
 

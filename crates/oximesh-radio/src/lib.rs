@@ -169,7 +169,7 @@ pub enum SyncWord {
     /// LoRa two-byte register value.
     Lora(u16),
     /// GFSK sync word.
-    Gfsk(u64),
+    Gfsk(u32),
     /// FLRC sync word.
     Flrc(u32),
     /// None: the ADS-B receiver's detector looks for the preamble instead.
@@ -235,23 +235,14 @@ impl TxCoding {
         }
     }
 
-    /// The nearest plain denominator, 5..=8, for whoever knows only those.
+    /// The plain denominator of the same rate, 5..=8. Its air time is counted
+    /// with it too.
     pub const fn denominator(self) -> u8 {
         match self.0 {
             5..=8 => self.0,
             13 => 6,
             14 => 8,
             number => number - 4,
-        }
-    }
-
-    /// The denominator its air time is counted with: RadioLib times the
-    /// convolutional 4/6 and 4/8 as 4/8 and 4/9.
-    pub const fn airtime_denominator(self) -> u8 {
-        match self.0 {
-            13 => 8,
-            14 => 9,
-            _ => self.denominator(),
         }
     }
 }
@@ -299,6 +290,26 @@ impl LinkConfig {
             sync_word: SyncWord::Lora(sync_word),
             preamble: Preamble::LoraSymbols(preamble_len),
             packet: PacketConfig::lora(),
+        }
+    }
+
+    /// The link with the coding rate `TIER CR` calls `number`: 5 to 8 are the
+    /// plain ones, the others only an LR2021 sends ([`TxCoding`]).
+    pub const fn with_coding_number(mut self, number: u8) -> Self {
+        if let (Modulation::Lora(params), Some(coding)) =
+            (&mut self.modulation, TxCoding::new(number))
+        {
+            params.coding_rate = coding.denominator();
+            self.packet.tx_coding = if number > 8 { Some(coding) } else { None };
+        }
+        self
+    }
+
+    /// Its coding rate as [`Self::with_coding_number`] takes it.
+    pub const fn coding_number(&self) -> Option<u8> {
+        match self.packet.tx_coding {
+            Some(coding) => Some(coding.number()),
+            None => self.coding_rate(),
         }
     }
 
@@ -550,6 +561,12 @@ pub trait Radio {
     /// header) and the receive goes on; `Err(Corrupt)` a damaged frame.
     async fn service_receive(&mut self, buffer: &mut [u8]) -> Result<Option<RxInfo>, Self::Error>;
 
+    /// After [`Radio::service_receive`] said `Ok(None)`: the frame arriving
+    /// has shown its header, so it is one we can read and it will end.
+    fn header_seen(&self) -> bool {
+        false
+    }
+
     /// Runs CAD and, on activity, receives the frame for at most
     /// `timeout_ms`.
     ///
@@ -603,22 +620,19 @@ mod tests {
 
     #[test]
     fn tx_coding_numbers_map_to_the_chips_values() {
-        let of = |number| {
-            TxCoding::new(number)
-                .map(|cr| (cr.chip_value(), cr.denominator(), cr.airtime_denominator()))
-        };
+        let of = |number| TxCoding::new(number).map(|cr| (cr.chip_value(), cr.denominator()));
         let expected = [
             (4, None),
-            (5, Some((1, 5, 5))),
-            (6, Some((2, 6, 6))),
-            (7, Some((3, 7, 7))),
-            (8, Some((4, 8, 8))),
-            (9, Some((5, 5, 5))),
-            (10, Some((6, 6, 6))),
+            (5, Some((1, 5))),
+            (6, Some((2, 6))),
+            (7, Some((3, 7))),
+            (8, Some((4, 8))),
+            (9, Some((5, 5))),
+            (10, Some((6, 6))),
             (11, None),
-            (12, Some((7, 8, 8))),
-            (13, Some((8, 6, 8))),
-            (14, Some((9, 8, 9))),
+            (12, Some((7, 8))),
+            (13, Some((8, 6))),
+            (14, Some((9, 8))),
             (15, None),
         ];
         for (number, values) in expected {

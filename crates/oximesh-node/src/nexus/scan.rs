@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
 //! The signal log behind `RSSILOG` and the scans that answer later:
-//! `NETSCAN`, `CLIENTSCAN`, `NOISE` and `FREQSCAN` (C++ `NexusModule`
+//! `NETSCAN`, `CLIENTSCAN` and `NOISE` (C++ `NexusModule`
 //! `updateSigint`, `wantPacket`, `sniffPacket` and the `runOnce` scans).
 
 use alloc::boxed::Box;
@@ -156,6 +156,9 @@ fn send(packet: MeshPacket) -> bool {
 /// neighbours, then 60 s of noting who answers it. Jenny: only the
 /// traceroute replies to this scan count (C++ notes every packet heard).
 pub fn start_netscan() -> ScanStart {
+    if !state::tx_enabled() {
+        return ScanStart::Failed;
+    }
     let now = state::now_ms();
     if let Some(left) = seconds_left(&NETSCAN, now) {
         return ScanStart::Busy(left);
@@ -449,10 +452,8 @@ pub fn tick(now: u32) {
     }
 }
 
-/// A `NOISE` / `FREQSCAN` request for the radio task.
+/// A `NOISE` request for the radio task.
 pub struct NoiseJob {
-    /// `FREQSCAN`: MHz and kHz to listen on.
-    pub scan: Option<(f32, u16)>,
     /// Who asked.
     pub request: Request,
 }
@@ -461,19 +462,14 @@ static NOISE: Mutex<RefCell<Slot<NoiseJob>>> = Mutex::new(RefCell::new(Slot::new
 static NOISE_RUNNING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Queues a noise snapshot; false while one is waiting or running.
-pub fn start_noise(scan: Option<(f32, u16)>) -> bool {
+pub fn start_noise() -> bool {
     let Some(request) = super::current_request() else {
         return false;
     };
     if NOISE_RUNNING.swap(true, core::sync::atomic::Ordering::AcqRel) {
         return false;
     }
-    critical_section::with(|cs| {
-        NOISE
-            .borrow(cs)
-            .borrow_mut()
-            .set(NoiseJob { scan, request })
-    });
+    critical_section::with(|cs| NOISE.borrow(cs).borrow_mut().set(NoiseJob { request }));
     true
 }
 
@@ -498,13 +494,6 @@ pub fn finish_noise(job: NoiseJob, samples: Option<&[i16]>, retries: u32, mhz: f
             let mut raw: String<128> = String::new();
             for sample in samples.iter().step_by(4) {
                 let _ = write!(raw, "{sample},");
-            }
-            if job.scan.is_some() {
-                let _ = writeln!(
-                    text,
-                    "OM FREQSCAN ({mhz:.2}M):",
-                    mhz = oximesh_nexus::fixed::Fixed(mhz)
-                );
             }
             let _ = write!(
                 text,

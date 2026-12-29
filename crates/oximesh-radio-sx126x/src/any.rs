@@ -334,6 +334,17 @@ where
         each!(self, kind => kind.supports_flrc())
     }
 
+    async fn set_gfsk(
+        &mut self,
+        params: Option<lora_phy::mod_params::GfskParams>,
+    ) -> Result<bool, RadioError> {
+        each!(self, kind => kind.set_gfsk(params).await)
+    }
+
+    fn supports_gfsk(&self) -> bool {
+        each!(self, kind => kind.supports_gfsk())
+    }
+
     fn set_convolutional(&mut self, raw: u8) -> bool {
         each!(self, kind => kind.set_convolutional(raw))
     }

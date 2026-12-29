@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
+[Unit]
+Description=LoRaWAN network server for JenWAN nodes
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/oxilns /etc/oxilns/oxilns.toml
+Restart=always
+RestartSec=5
+DynamicUser=yes
+StateDirectory=oxilns
+StateDirectoryMode=0700
+UMask=0077
+# The broker's password, when /etc/credstore/oxilns.mqtt-password exists.
+ImportCredential=oxilns.mqtt-password
+ProtectSystem=strict
+ProtectHome=yes
+# Only the port of the GPS.
+DevicePolicy=closed
+DeviceAllow=/dev/ttyS0 rw
+SupplementaryGroups=dialout
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

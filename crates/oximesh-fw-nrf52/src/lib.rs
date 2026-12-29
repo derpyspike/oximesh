@@ -80,7 +80,14 @@ pub mod gps_task;
 pub mod phone_task;
 #[cfg(feature = "firmware")]
 pub mod radio_spi;
-#[cfg(all(feature = "firmware", oximesh_pin = "i2c_sensors_sda"))]
+#[cfg(all(
+    feature = "firmware",
+    any(
+        oximesh_pin = "i2c_sensors_sda",
+        feature = "sensor-bme280",
+        feature = "sensor-ina"
+    )
+))]
 pub mod sensors;
 #[cfg(feature = "firmware")]
 pub mod status_led;
@@ -276,23 +283,30 @@ pub fn init_state_platform() {
             cortex_m::asm::wfi();
         }
     });
-    state::set_dfu(|| {
-        #[cfg(feature = "ble-s140")]
-        if S140_ENABLED.load(core::sync::atomic::Ordering::Relaxed) {
-            // Keep the bootloader DFU magic while S140 owns POWER.
-            // SAFETY: SoftDevice calls (SVC) while S140 is enabled; GPREGRET register 0 is
-            // the bootloader's, valid index.
-            unsafe {
-                nrf_softdevice::raw::sd_power_gpregret_clr(0, 0xFF);
-                nrf_softdevice::raw::sd_power_gpregret_set(0, 0x57);
-            }
-            cortex_m::peripheral::SCB::sys_reset();
+    // The Adafruit bootloader's magics: 0x57 is the UF2 drive, 0xA8 the
+    // Bluetooth update (C++ `enterOTADfu`).
+    state::set_dfu(|| enter_bootloader(0x57));
+    #[cfg(not(feature = "no-cmd-bleota"))]
+    state::set_ble_dfu(|| enter_bootloader(0xA8));
+}
+
+/// Resets with `magic` in GPREGRET, which tells the bootloader its mode.
+#[cfg(feature = "firmware")]
+fn enter_bootloader(magic: u8) -> ! {
+    #[cfg(feature = "ble-s140")]
+    if S140_ENABLED.load(core::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: SoftDevice calls (SVC) while S140 is enabled and owns POWER;
+        // GPREGRET register 0 is the bootloader's, valid index.
+        unsafe {
+            nrf_softdevice::raw::sd_power_gpregret_clr(0, 0xFF);
+            nrf_softdevice::raw::sd_power_gpregret_set(0, u32::from(magic));
         }
-        embassy_nrf::pac::POWER
-            .gpregret()
-            .write(|w| w.set_gpregret(0x57));
-        cortex_m::peripheral::SCB::sys_reset()
-    });
+        cortex_m::peripheral::SCB::sys_reset();
+    }
+    embassy_nrf::pac::POWER
+        .gpregret()
+        .write(|w| w.set_gpregret(magic));
+    cortex_m::peripheral::SCB::sys_reset()
 }
 
 /// Switches `ble-s140` to the software RNG after the SoftDevice has reserved

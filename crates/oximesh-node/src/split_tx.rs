@@ -75,20 +75,36 @@ fn alt_link(config: &SplitConfig, home: &LinkConfig) -> LinkConfig {
         let home_mhz = home.frequency_hz as f32 / 1_000_000.0;
         let same = config.alt_freq == home_mhz
             && config.alt_bw == home_bw
-            && config.alt_cr == params.coding_rate;
+            && Some(config.alt_cr) == home.coding_number();
         if !same {
             params.bandwidth_hz = match config.alt_bw {
                 31 => 31_250,
                 62 => 62_500,
                 other => u32::from(other) * 1000,
             };
-            params.coding_rate = config.alt_cr;
             // f32 MHz, as C++ keeps it: 866.3 is 866.2999878 (12 Hz low, the
             // frequency C++ tunes too).
             link.frequency_hz = (f64::from(config.alt_freq) * 1_000_000.0 + 0.5) as u32;
+            return link.with_coding_number(config.alt_cr);
         }
     }
     link
+}
+
+/// The second preset's power, held to the region's limit and to that of a
+/// wide channel (the Maxi presets).
+fn alt_power(config: &SplitConfig) -> i8 {
+    let power = state::limit_tx_power(config.alt_tx_power);
+    let khz = oximesh_mesh::region::bw_code_to_khz(config.alt_bw);
+    let wide = oximesh_mesh::region::wide_channel_limit_dbm(
+        state::lora_config().region,
+        config.alt_freq,
+        khz,
+    );
+    match wide {
+        Some(limit) if !state::owner_is_licensed() => power.min(limit),
+        _ => power,
+    }
 }
 
 fn indoor(config: &SplitConfig, heard: &Heard) -> bool {
@@ -199,7 +215,7 @@ pub fn plan(
     tier_sfs: u8,
 ) -> (Option<TxOverride>, Option<TxOverride>) {
     // FLRC: everything goes out on the one FLRC link.
-    if crate::flrc::is_flrc(home) {
+    if crate::alt_modem::is_alt(home) {
         return (None, None);
     }
     if header.from.as_u32() == state::our_num() {
@@ -223,7 +239,7 @@ pub fn plan(
     let config = split_config();
     let alt = || TxOverride {
         link: alt_link(&config, home),
-        power_dbm: state::limit_tx_power(config.alt_tx_power),
+        power_dbm: alt_power(&config),
     };
     let ours = header.from.as_u32() == state::our_num();
     let (main, echo) = match config.mode() {
@@ -338,6 +354,44 @@ mod tests {
 
     fn set_split(config: SplitConfig) {
         state::with_nexus_vault(|vault| vault.set_bytes(fields::SPLIT_CONFIG, &config.encode()));
+    }
+
+    /// `SPLIT CLIENT MAXIFAST` from SFNarrow: 1000 kHz with the convolutional
+    /// rate, and 25 mW although EU_868 allows more.
+    #[test]
+    fn a_maxi_preset_as_the_second_one_keeps_its_rate_and_power() {
+        let home = LinkConfig::lora(
+            869_618_000,
+            LoRaParams {
+                spreading_factor: 7,
+                bandwidth_hz: 62_500,
+                coding_rate: 5,
+            },
+            0x24B4,
+            16,
+        );
+        let mut config = SplitConfig::decode(&[]);
+        config.alt_sf = 7;
+        config.alt_bw = 1000;
+        config.alt_cr = 13;
+        config.alt_freq = 863.5;
+        config.alt_tx_power = 22;
+        let link = super::alt_link(&config, &home);
+        assert_eq!(
+            (link.frequency_hz, link.bandwidth_hz()),
+            (863_500_000, Some(1_000_000))
+        );
+        assert_eq!(link.coding_number(), Some(13));
+        assert_eq!(super::alt_power(&config), 14);
+        // And back: the plain rate of the second preset, not home's.
+        config.alt_bw = 62;
+        config.alt_cr = 5;
+        config.alt_freq = 869.618;
+        let narrow = super::alt_link(&config, &link);
+        assert_eq!(
+            (narrow.packet.tx_coding, narrow.coding_rate()),
+            (None, Some(5))
+        );
     }
 
     #[test]

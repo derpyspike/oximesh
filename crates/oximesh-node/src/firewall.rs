@@ -107,6 +107,8 @@ pub fn bucket_status(bucket: Bucket) -> (f32, Counters) {
 /// C++ `CLRSTATS` for the firewall: every counter, and the rate-limit
 /// counters (not their tokens).
 pub fn clear_stats() {
+    #[cfg(feature = "opaque-to-phone")]
+    crate::opaque_phone::clear_counts();
     critical_section::with(|cs| {
         *STATS.borrow(cs).borrow_mut() = Stats::new();
         LIMITER.borrow(cs).borrow_mut().clear_counters();

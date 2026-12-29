@@ -11,6 +11,7 @@ members = [
     "crates/oximesh-fw-nrf52",
     "crates/oximesh-hybrid",
     "crates/oximesh-i2c",
+    "crates/oximesh-lorawan",
     "crates/oximesh-mesh",
     "crates/oximesh-meshcore",
     "crates/oximesh-meshcore-companion",
@@ -35,7 +36,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.95"
 license = "AGPL-3.0-or-later"
@@ -46,6 +47,7 @@ publish = false
 # Internal crates. Keeping the paths in one place prevents version drift
 # between firmware targets and host tools.
 oximesh-aprs = { path = "crates/oximesh-aprs" }
+oximesh-lorawan = { path = "crates/oximesh-lorawan" }
 oximesh-crypto = { path = "crates/oximesh-crypto" }
 oximesh-hybrid = { path = "crates/oximesh-hybrid" }
 oximesh-i2c = { path = "crates/oximesh-i2c" }

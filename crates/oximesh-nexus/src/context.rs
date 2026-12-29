@@ -314,6 +314,30 @@ impl FlrcSetting {
     }
 }
 
+/// Nexus `SETFSK <br> [dev] [rxbw] [pre]` (C++ `NexusAltModem` mode 1): the
+/// mesh link on FSK. RAM only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FskSetting {
+    /// Bit rate in bit/s.
+    pub bitrate_bps: u32,
+    /// Frequency deviation in Hz.
+    pub deviation_hz: u32,
+    /// Receive bandwidth in Hz.
+    pub rx_bandwidth_hz: u32,
+    /// Preamble bits as given.
+    pub preamble_bits: u16,
+}
+
+/// What `SETFSK` or `SETFLRC` put the mesh link on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AltModem {
+    /// `SETFSK`.
+    #[cfg(feature = "gfsk")]
+    Fsk(FskSetting),
+    /// `SETFLRC`.
+    Flrc(FlrcSetting),
+}
+
 /// What a `CONVOLUTIONAL` change came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConvolutionalChange {
@@ -321,7 +345,7 @@ pub enum ConvolutionalChange {
     Done,
     /// The radio has no convolutional rates (not an LR2021).
     Unsupported,
-    /// `SETFLRC` is on: LoRa only.
+    /// `SETFSK` or `SETFLRC` is on: LoRa only.
     AltModem,
 }
 
@@ -441,6 +465,8 @@ pub struct NodeSummary {
     pub public_key: Option<[u8; 32]>,
     /// A valid XEdDSA signature from it was seen (NodeInfo bitfield bit 9).
     pub xeddsa_signed: bool,
+    /// The key was verified by hand (NodeInfoLite bitfield bit 0).
+    pub key_verified: bool,
 }
 
 /// One node's full record, for `FNODE`.
@@ -1001,10 +1027,11 @@ pub struct SignalEntry {
     pub age_secs: u32,
 }
 
-/// A `PRESET` as `PRESETSCAN` and `PRESETSWEEP` listen on it.
+/// A `PRESET` as `PRESETSCAN` and `PRESETSWEEP` listen on it, or a link
+/// given by hand (`FREQSCAN`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScanPreset {
-    /// Its name.
+    /// Its name; empty for `FREQSCAN`.
     pub name: &'static str,
     /// Spreading factor.
     pub sf: u8,
@@ -1134,6 +1161,38 @@ pub struct HopScaleView {
     pub user_hop: u8,
 }
 
+/// A traffic management setting `TM` can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrafficSetting {
+    /// Seconds between identical positions of a node.
+    PositionInterval,
+    /// Seconds of the rate limit window.
+    RateWindow,
+    /// Packets of a node in that window.
+    RateMax,
+    /// Undecodable packets of a node in five minutes.
+    UnknownMax,
+}
+
+/// The traffic management module: its config and what it dropped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrafficManagement {
+    /// Seconds between identical positions of a node (0: off).
+    pub position_interval: u32,
+    /// Seconds of the rate limit window (0: off).
+    pub rate_window: u32,
+    /// Packets of a node in that window (0: off).
+    pub rate_max: u32,
+    /// Undecodable packets of a node in five minutes (0: off).
+    pub unknown_max: u32,
+    /// Positions dropped.
+    pub positions: u32,
+    /// Packets over the rate limit dropped.
+    pub rate_limited: u32,
+    /// Undecodable packets dropped.
+    pub unknown: u32,
+}
+
 /// Read/write access commands need from the firmware.
 ///
 /// Methods are intentionally cheap: handlers run on the phone task while the
@@ -1168,6 +1227,14 @@ pub trait NexusContext {
 
     /// Sets AUTOFORMAT (RAM; SAVE writes `/oximesh.bin`).
     fn set_autoformat(&mut self, _on: bool) {}
+
+    /// Writes C++ `FULLCONFIGDUMP`'s sections.
+    #[cfg(feature = "cmd-full-config-dump")]
+    fn write_config_dump(&self, _out: &mut dyn core::fmt::Write) {}
+
+    /// Runs `JW <args>` and writes its reply.
+    #[cfg(feature = "jenwan")]
+    fn jenwan(&mut self, _args: &str, _out: &mut dyn core::fmt::Write) {}
 
     /// `OXIOTA <args>`: writes the answer; false for unknown arguments.
     #[cfg(feature = "radio-ota")]
@@ -1264,6 +1331,17 @@ pub trait NexusContext {
 
     /// Sets and saves the screen brightness.
     fn set_screen_brightness(&mut self, _level: u8) {}
+
+    /// The traffic management module (`TM`); `None` when it is not built in.
+    fn traffic_management(&self) -> Option<TrafficManagement> {
+        None
+    }
+
+    /// Changes and saves one traffic management setting.
+    fn set_traffic_management(&mut self, _setting: TrafficSetting, _value: u32) {}
+
+    /// Sets the traffic management counters back to zero.
+    fn reset_traffic_management(&mut self) {}
 
     /// One peer node's full record (`FNODE`), when known.
     fn node_detail(&self, _num: u32) -> Option<NodeDetail> {
@@ -1414,6 +1492,12 @@ pub trait NexusContext {
         TraceStart::Failed
     }
 
+    /// Whether a command that shows a reading answers once the sensors have
+    /// been read again ([`crate::Deferred::Reading`]).
+    fn wait_for_readings(&self) -> bool {
+        false
+    }
+
     /// The latest environment reading.
     fn environment(&self) -> Option<EnvironmentReading> {
         None
@@ -1505,9 +1589,9 @@ pub trait NexusContext {
         ScanStart::Failed
     }
 
-    /// `NOISE` (`scan` `None`) or `FREQSCAN` (MHz, kHz): samples the noise
-    /// and answers later; false while sampling already.
-    fn start_noise(&mut self, _scan: Option<(f32, u16)>) -> bool {
+    /// `NOISE`: samples the noise and answers later; false while sampling
+    /// already.
+    fn start_noise(&mut self) -> bool {
         false
     }
 
@@ -1712,8 +1796,8 @@ pub trait NexusContext {
 
     /// The chip power for a configured power (C++ `getChipPower`: minus
     /// the PA gain on boards with one).
-    fn chip_power(&self, dbm: i32) -> i32 {
-        dbm
+    fn chip_power(&self) -> i32 {
+        self.lora().tx_power_dbm
     }
 
     /// Sets `lora.ignore_mqtt` and saves the config.
@@ -1732,14 +1816,14 @@ pub trait NexusContext {
     /// 5 s later, after the reply has gone out (C++ `pendingLoRaConfig`).
     fn stage_lora(&mut self, _change: LoraStage) {}
 
-    /// The `SETFLRC` setting as last given, `None` when off.
-    fn flrc(&self) -> Option<FlrcSetting> {
+    /// The `SETFSK`/`SETFLRC` setting as last given, `None` when off.
+    fn alt_modem(&self) -> Option<AltModem> {
         None
     }
 
-    /// Turns `SETFLRC` on or off; the radio follows 5 s later, after the
-    /// reply has gone out. False when the radio has no FLRC.
-    fn stage_flrc(&mut self, _setting: Option<FlrcSetting>) -> bool {
+    /// Turns `SETFSK`/`SETFLRC` on or off; the radio follows 5 s later, after
+    /// the reply has gone out. False when the radio lacks the modem.
+    fn stage_alt_modem(&mut self, _setting: Option<AltModem>) -> bool {
         false
     }
 
@@ -1781,11 +1865,21 @@ pub trait NexusContext {
     /// Schedules a reboot in `seconds` (C++ `adminModule->reboot`).
     fn reboot(&mut self, _seconds: u32) {}
 
+    /// Schedules a reboot into the bootloader's Bluetooth update mode;
+    /// false on a board without one.
+    fn ble_dfu(&mut self, _seconds: u32) -> bool {
+        false
+    }
+
     /// Sets `lora.tx_enabled` and saves the config.
     fn set_tx_enabled(&mut self, _enabled: bool) {}
 
-    /// Sets the owner's names in RAM (C++ `NAME`/`OWNER` do not save);
-    /// `short` is kept when `None`.
+    /// Why the mesh can't transmit now, or `None` when it can.
+    fn tx_blocked(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Sets the owner's names and saves them; `short` is kept when `None`.
     fn set_owner_names(&mut self, _short: Option<&str>, _long: &str) {}
 
     /// C++ `FIXMYINFO`: copies the owner's long and short name, hardware
@@ -1904,6 +1998,13 @@ pub trait NexusContext {
     /// Firewall counters since boot.
     fn firewall_stats(&self) -> Stats;
 
+    /// Packets we could not decrypt that went to the phone since boot: all,
+    /// and the DMs between two other nodes.
+    #[cfg(feature = "opaque-to-phone")]
+    fn forwarded_to_phone(&self) -> (u32, u32) {
+        (0, 0)
+    }
+
     /// Queue a write of the Rust-owned Nexus state.
     fn request_nexus_save(&mut self);
 
@@ -1976,6 +2077,8 @@ pub trait NexusContext {
 
 #[cfg(test)]
 pub(crate) struct TestContext {
+    /// Nodes `visit_nodes` shows after its two named ones.
+    pub crowd: u32,
     pub gps: Option<GpsStatus>,
     pub system: SystemInfo,
     pub ram: RamInfo,
@@ -1995,7 +2098,7 @@ pub(crate) struct TestContext {
     pub from_us: bool,
     pub sent: Vec<std::string::String, 8>,
     pub tier_radio_ok: bool,
-    pub flrc: Option<FlrcSetting>,
+    pub alt_modem: Option<AltModem>,
     pub adsb: AdsbStatus,
     pub convolutional: u8,
     pub saves: usize,
@@ -2071,6 +2174,7 @@ pub(crate) struct TestContext {
 impl Default for TestContext {
     fn default() -> Self {
         Self {
+            crowd: 0,
             gps: None,
             ram: RamInfo::default(),
             system: SystemInfo {
@@ -2143,7 +2247,7 @@ impl Default for TestContext {
             scan_result: ScanStart::Started,
             volt: Default::default(),
             tier_radio_ok: true,
-            flrc: None,
+            alt_modem: None,
             adsb: AdsbStatus::default(),
             convolutional: 0,
             saves: 0,
@@ -2344,6 +2448,7 @@ impl NexusContext for TestContext {
             has_user: true,
             public_key: None,
             xeddsa_signed: false,
+            key_verified: false,
         });
         let _ = nodes.push(NodeSummary {
             num: 0x2c3d_4ef0,
@@ -2360,6 +2465,7 @@ impl NexusContext for TestContext {
             has_user: true,
             public_key: None,
             xeddsa_signed: false,
+            key_verified: false,
         });
         for node in nodes.iter_mut() {
             node.favorite = self.favorites.contains(&node.num);
@@ -2368,7 +2474,12 @@ impl NexusContext for TestContext {
         nodes
             .iter()
             .filter(|node| !self.deleted.contains(&node.num))
-            .for_each(visit);
+            .for_each(&mut *visit);
+        let mut other = nodes[1].clone();
+        for num in 0..self.crowd {
+            other.num = 0x5000_0000 + num;
+            visit(&other);
+        }
     }
 
     fn position(&self) -> Option<PositionInfo> {
@@ -2478,15 +2589,15 @@ impl NexusContext for TestContext {
         self.tier_radio_ok
     }
 
-    fn flrc(&self) -> Option<FlrcSetting> {
-        self.flrc
+    fn alt_modem(&self) -> Option<AltModem> {
+        self.alt_modem
     }
 
-    fn stage_flrc(&mut self, setting: Option<FlrcSetting>) -> bool {
-        if self.system.board.radio != "LR2021" {
+    fn stage_alt_modem(&mut self, setting: Option<AltModem>) -> bool {
+        if matches!(setting, Some(AltModem::Flrc(_))) && self.system.board.radio != "LR2021" {
             return false;
         }
-        self.flrc = setting;
+        self.alt_modem = setting;
         true
     }
 
@@ -2498,7 +2609,7 @@ impl NexusContext for TestContext {
         if self.system.board.radio != "LR2021" {
             return ConvolutionalChange::Unsupported;
         }
-        if raw != 0 && self.flrc.is_some() {
+        if raw != 0 && self.alt_modem.is_some() {
             return ConvolutionalChange::AltModem;
         }
         self.convolutional = raw;
@@ -2735,9 +2846,27 @@ impl NexusContext for TestContext {
         self.scan_result
     }
 
-    fn start_noise(&mut self, scan: Option<(f32, u16)>) -> bool {
-        let _ = self.sent.push(std::format!("NOISE {scan:?}"));
+    fn start_noise(&mut self) -> bool {
         self.scan_result == ScanStart::Started
+    }
+
+    fn start_preset_scan(
+        &mut self,
+        preset: ScanPreset,
+        minutes: u8,
+        total: Option<u8>,
+    ) -> PresetScanStart {
+        if self.scan_result != ScanStart::Started {
+            return PresetScanStart::Busy;
+        }
+        let _ = self.sent.push(std::format!(
+            "SCAN {} {} {} SF{} {minutes}m {total:?}",
+            preset.name,
+            preset.freq_mhz,
+            preset.bw,
+            preset.sf
+        ));
+        PresetScanStart::Started
     }
 
     fn gpio_read(&mut self, pin: u8) -> Result<bool, GpioError> {

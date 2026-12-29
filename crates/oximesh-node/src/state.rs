@@ -24,6 +24,8 @@ use oximesh_mesh::{
     MAX_NODES,
 };
 use oximesh_persona::PersonaId;
+#[cfg(feature = "module-status-message-rx")]
+use oximesh_proto::meshtastic::NodeStatusEntry;
 use oximesh_proto::meshtastic::{
     ChannelFile, DeviceState, DeviceUIConfig, EnvironmentMetrics, HardwareModel, LocalConfig,
     LocalModuleConfig, MeshPacket, MeshPacket_, NodePositionEntry, PortNum, Position, PowerMetrics,
@@ -178,6 +180,15 @@ pub enum SaveRequest {
     BleBonds,
     /// Rewrite the Oxi Backup page from the live settings (when it changed).
     OxiBackup,
+    /// Persist the waypoints (`crate::waypoints`).
+    #[cfg(feature = "module-waypoint")]
+    Waypoints,
+    /// Persist the LoRaWAN settings and session (`crate::jenwan`).
+    #[cfg(feature = "jenwan")]
+    JenWan,
+    /// Persist the received texts (`crate::message_history`).
+    #[cfg(feature = "module-message-history")]
+    Messages,
 }
 
 /// Events to deliver to the phone task.
@@ -445,6 +456,8 @@ static RESET: Hook<fn() -> !> = Mutex::new(core::cell::Cell::new(None));
 static SHUTDOWN: Hook<fn() -> !> = Mutex::new(core::cell::Cell::new(None));
 /// Platform DFU callback.
 static DFU: Hook<fn() -> !> = Mutex::new(core::cell::Cell::new(None));
+/// Platform callback for the bootloader's Bluetooth update mode.
+static BLE_DFU: Hook<fn() -> !> = Mutex::new(core::cell::Cell::new(None));
 /// Platform OTA-loader preparation callback.
 /// Power action queued by admin.
 static POWER_ACTION: AtomicU8 = AtomicU8::new(0);
@@ -923,6 +936,16 @@ pub fn place_psram_buffers() {
     crate::nexus::deferred::place_ready();
     #[cfg(feature = "ip-modem")]
     crate::ip_modem::place_buffers();
+    #[cfg(feature = "module-traffic-management")]
+    crate::traffic_management::place();
+    #[cfg(feature = "module-status-message-rx")]
+    place_statuses();
+    #[cfg(feature = "module-waypoint")]
+    crate::waypoints::place();
+    #[cfg(feature = "module-message-history")]
+    crate::message_history::place();
+    #[cfg(feature = "jenwan")]
+    crate::jenwan::place();
 }
 
 /// Puts the satellite lists in PSRAM with the board's caps (0 keeps a list
@@ -946,6 +969,23 @@ pub fn move_satellites_to_psram(positions: usize, telemetry: usize, environment:
             true
         }
         _ => false,
+    }
+}
+
+/// Puts the status list in PSRAM (C++ `MAX_SATELLITE_NODES` entries).
+#[cfg(feature = "module-status-message-rx")]
+fn place_statuses() {
+    const STATUSES: usize = 250;
+    let bytes = STATUSES
+        * core::mem::size_of::<oximesh_mesh::SatelliteSlot<oximesh_proto::meshtastic::StatusMessage>>(
+        );
+    let align = core::mem::align_of::<
+        oximesh_mesh::SatelliteSlot<oximesh_proto::meshtastic::StatusMessage>,
+    >();
+    if let Some(start) = psram_take(bytes, align) {
+        // SAFETY: psram_take hands out each byte once, for good.
+        let slots = unsafe { oximesh_mesh::satellite_slots_in(start, bytes) };
+        critical_section::with(|cs| NODES.borrow(cs).borrow_mut().attach_statuses(slots));
     }
 }
 
@@ -1111,6 +1151,93 @@ pub fn resolve_heard_relayer(byte: u8) -> Option<u32> {
     }
 }
 
+/// The direct neighbour heard lately whose low byte is `byte`, if only one
+/// has it (C++ `resolveLastByte` with `requireDirectNeighbor`).
+#[cfg(feature = "module-neighbor-info-rx")]
+pub fn resolve_neighbour(byte: u8) -> Option<u32> {
+    let (now, epoch) = (oximesh_time::Millis::from_millis(now_ms()), epoch_now());
+    match resolve_byte(byte, &|record| record.is_fresh_neighbour(now, epoch)) {
+        ByteMatch::One(num) => Some(num),
+        ByteMatch::None | ByteMatch::Several => None,
+    }
+}
+
+/// The primary channel is the default one (C++ `isDefaultChannel`) in the
+/// slot its name gives (`uses_default_frequency_slot`).
+#[cfg(feature = "module-neighbor-info-rx")]
+pub fn on_default_channel_and_slot() -> bool {
+    let name = channel_name();
+    let lora = lora_config();
+    let mut unpinned = lora.clone();
+    unpinned.channel_num = 0;
+    let default_slot = lora.override_frequency == 0.0
+        && (lora.channel_num == 0
+            || u32::from(lora.channel_num)
+                == oximesh_mesh::region::resolve_frequency_slot(&unpinned, &name));
+    primary_is_default_channel() && default_slot
+}
+
+/// The channel has the default key and is named after the preset (C++
+/// `isDefaultChannel`).
+#[cfg(any(
+    feature = "module-neighbor-info-rx",
+    feature = "module-detection-sensor",
+    feature = "module-store-forward"
+))]
+pub fn is_default_channel(index: usize) -> bool {
+    let lora = lora_config();
+    channel_entry_for_index(index).is_some_and(|entry| {
+        entry.settings.psk.as_slice() == [1]
+            && channel_name_for(index)
+                == oximesh_mesh::region::modem_preset_name(lora.modem_preset, lora.use_preset)
+    })
+}
+
+/// [`is_default_channel`] of the primary channel.
+#[cfg(any(
+    feature = "module-neighbor-info-rx",
+    feature = "module-detection-sensor"
+))]
+pub fn primary_is_default_channel() -> bool {
+    is_default_channel(channel_entry().index)
+}
+
+/// The Store & Forward config while the module is on.
+#[cfg(feature = "module-store-forward")]
+pub fn store_forward_config() -> Option<oximesh_proto::meshtastic::ModuleConfig_::StoreForwardConfig>
+{
+    with_state(|state| {
+        state
+            .module_config
+            .store_forward()
+            .filter(|config| config.enabled)
+            .cloned()
+    })
+}
+
+/// The detection sensor's config while it is on and has a pin, with the
+/// role's default for its shortest gap (C++ `default_broadcast_interval_secs`).
+#[cfg(feature = "module-detection-sensor")]
+pub fn detection_sensor_config() -> Option<(
+    oximesh_proto::meshtastic::ModuleConfig_::DetectionSensorConfig,
+    u32,
+)> {
+    use oximesh_proto::meshtastic::Config_::DeviceConfig_::Role;
+    with_state(|state| {
+        let config = state.module_config.detection_sensor()?;
+        let router = matches!(state.config.device.role, Role::Router | Role::RouterLate);
+        let default_secs = if router { 12 * 60 * 60 } else { 60 * 60 };
+        (config.enabled && config.monitor_pin > 0).then(|| (config.clone(), default_secs))
+    })
+}
+
+/// The remote hardware module's config, once the app has set it.
+#[cfg(feature = "module-remote-hardware")]
+pub fn remote_hardware_config(
+) -> Option<oximesh_proto::meshtastic::ModuleConfig_::RemoteHardwareConfig> {
+    with_state(|state| state.module_config.remote_hardware().cloned())
+}
+
 /// What [`resolve_byte`] found.
 enum ByteMatch {
     None,
@@ -1269,6 +1396,15 @@ pub fn set_screen_brightness(level: u8) {
 /// Canned-message module text.
 pub fn canned_messages() -> String<201> {
     with_state(|state| state.canned_messages.clone())
+}
+
+/// Whether a canned message rings the bell of who gets it.
+#[cfg(feature = "module-canned-message")]
+pub fn canned_message_bell() -> bool {
+    with_state(|state| {
+        let config = state.module_config.canned_message();
+        config.is_some_and(|config| config.send_bell)
+    })
 }
 
 /// Replaces the canned-message module text.
@@ -1723,7 +1859,15 @@ fn load_node_records<R: micropb::PbRead>(
                     nodes.set_environment(num, entry.environment_metrics, now)
                 });
             }
-            // version (1) and status (5) are not kept, as before.
+            #[cfg(feature = "module-status-message-rx")]
+            5 => {
+                let mut entry = NodeStatusEntry::default();
+                entry.decode_len_delimited(decoder)?;
+                load_satellite(entry.num, |nodes, num, now| {
+                    nodes.set_status(num, entry.status, now)
+                });
+            }
+            // The version (1), and the lists this build does not keep.
             _ => decoder.skip_wire_value(tag.wire_type())?,
         }
     }
@@ -1801,6 +1945,75 @@ pub fn protect_node(num: u32, protection: oximesh_mesh::Protection, on: bool) ->
         None => {}
     }
     applied == Some(true)
+}
+
+/// The owner accepted `num`'s key in a key verification; `key` is the one
+/// it brought when we had none.
+#[cfg(feature = "module-key-verification")]
+pub fn commit_verified_key(num: u32, key: Option<[u8; 32]>) -> bool {
+    if let Some(key) = key {
+        ensure_node(num);
+        critical_section::with(|cs| {
+            let mut nodes = NODES.borrow(cs).borrow_mut();
+            if let Some(record) = nodes.get_mut(oximesh_mesh::NodeNum::from_u32(num)) {
+                if record.user.public_key.len() != 32 {
+                    record.user.public_key = heapless::Vec::from_slice(&key).unwrap_or_default();
+                }
+            }
+        });
+        mark_nodes_dirty();
+    }
+    protect_node(num, oximesh_mesh::Protection::Verified, true)
+}
+
+/// The serial module's config.
+#[cfg(feature = "module-serial")]
+pub fn serial_config() -> Option<oximesh_proto::meshtastic::ModuleConfig_::SerialConfig> {
+    with_state(|state| state.module_config.serial().cloned())
+}
+
+/// The short name of a node, when it has told us.
+#[cfg(feature = "module-serial")]
+pub fn node_short_name(num: u32) -> Option<String<8>> {
+    critical_section::with(|cs| {
+        let nodes = NODES.borrow(cs).borrow();
+        let name = &nodes
+            .get(oximesh_mesh::NodeNum::from_u32(num))?
+            .user
+            .short_name;
+        if name.is_empty() {
+            return None;
+        }
+        String::try_from(name.as_str()).ok()
+    })
+}
+
+/// The name and place of the node with position number `index`; an empty
+/// name when it has not told us.
+#[cfg(feature = "module-serial")]
+pub fn located_node(index: usize) -> Option<(String<40>, i32, i32)> {
+    let (num, latitude, longitude) = critical_section::with(|cs| {
+        let nodes = NODES.borrow(cs).borrow();
+        let place = nodes.positions().iter().nth(index);
+        place.map(|(num, position)| (num.as_u32(), position.latitude_i, position.longitude_i))
+    })?;
+    Some((node_long_name(num).unwrap_or_default(), latitude, longitude))
+}
+
+/// The name of a node, when it has told us.
+#[cfg(any(feature = "module-key-verification", feature = "module-serial"))]
+pub fn node_long_name(num: u32) -> Option<String<40>> {
+    critical_section::with(|cs| {
+        let nodes = NODES.borrow(cs).borrow();
+        let name = &nodes
+            .get(oximesh_mesh::NodeNum::from_u32(num))?
+            .user
+            .long_name;
+        if name.is_empty() {
+            return None;
+        }
+        String::try_from(name.as_str()).ok()
+    })
 }
 
 fn log_protected_limit(num: u32, protection: oximesh_mesh::Protection) {
@@ -2098,6 +2311,17 @@ impl LiveNodes {
         })
     }
 
+    #[cfg(feature = "module-status-message-rx")]
+    fn status(index: usize) -> Option<Option<NodeStatusEntry>> {
+        Self::nth(index, |nodes, index| {
+            nodes.statuses().iter().nth(index).map(|(num, status)| {
+                let mut entry = NodeStatusEntry::default();
+                entry.set_num(num.as_u32()).set_status(status.clone());
+                Some(entry)
+            })
+        })
+    }
+
     fn lite(index: usize) -> Option<Option<oximesh_proto::meshtastic::NodeInfoLite>> {
         Self::nth(index, |nodes, index| {
             nodes.iter().nth(index).map(|record| Some(record.to_lite()))
@@ -2170,6 +2394,8 @@ impl micropb::MessageEncode for LiveNodes {
             encode_live(encoder, 34, LIVE_ALL, LiveNodes::telemetry)?;
             encode_live(encoder, 50, LIVE_ALL, LiveNodes::environment)?;
         }
+        #[cfg(feature = "module-status-message-rx")]
+        encode_live(encoder, 42, LIVE_ALL, LiveNodes::status)?;
         Ok(())
     }
 
@@ -2186,6 +2412,8 @@ impl micropb::MessageEncode for LiveNodes {
         let size = size
             + size_live(LIVE_ALL, LiveNodes::telemetry)
             + size_live(LIVE_ALL, LiveNodes::environment);
+        #[cfg(feature = "module-status-message-rx")]
+        let size = size + size_live(LIVE_ALL, LiveNodes::status);
         size
     }
 }
@@ -2206,6 +2434,10 @@ pub async fn nodes_save_task() {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(NODES_SAVE_INTERVAL_SECS))
             .await;
         flush_nodes_if_dirty();
+        #[cfg(feature = "module-waypoint")]
+        crate::waypoints::flush_if_dirty();
+        #[cfg(feature = "module-message-history")]
+        crate::message_history::flush_if_dirty();
     }
 }
 
@@ -2325,6 +2557,23 @@ pub fn select_previous_channel() -> u8 {
     0
 }
 
+/// Set when a waypoint arrived.
+#[cfg(feature = "module-waypoint")]
+static WAYPOINT_SCREEN_REQUEST: AtomicBool = AtomicBool::new(false);
+
+/// Requests that the display switch to the waypoints tab.
+#[cfg(feature = "module-waypoint")]
+pub fn request_waypoint_screen() {
+    WAYPOINT_SCREEN_REQUEST.store(true, Ordering::Relaxed);
+    SCREEN_WAKE.signal(());
+}
+
+/// Takes the pending waypoints-tab request.
+#[cfg(feature = "module-waypoint")]
+pub fn take_waypoint_screen_request() -> bool {
+    WAYPOINT_SCREEN_REQUEST.swap(false, Ordering::Relaxed)
+}
+
 /// Requests that the display switch to the CHAN tab.
 pub fn request_chat_screen() {
     CHAT_SCREEN_REQUEST.store(true, Ordering::Relaxed);
@@ -2341,6 +2590,22 @@ pub fn channel_name() -> String<16> {
     channel_name_for(channel_entry().index)
 }
 
+/// C++ `isWellKnownChannel`: no key or a one-byte key, and named after a
+/// modem preset.
+#[cfg(feature = "module-traffic-management")]
+pub fn is_preset_channel(index: usize) -> bool {
+    use oximesh_proto::meshtastic::Config_::LoRaConfig_::ModemPreset;
+    let Some(entry) = channel_entry_for_index(index) else {
+        return false;
+    };
+    let name = channel_name_for(index);
+    entry.settings.psk.len() <= 1
+        && name != "Invalid"
+        && (0..32).any(|preset| {
+            oximesh_mesh::region::modem_preset_name(ModemPreset(preset), true) == name
+        })
+}
+
 /// Returns the name of one enabled channel slot.
 pub fn channel_name_for(index: usize) -> String<16> {
     let entry = channel_entry_for_index(index).unwrap_or_else(channel_entry);
@@ -2353,6 +2618,13 @@ pub fn channel_name_for(index: usize) -> String<16> {
         let _ = name.push_str(with_state(|state| unnamed_channel_name(&state.config.lora)));
     }
     name
+}
+
+/// The channels C++ never uses PKI on unless asked: `serial` and `gpio`.
+pub fn is_plain_channel(index: usize) -> bool {
+    let entry = channel_entry_for_index(index).unwrap_or_else(channel_entry);
+    let name = entry.settings.name.as_str();
+    name.eq_ignore_ascii_case("serial") || name.eq_ignore_ascii_case("gpio")
 }
 
 /// The active primary channel key.
@@ -2621,11 +2893,13 @@ crate::psram_cell::psram_static! {
 }
 
 /// The Nexus `WATCH` list (RAM only, as C++).
+#[cfg(not(feature = "no-cmd-watch"))]
 static WATCHLIST: Mutex<RefCell<oximesh_nexus::commands::watch::Watchlist>> = Mutex::new(
     RefCell::new(oximesh_nexus::commands::watch::Watchlist::new()),
 );
 
 /// Runs `f` on the `WATCH` list, in place.
+#[cfg(not(feature = "no-cmd-watch"))]
 pub fn with_watchlist<R>(f: impl FnOnce(&mut oximesh_nexus::commands::watch::Watchlist) -> R) -> R {
     critical_section::with(|cs| f(&mut WATCHLIST.borrow(cs).borrow_mut()))
 }
@@ -2860,15 +3134,15 @@ pub fn link_config() -> LinkConfig {
         (state.config.lora.clone(), primary)
     });
     let lora = lora_link(&lora, primary.as_str());
-    // Nexus SETFLRC: the same frequency on FLRC, the LoRa config parked.
-    match crate::flrc::setting() {
-        Some(setting) => crate::flrc::link(&lora, &setting),
+    // Nexus SETFSK/SETFLRC: the same frequency on that modem, the LoRa config parked.
+    match crate::alt_modem::setting() {
+        Some(setting) => crate::alt_modem::link(&lora, &setting),
         None => lora,
     }
 }
 
 /// The LoRa link for `lora` with this primary channel name, with the Nexus
-/// sync word and preamble overrides (no FLRC).
+/// sync word and preamble overrides (no FSK or FLRC).
 pub fn lora_link(
     lora: &oximesh_proto::meshtastic::Config_::LoRaConfig,
     primary_name: &str,
@@ -2899,7 +3173,7 @@ pub fn lora_link(
         preamble_override
     };
 
-    LinkConfig::lora(
+    let link = LinkConfig::lora(
         frequency_hz,
         LoRaParams {
             spreading_factor,
@@ -2908,7 +3182,8 @@ pub fn lora_link(
         },
         sync_word,
         preamble,
-    )
+    );
+    link.with_coding_number(coding_rate)
 }
 
 /// Frequency (Hz), bandwidth (Hz), SF and CR for `lora` with this primary
@@ -2928,7 +3203,8 @@ fn radio_params(
     } else {
         fallback.spreading_factor
     };
-    let coding_rate = if (5..=8).contains(&plan.coding_rate) {
+    // 13: the convolutional 4/6 of the Maxi presets, as `TIER CR` counts.
+    let coding_rate = if oximesh_radio::TxCoding::new(plan.coding_rate).is_some() {
         plan.coding_rate
     } else {
         fallback.coding_rate
@@ -2956,11 +3232,57 @@ pub fn sync_byte(register: u16) -> u8 {
 static STAGED_LORA: Mutex<RefCell<Option<(u32, oximesh_proto::meshtastic::Config_::LoRaConfig)>>> =
     Mutex::new(RefCell::new(None));
 
+/// The LoRa config a new change starts from: the staged one while it waits,
+/// else the running one. Two changes within 5 s add up.
+pub fn staged_lora() -> oximesh_proto::meshtastic::Config_::LoRaConfig {
+    critical_section::with(|cs| {
+        let staged = STAGED_LORA.borrow(cs).borrow();
+        staged.as_ref().map(|(_, lora)| lora.clone())
+    })
+    .unwrap_or_else(|| config().lora)
+}
+
 /// Stages `lora` to replace the LoRa config 5 s from now (C++
 /// `pendingLoRaConfig`); a later stage replaces an earlier one.
 pub fn stage_lora(lora: oximesh_proto::meshtastic::Config_::LoRaConfig) {
     let due = now_ms().wrapping_add(5_000).max(1);
     critical_section::with(|cs| *STAGED_LORA.borrow(cs).borrow_mut() = Some((due, lora)));
+}
+
+/// Changes one LoRa setting now, and in a staged config too: that one would
+/// put the old value back (`TX OFF` right after `SETLORA`). Saved.
+pub fn edit_lora(change: &dyn Fn(&mut oximesh_proto::meshtastic::Config_::LoRaConfig)) {
+    critical_section::with(|cs| {
+        if let Some((_, lora)) = STAGED_LORA.borrow(cs).borrow_mut().as_mut() {
+            change(lora);
+        }
+    });
+    edit_config(&mut |config| change(&mut config.lora));
+}
+
+/// Changes the config in place, applies it and saves it.
+pub fn edit_config(change: &mut dyn FnMut(&mut LocalConfig)) {
+    let mut config = config();
+    config
+        ._has
+        .set_device()
+        .set_position()
+        .set_power()
+        .set_lora();
+    change(&mut config);
+    set_config(config);
+    request_save(SaveRequest::Config);
+}
+
+/// The same for the telemetry module's config.
+pub fn edit_telemetry(
+    change: &mut dyn FnMut(&mut oximesh_proto::meshtastic::ModuleConfig_::TelemetryConfig),
+) {
+    let mut modules = module_config();
+    modules._has.set_telemetry();
+    change(&mut modules.telemetry);
+    set_module_config(modules);
+    request_save(SaveRequest::ModuleConfig);
 }
 
 /// Applies a staged LoRa config whose time has come: saves it and reloads
@@ -2985,7 +3307,7 @@ pub fn apply_staged_lora(now: u32) {
 
 /// The region's power limit in dBm (C++ `powerLimit`), 0 when it has none.
 pub fn region_tx_limit_dbm() -> i8 {
-    with_state(|state| region_power_limit(state.config.lora.region))
+    with_state(|state| oximesh_mesh::region::power_limit_dbm(&state.config.lora))
 }
 
 /// `power` held to the region's limit unless the owner is licensed, as
@@ -2993,7 +3315,7 @@ pub fn region_tx_limit_dbm() -> i8 {
 /// review NX-09).
 pub fn limit_tx_power(power: i8) -> i8 {
     with_state(|state| {
-        let limit = region_power_limit(state.config.lora.region);
+        let limit = oximesh_mesh::region::power_limit_dbm(&state.config.lora);
         if limit != 0 && power > limit && !state.owner.is_licensed {
             limit
         } else {
@@ -3002,27 +3324,47 @@ pub fn limit_tx_power(power: i8) -> i8 {
     })
 }
 
-/// Configured transmit power, or the safe default when unset.
-pub fn tx_power_dbm() -> i8 {
-    tx_power_dbm_in(with_state(|state| state.config.lora.region))
+/// `power` held to the configured TX power, for JenWAN, which picks its own
+/// (Jenny, 2026-12-28).
+pub fn within_tx_power(power: i8) -> i8 {
+    with_state(|state| lower_power(power, state.config.lora.tx_power))
 }
 
-/// The configured TX power as it runs in `region`.
-pub fn tx_power_dbm_in(region: oximesh_proto::meshtastic::Config_::LoRaConfig_::RegionCode) -> i8 {
-    with_state(|state| {
-        // C++ RadioInterface: 0 means the region's limit, and an unlicensed
-        // owner never goes above it.
-        let limit = region_power_limit(region);
-        let mut power = state.config.lora.tx_power;
-        if power == 0 || (power > limit && !state.owner.is_licensed) {
-            power = limit;
-        }
-        if power == 0 {
-            17
-        } else {
-            power
-        }
-    })
+/// The lower of the two; a `configured` of 0 is unset and holds nothing back.
+fn lower_power(power: i8, configured: i8) -> i8 {
+    if configured == 0 {
+        power
+    } else {
+        power.min(configured)
+    }
+}
+
+/// Configured transmit power, or the safe default when unset.
+pub fn tx_power_dbm() -> i8 {
+    with_state(|state| tx_power_with(state, &state.config.lora))
+}
+
+/// The configured TX power as it runs on `lora`'s region and channel.
+pub fn tx_power_dbm_on(lora: &oximesh_proto::meshtastic::Config_::LoRaConfig) -> i8 {
+    with_state(|state| tx_power_with(state, lora))
+}
+
+fn tx_power_with(
+    state: &RuntimeState,
+    lora: &oximesh_proto::meshtastic::Config_::LoRaConfig,
+) -> i8 {
+    // C++ RadioInterface: 0 means the region's limit, and an unlicensed
+    // owner never goes above it.
+    let limit = oximesh_mesh::region::power_limit_dbm(lora);
+    let mut power = state.config.lora.tx_power;
+    if power == 0 || (power > limit && !state.owner.is_licensed) {
+        power = limit;
+    }
+    if power == 0 {
+        17
+    } else {
+        power
+    }
 }
 
 /// The board's PA gain (C++ `TX_GAIN_LORA`: one value, or a curve per
@@ -3069,13 +3411,6 @@ pub fn chip_power(wanted: i8) -> i8 {
     power.clamp(-9, i16::from(max_chip)) as i8
 }
 
-/// C++ `regions[].powerLimit` in dBm. A code missing from C++'s table (such
-/// as UA_868) falls through to its UNSET row, as C++'s lookup does.
-fn region_power_limit(region: oximesh_proto::meshtastic::Config_::LoRaConfig_::RegionCode) -> i8 {
-    // C++ `regions[]` (oximesh_mesh::region); unknown codes use UNSET's row.
-    oximesh_mesh::region::region_info(region).power_limit_dbm as i8
-}
-
 /// A snapshot of the current `config.proto`.
 pub fn config() -> LocalConfig {
     with_state(|state| state.config.clone())
@@ -3117,12 +3452,20 @@ pub fn bluetooth_enabled() -> bool {
         .unwrap_or(true)
 }
 
-/// Configured BLE pairing mode.
+/// The BLE pairing mode in use: the configured one, but never a random PIN
+/// without a screen, or where none was found at boot. Nobody could read it
+/// there, so nobody could pair (Jenny, 2026-12-26; an older firmware's
+/// settings may still ask for one).
 pub fn bluetooth_mode() -> oximesh_proto::meshtastic::Config_::BluetoothConfig_::PairingMode {
-    config()
+    use oximesh_proto::meshtastic::Config_::BluetoothConfig_::PairingMode;
+    let mode = config()
         .bluetooth()
         .map(|bluetooth| bluetooth.mode)
-        .unwrap_or(oximesh_proto::meshtastic::Config_::BluetoothConfig_::PairingMode::FixedPin)
+        .unwrap_or(PairingMode::FixedPin);
+    if mode == PairingMode::RandomPin && !crate::defaults::screen_found() {
+        return PairingMode::FixedPin;
+    }
+    mode
 }
 
 /// Configured fixed BLE pairing PIN.
@@ -3294,8 +3637,20 @@ pub fn ensure_identity(seed: [u8; 32]) -> bool {
 }
 
 /// The current PKI identity restored from `/prefs`, if a valid key is present.
+///
+/// Its public key is derived once and kept while the private key is the same.
+/// It was derived for every DM, with the state locked: no interrupt ran for
+/// more than 11 ms, and the V3 lost what an app sent over USB meanwhile.
 pub fn pki_identity() -> Option<PkiIdentity> {
-    with_state(|state| identity_from_config(&state.config))
+    static KEPT: Mutex<RefCell<Option<PkiIdentity>>> = Mutex::new(RefCell::new(None));
+    let private = with_state(|state| private_key(&state.config))?;
+    let kept = critical_section::with(|cs| KEPT.borrow(cs).borrow().clone());
+    if let Some(identity) = kept.filter(|identity| *identity.private_key() == private) {
+        return Some(identity);
+    }
+    let identity = PkiIdentity::from_private(private);
+    critical_section::with(|cs| *KEPT.borrow(cs).borrow_mut() = Some(identity.clone()));
+    Some(identity)
 }
 
 /// True when `public_key` is in the configured remote-admin allowlist.
@@ -3476,13 +3831,11 @@ pub fn peer_public_key(num: u32) -> Option<[u8; 32]> {
 
 #[inline(never)]
 fn identity_from_config(config: &LocalConfig) -> Option<PkiIdentity> {
-    let security = config.security()?;
-    if security.private_key.len() != 32 {
-        return None;
-    }
-    let mut private = [0u8; 32];
-    private.copy_from_slice(&security.private_key);
-    Some(PkiIdentity::from_private(private))
+    private_key(config).map(PkiIdentity::from_private)
+}
+
+fn private_key(config: &LocalConfig) -> Option<[u8; 32]> {
+    config.security()?.private_key.as_slice().try_into().ok()
 }
 
 /// Replaces the owner and updates the device record.
@@ -3790,6 +4143,8 @@ pub enum PowerAction {
     Shutdown = 2,
     /// Enter the bootloader/DFU path.
     Dfu = 3,
+    /// Enter the bootloader's Bluetooth update mode.
+    BleDfu = 4,
 }
 
 /// Installs the platform reset callback.
@@ -3830,6 +4185,11 @@ pub fn set_shutdown(shutdown: fn() -> !) {
 /// Installs the platform DFU callback.
 pub fn set_dfu(dfu: fn() -> !) {
     install(&DFU, dfu);
+}
+
+/// Installs the callback into the bootloader's Bluetooth update mode.
+pub fn set_ble_dfu(dfu: fn() -> !) {
+    install(&BLE_DFU, dfu);
 }
 
 pub use oximesh_nexus::context::{AppDescriptor, AppSlot, OtaMode, OtaStatus};
@@ -4036,6 +4396,15 @@ pub fn request_dfu(seconds: i32) -> bool {
     true
 }
 
+/// Schedules the bootloader's Bluetooth update mode, on boards that have it.
+pub fn request_ble_dfu(seconds: i32) -> bool {
+    if hook(&BLE_DFU).is_none() {
+        return false;
+    }
+    schedule_power_action(PowerAction::BleDfu, seconds);
+    true
+}
+
 /// Returns the queued power action once its deadline has passed.
 pub fn power_action_due() -> Option<PowerAction> {
     if !RESET_PENDING.load(Ordering::Relaxed)
@@ -4049,6 +4418,7 @@ pub fn power_action_due() -> Option<PowerAction> {
         1 => Some(PowerAction::Reset),
         2 => Some(PowerAction::Shutdown),
         3 => Some(PowerAction::Dfu),
+        4 => Some(PowerAction::BleDfu),
         _ => None,
     }
 }
@@ -4080,6 +4450,11 @@ pub fn platform_shutdown() -> ! {
 /// Enters the platform DFU path. Does not return.
 pub fn platform_dfu() -> ! {
     run_power_hook(&DFU)
+}
+
+/// Enters the bootloader's Bluetooth update mode. Does not return.
+pub fn platform_ble_dfu() -> ! {
+    run_power_hook(&BLE_DFU)
 }
 
 /// Installs the platform clock callback. Must be called before using state.
@@ -4184,6 +4559,82 @@ pub const LOW_ENTROPY_WARNING: &str = "Compromised keys were detected and regene
 /// True when at least one phone session has completed the config handshake.
 pub fn phone_streaming() -> bool {
     PHONE_STREAMING.load(Ordering::Relaxed) != 0
+}
+
+/// The next stored environment reading or status, from item `next` on, as
+/// the packet a newly connected phone gets (C++ `popReplayPacket`; the
+/// positions and device metrics are in the NodeInfo already).
+#[cfg(feature = "module-status-message-rx")]
+pub fn replay_packet(next: &mut usize) -> Option<MeshPacket> {
+    use oximesh_mesh::payload::{encode_status_message, encode_telemetry};
+    use oximesh_proto::meshtastic::{Telemetry, Telemetry_};
+    let hop_limit = lora_config().hop_limit.min(7) as u8;
+    critical_section::with(|cs| {
+        let nodes = NODES.borrow(cs).borrow();
+        loop {
+            let index = *next;
+            *next += 1;
+            let environments = nodes.environments().len();
+            let mut data = oximesh_proto::meshtastic::Data::default();
+            let num = if index < environments {
+                let (num, metrics) = nodes.environment().nth(index)?;
+                let mut telemetry = Telemetry::default();
+                if let Some(heard) = nodes.get(num).and_then(|node| node.last_heard_epoch) {
+                    telemetry.time = heard;
+                }
+                telemetry.r#variant =
+                    Some(Telemetry_::Variant::EnvironmentMetrics(metrics.clone()));
+                if encode_telemetry(&telemetry, &mut data).is_err() {
+                    continue;
+                }
+                num
+            } else {
+                let (num, status) = nodes.statuses().iter().nth(index - environments)?;
+                if status.status.is_empty() || encode_status_message(status, &mut data).is_err() {
+                    continue;
+                }
+                num
+            };
+            let Some(node) = nodes.get(num) else {
+                continue;
+            };
+            return Some(replayed(node, data, hop_limit));
+        }
+    })
+}
+
+/// A stored value of `node` as if it had just been heard.
+#[cfg(feature = "module-status-message-rx")]
+fn replayed(
+    node: &oximesh_mesh::NodeRecord,
+    data: oximesh_proto::meshtastic::Data,
+    hop_limit: u8,
+) -> MeshPacket {
+    let num = node.num.as_u32();
+    let heard = node.last_heard_epoch.unwrap_or(0);
+    // C++ `makeReplayPacketId`: the same value keeps its packet id.
+    let mix = |hash: u32, value: u32| hash.wrapping_mul(2_654_435_761).wrapping_add(value);
+    let id = mix(mix(num, heard), data.portnum.0 as u32).max(1);
+    let (hop_start, hop_limit) = match node.hops_away {
+        Some(hops) => (hop_limit, hop_limit.saturating_sub(hops)),
+        None => (0, 0),
+    };
+    let mut packet = MeshPacket {
+        r#from: num,
+        r#to: u32::MAX,
+        r#channel: node.channel,
+        id,
+        r#rx_snr: f32::from(node.snr_q4) / 4.0,
+        hop_start,
+        hop_limit,
+        r#via_mqtt: node.via_mqtt,
+        r#payload_variant: Some(MeshPacket_::PayloadVariant::Decoded(data)),
+        ..MeshPacket::default()
+    };
+    if heard != 0 {
+        packet.set_rx_time(heard);
+    }
+    packet
 }
 
 /// Removes the oldest backlogged text packet.
@@ -4428,6 +4879,18 @@ pub fn push_channel_message(from: u32, text: &str, channel: u8) {
 pub fn push_direct_message(from: u32, text: &str) {
     push_chat(&DIRECT_CHAT, from, text, 0);
     request_screen_wake();
+}
+
+/// A broadcast text of before the reboot.
+#[cfg(feature = "module-message-history")]
+pub fn restore_channel_message(from: u32, text: &str, channel: u8) {
+    push_chat(&CHANNEL_CHAT, from, text, channel);
+}
+
+/// A direct text of before the reboot.
+#[cfg(feature = "module-message-history")]
+pub fn restore_direct_message(from: u32, text: &str) {
+    push_chat(&DIRECT_CHAT, from, text, 0);
 }
 
 /// Copies the received channel messages, newest first.
@@ -5228,6 +5691,13 @@ pub fn lora_config() -> oximesh_proto::meshtastic::Config_::LoRaConfig {
     with_state(|state| state.config.lora.clone())
 }
 
+/// The running traffic management config.
+#[cfg(feature = "module-traffic-management")]
+pub fn traffic_management_config(
+) -> oximesh_proto::meshtastic::ModuleConfig_::TrafficManagementConfig {
+    with_state(|state| crate::modules::traffic_management_config(&state.module_config))
+}
+
 /// Neighbour-info settings when the module is enabled.
 ///
 /// The C++ module enforces a four-hour minimum interval.
@@ -5264,26 +5734,30 @@ pub fn power_measurement_enabled() -> bool {
     })
 }
 
-/// Configured environment telemetry interval, in seconds.
-pub fn environment_interval_secs() -> u32 {
+/// A sensor telemetry interval in seconds; 0 is C++'s
+/// `default_telemetry_broadcast_interval_secs` (`getConfiguredOrDefaultMs`):
+/// an hour, 12 hours on a router.
+fn sensor_interval_secs(
+    of: fn(&oximesh_proto::meshtastic::ModuleConfig_::TelemetryConfig) -> u32,
+) -> u32 {
     with_state(|state| {
-        state
-            .module_config
-            .telemetry()
-            .map(|telemetry| telemetry.environment_update_interval)
-            .unwrap_or(0)
+        let configured = state.module_config.telemetry().map(of).unwrap_or(0);
+        if configured != 0 {
+            return configured;
+        }
+        let role = state.config.device().map(|device| device.role);
+        crate::role_defaults::if_router(role.unwrap_or_default(), 12 * 3600, 3600)
     })
 }
 
-/// Configured power telemetry interval, in seconds.
+/// Environment telemetry interval, in seconds.
+pub fn environment_interval_secs() -> u32 {
+    sensor_interval_secs(|telemetry| telemetry.environment_update_interval)
+}
+
+/// Power telemetry interval, in seconds.
 pub fn power_interval_secs() -> u32 {
-    with_state(|state| {
-        state
-            .module_config
-            .telemetry()
-            .map(|telemetry| telemetry.power_update_interval)
-            .unwrap_or(0)
-    })
+    sensor_interval_secs(|telemetry| telemetry.power_update_interval)
 }
 
 /// Configured device telemetry interval, in seconds.
@@ -5445,6 +5919,36 @@ pub fn queue_phone_packet(mut packet: MeshPacket) {
 #[cfg(test)]
 mod tests {
 
+    /// C++ `getConfiguredOrDefaultMs`: a fresh config holds 0, and a sensor
+    /// that was only switched on is still read and sent.
+    #[test]
+    fn a_sensor_interval_of_zero_is_the_role_default() {
+        use oximesh_proto::meshtastic::Config_::DeviceConfig_::Role;
+        let (config, modules) = (super::config(), super::module_config());
+        let set = |role, seconds| {
+            let mut device = config.device().cloned().unwrap_or_default();
+            device.role = role;
+            let mut changed = config.clone();
+            changed.set_device(device);
+            super::set_config(changed);
+            let mut telemetry = modules.telemetry().cloned().unwrap_or_default();
+            telemetry.power_update_interval = seconds;
+            telemetry.environment_update_interval = seconds;
+            let mut changed = modules.clone();
+            changed.set_telemetry(telemetry);
+            super::set_module_config(changed);
+            (
+                super::power_interval_secs(),
+                super::environment_interval_secs(),
+            )
+        };
+        assert_eq!(set(Role::Client, 0), (3600, 3600));
+        assert_eq!(set(Role::Router, 0), (43_200, 43_200));
+        assert_eq!(set(Role::Router, 900), (900, 900));
+        super::set_config(config);
+        super::set_module_config(modules);
+    }
+
     #[test]
     fn long_power_delays_are_capped_not_wrapped() {
         use super::{power_delay_ms, MAX_POWER_DELAY_S};
@@ -5548,9 +6052,50 @@ mod tests {
             super::radio_params(&long_fast, ""),
             (869_525_024, 250_000, 11, 5)
         );
+        // MAXIFAST: 1000 kHz, the convolutional 4/6 on the air, 25 mW.
+        let mut maxi = custom.clone();
+        maxi.set_region(RegionCode::Eu866)
+            .set_override_frequency(863.5)
+            .set_bandwidth(1000)
+            .set_coding_rate(13);
+        let link = super::lora_link(&maxi, "Maxi");
+        assert_eq!(
+            (link.frequency_hz, link.bandwidth_hz(), link.coding_rate()),
+            (863_500_000, Some(1_000_000), Some(6))
+        );
+        assert_eq!(link.packet.tx_coding.map(|cr| cr.chip_value()), Some(8));
+        assert_eq!(super::lora_link(&custom, "SFNarrow").packet.tx_coding, None);
+        assert_eq!(super::tx_power_dbm_on(&maxi), 14);
         // A bad custom SF does not reach the chip: the region's default.
         custom.set_spread_factor(0);
         assert_eq!(super::radio_params(&custom, "SFNarrow").2, 11);
+    }
+
+    #[test]
+    fn a_board_without_a_screen_never_uses_a_random_pin() {
+        use oximesh_proto::meshtastic::Config_::BluetoothConfig_::PairingMode;
+        let _nodes = super::node_test_lock();
+        let had_screen = crate::defaults::screen_found();
+        let before = super::config().bluetooth().copied().unwrap_or_default();
+        let set = |mode| {
+            super::with_state_mut(|state| {
+                let mut bluetooth = before;
+                bluetooth.set_mode(mode);
+                state.config.set_bluetooth(bluetooth);
+            });
+        };
+        for (screen, configured, used) in [
+            (false, PairingMode::RandomPin, PairingMode::FixedPin),
+            (true, PairingMode::RandomPin, PairingMode::RandomPin),
+            (false, PairingMode::FixedPin, PairingMode::FixedPin),
+            (false, PairingMode::NoPin, PairingMode::NoPin),
+        ] {
+            crate::defaults::set_screen_found(screen);
+            set(configured);
+            assert_eq!(super::bluetooth_mode(), used);
+        }
+        crate::defaults::set_screen_found(had_screen);
+        set(before.mode);
     }
 
     /// Nexus `FAKEHW`: the model is set in the owner and in the device
@@ -5603,6 +6148,15 @@ mod tests {
         assert_eq!(freeze_flag_for(&SaveRequest::Nodes), Some(freeze::NODEDB));
         // The vault is written only by /nexus SAVE, which bypasses FREEZE.
         assert_eq!(freeze_flag_for(&SaveRequest::Nexus), None);
+    }
+
+    #[test]
+    fn jenwan_stays_within_the_configured_power() {
+        use super::lower_power;
+        assert_eq!(lower_power(7, 3), 3);
+        assert_eq!(lower_power(13, -8), -8);
+        assert_eq!(lower_power(3, 22), 3);
+        assert_eq!(lower_power(13, 0), 13);
     }
 
     #[test]
@@ -5692,6 +6246,17 @@ mod tests {
                 metrics.set_temperature(i as f32);
                 nodes.set_environment(num, metrics, now);
             }
+            #[cfg(feature = "module-status-message-rx")]
+            {
+                nodes.attach_statuses(leak(SatelliteSlot::Empty, 2));
+                let mut status = oximesh_proto::meshtastic::StatusMessage::default();
+                status.set_status(heapless::String::try_from("en casa").unwrap());
+                nodes.set_status(
+                    NodeNum::from_u32(0x2000_0007),
+                    status,
+                    Millis::from_millis(9),
+                );
+            }
             // The lists hold what their caps allow: the 5 freshest positions.
             assert_eq!(nodes.positions().len(), 5);
             assert_eq!(nodes.telemetry().len(), 0);
@@ -5721,6 +6286,23 @@ mod tests {
         assert_eq!(super::load_nodes(&mut decoder, live.0.len()), Ok(199));
         assert_eq!(contents(), before);
         assert_eq!(before.0.iter().filter(|entry| entry.2.is_some()).count(), 5);
+        // A phone that connects gets every reading, then the status.
+        #[cfg(feature = "module-status-message-rx")]
+        {
+            let mut next = 0;
+            let packets: std::vec::Vec<_> =
+                core::iter::from_fn(|| super::replay_packet(&mut next)).collect();
+            assert_eq!(packets.len(), 200);
+            assert!(super::replay_packet(&mut next).is_none());
+            let last = packets.last().unwrap();
+            assert_eq!((last.from, last.to), (0x2000_0007, u32::MAX));
+            let Some(super::MeshPacket_::PayloadVariant::Decoded(data)) = &last.payload_variant
+            else {
+                panic!("not decoded");
+            };
+            let status = oximesh_mesh::payload::decode_status_message(data).unwrap();
+            assert_eq!(status.status, "en casa");
+        }
         // A damaged file leaves the table empty.
         let mut decoder = micropb::PbDecoder::new(&live.0[..live.0.len() / 2]);
         assert!(super::load_nodes(&mut decoder, live.0.len()).is_err());
@@ -5923,6 +6505,7 @@ mod tests {
             super::PowerAction::Reset,
             super::PowerAction::Shutdown,
             super::PowerAction::Dfu,
+            super::PowerAction::BleDfu,
         ] {
             super::schedule_power_action(action, 0);
             // The test build has no clock, so "now" is 0 and 1 ms is ahead;

@@ -178,7 +178,9 @@ fn freeze(
         .find(|(name, _, _)| sub.eq_ignore_ascii_case(name))
     {
         if rest.eq_ignore_ascii_case("ON") || rest.eq_ignore_ascii_case("OFF") {
-            let on = rest.eq_ignore_ascii_case("ON");
+            let Some(on) = crate::args::on_off(out, rest) else {
+                return Ok(());
+            };
             context.set_freeze_flags(if on { flags | flag } else { flags & !flag });
             write!(
                 out,
@@ -252,7 +254,8 @@ mod tests {
         let invocation = parse("/nexus-local SAVE").unwrap();
         let mut context = TestContext::default();
         let mut response = Response::new();
-        (SAVE.run)(&invocation, &mut context, &mut response).unwrap();
+        SAVE.answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(context.saves, 1);
         // No reply yet: it comes with the storage result.
         assert_eq!(response.reply(), "");
@@ -269,7 +272,7 @@ mod tests {
     ) -> heapless::String<256> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         heapless::String::try_from(response.reply()).unwrap()
     }
 
@@ -353,7 +356,9 @@ mod tests {
         assert_eq!((context.freeze, context.node_flushes), (0x01, 1));
         let invocation = parse("/nexus-local DBFLUSH").unwrap();
         let mut response = Response::new();
-        (DBFLUSH.run)(&invocation, &mut context, &mut response).unwrap();
+        DBFLUSH
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(context.node_flushes, 2);
         let job = response.deferred().unwrap().clone();
         let mut done = Response::new();

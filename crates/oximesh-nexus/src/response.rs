@@ -85,10 +85,12 @@ pub enum Deferred {
     Files(crate::commands::files::FileJob),
     /// An `EXT` command, run by the board's external-flash task.
     Ext(crate::commands::ext::ExtJob),
+    /// A command that shows a reading, once the sensors have been read.
+    Reading(crate::commands::hardware::Reading),
 }
 
 impl Deferred {
-    /// Writes the C++ reply for a save job's result. File jobs write
+    /// Writes the C++ reply for a save job's result. The other jobs write
     /// their own reply when they run.
     pub fn finish(&self, ok: bool, out: &mut Response) {
         let _ = match self {
@@ -100,7 +102,7 @@ impl Deferred {
             Deferred::Restore => {
                 write!(out.reply, "OM: BLOAD Error - Backup not found or invalid.")
             }
-            Deferred::Files(_) | Deferred::Ext(_) => Ok(()),
+            Deferred::Files(_) | Deferred::Ext(_) | Deferred::Reading(_) => Ok(()),
             Deferred::FlushNodes { freeze_flags } => {
                 let flag = |bit: u8| u8::from(freeze_flags & bit != 0);
                 write!(

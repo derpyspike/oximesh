@@ -20,7 +20,7 @@ use oximesh_hybrid::multi_sf::{
 };
 use oximesh_store::nexus_vault::{fields, NexusVault};
 
-use crate::args::{atoi, skip_token};
+use crate::args::{int, skip_token};
 use crate::command::{Category, CommandSpec, Scope};
 use crate::commands::channels::find_channel_by_name_or_index;
 use crate::context::{NexusContext, TierRadio};
@@ -32,7 +32,7 @@ use crate::response::Response;
 const MAX_CHANNELS: u8 = crate::commands::channels::MAX_CHANNELS;
 
 /// The usage of `TIER`, for its replies too.
-const TIER_USAGE: &str = "TIER [STATUS|MADRID|MADTEST<1-4>|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <MAIN|1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>|CR <MAIN|1-3|SF5-12> <5-14|OFF>|MCTX <MAIN|1-3|SF5-12|AUTO>|PWR <tier> <dBm|OFF>|<SPLIT|BRIDGE> <MT|MC> <tier> <tier>|SPLIT <MT|MC> OFF]";
+const TIER_USAGE: &str = "TIER [STATUS|MADRID|MADTEST<1-4>|CAT|EU868|MAIN <proto> <sync>|SIDE <1-3> <SF5-12> <proto> <sync>|SIDE <1-3> OFF|CLEAR|OFF|APPLY|SAVE|TX <MAIN|1-3|SF5-12>|TXCHANNEL <ch> <1-3|SF5-12|OFF>|CR <MAIN|1-3|SF5-12> <5-14|OFF>|MCTX <MAIN|1-3|SF5-12|AUTO>|PWR <tier> <dBm|OFF>|<SPLIT|BRIDGE|KEEP> <MT|MC> <tier> <tier>|SPLIT <MT|MC> OFF]";
 
 /// `TIER`.
 pub const TIER: CommandSpec = CommandSpec {
@@ -123,33 +123,6 @@ fn token<'a>(rest: &mut &'a str, cap: usize) -> Option<&'a str> {
     (end > 0 && end < cap).then_some(&text[..end])
 }
 
-/// C++ `strtol(text, &end, base)` that must consume the whole token.
-fn strtol_whole(text: &str, base: u32) -> Option<i64> {
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let (radix, digits) = if base == 0 {
-        if let Some(hex) = digits
-            .strip_prefix("0x")
-            .or_else(|| digits.strip_prefix("0X"))
-        {
-            (16, hex)
-        } else if digits.len() > 1 && digits.starts_with('0') {
-            (8, &digits[1..])
-        } else {
-            (10, digits)
-        }
-    } else {
-        (base, digits)
-    };
-    if digits.is_empty() {
-        return None;
-    }
-    let value = i64::from_str_radix(digits, radix).ok()?;
-    Some(if negative { -value } else { value })
-}
-
 /// `strncasecmp(sub, word, n) == 0 && (sub[n] == '\0' || sub[n] == ' ')`.
 fn word_rest<'a>(sub: &'a str, word: &str) -> Option<&'a str> {
     let head = sub.get(..word.len())?;
@@ -158,7 +131,7 @@ fn word_rest<'a>(sub: &'a str, word: &str) -> Option<&'a str> {
 }
 
 fn syncword(text: &str) -> Option<u8> {
-    strtol_whole(text, 0)
+    crate::args::whole_number(text, 0)
         .filter(|value| (1..=255).contains(value))
         .map(|value| value as u8)
 }
@@ -307,7 +280,7 @@ fn tier_lr2021(
     {
         let main = arg.eq_ignore_ascii_case("MAIN")
             || arg.trim_end() == "0"
-            || atoi(arg) == i32::from(main_sf);
+            || int(arg) == i32::from(main_sf);
         if main {
             // OxiMesh only (Jenny, 2026-12-21): C++ accepts sides only.
             if config.enabled != 0
@@ -324,7 +297,7 @@ fn tier_lr2021(
             }
             return Ok(());
         }
-        match config.meshtastic_side(atoi(arg)) {
+        match config.meshtastic_side(int(arg)) {
             Some((slot, sf)) => {
                 config.meshtastic_tx_slot = slot as u8;
                 store_config(context, &config);
@@ -403,6 +376,7 @@ fn write_status(
         let mode = match split.mode {
             split_mode::OFF => continue,
             split_mode::BRIDGE => "BRIDGE",
+            split_mode::KEEP => "KEEP",
             _ => "SPLIT",
         };
         let (low, high) = split.pair();
@@ -425,8 +399,8 @@ fn write_cr(out: &mut Response, bits: u8) -> core::fmt::Result {
     }
 }
 
-/// The OxiMesh only settings `CR`, `PWR`, `SPLIT`, `BRIDGE` and `MCTX`;
-/// `None` for any other subcommand, the error is their usage.
+/// The OxiMesh only settings `CR`, `PWR`, `SPLIT`, `BRIDGE`, `KEEP` and
+/// `MCTX`; `None` for any other subcommand, the error is their usage.
 fn change(
     context: &mut dyn NexusContext,
     config: &mut MultiSfConfig,
@@ -451,10 +425,13 @@ fn change(
             "MCTX needs a MeshCore tier or AUTO",
         )
     } else {
-        let (mode, rest) = match word_rest(sub, "SPLIT") {
-            Some(rest) => (split_mode::SPLIT, rest),
-            None => (split_mode::BRIDGE, word_rest(sub, "BRIDGE")?),
-        };
+        let (mode, rest) = [
+            ("SPLIT", split_mode::SPLIT),
+            ("BRIDGE", split_mode::BRIDGE),
+            ("KEEP", split_mode::KEEP),
+        ]
+        .into_iter()
+        .find_map(|(word, mode)| Some((mode, word_rest(sub, word)?)))?;
         let mut splits = read_splits(context);
         let ok = set_split(config, &mut splits, mode, rest, main_sf);
         if ok {
@@ -490,7 +467,7 @@ fn set_power(config: &mut MultiSfConfig, mut rest: &str, main_sf: u8) -> bool {
         if power.eq_ignore_ascii_case("OFF") {
             return Some(DEFAULT_POWER);
         }
-        strtol_whole(power, 10)
+        crate::args::whole_number(power, 10)
             .filter(|power| (-9..=31).contains(power))
             .map(|power| power as i8)
     });
@@ -504,7 +481,7 @@ fn set_power(config: &mut MultiSfConfig, mut rest: &str, main_sf: u8) -> bool {
     true
 }
 
-/// `TIER SPLIT|BRIDGE <MT|MC> <tier> <tier>` and `<MT|MC> OFF`. False when a
+/// `TIER SPLIT|BRIDGE|KEEP <MT|MC> <tier> <tier>` and `<MT|MC> OFF`. False when a
 /// tier is missing or does not carry the protocol.
 fn set_split(
     config: &MultiSfConfig,
@@ -558,7 +535,7 @@ fn sf_number(text: &str) -> Option<i64> {
         Some(head) if head.eq_ignore_ascii_case("SF") => &text[2..],
         _ => text,
     };
-    strtol_whole(digits, 10)
+    crate::args::whole_number(digits, 10)
 }
 
 /// `TIER CR <MAIN|1-3|SF5-12> <5-14|OFF>` (OxiMesh only, Jenny,
@@ -570,7 +547,9 @@ fn set_coding_rate(config: &mut MultiSfConfig, mut rest: &str, main_sf: u8) -> b
         if cr.eq_ignore_ascii_case("OFF") {
             return Some(0);
         }
-        multi_sf::tier_cr(strtol_whole(cr, 10).filter(|cr| (5..=14).contains(cr))? as u8)
+        multi_sf::tier_cr(
+            crate::args::whole_number(cr, 10).filter(|cr| (5..=14).contains(cr))? as u8,
+        )
     });
     let (Some(tier), Some(cr)) = (tier, cr) else {
         return false;
@@ -619,7 +598,7 @@ fn side(
     main_sf: u8,
 ) -> core::fmt::Result {
     let rest = rest.trim_start_matches(' ');
-    let slot = atoi(rest);
+    let slot = int(rest);
     let rest = skip_token(rest);
     if !(1..=3).contains(&slot) {
         return write!(out, "OM TIER: side slot must be 1..3");
@@ -761,7 +740,7 @@ fn tx_channel(
         return write!(out, "OM TIER: no override for '{name}'");
     }
     let target = (!next.is_empty())
-        .then(|| config.meshtastic_side(atoi(next)))
+        .then(|| config.meshtastic_side(int(next)))
         .flatten();
     let Some((slot, sf)) = target else {
         return write!(
@@ -797,7 +776,7 @@ mod tests {
     fn run(context: &mut TestContext, line: &str) -> String {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (TIER.run)(&invocation, context, &mut response);
+        let _ = TIER.answer(&invocation, context, &mut response);
         let mut text = String::new();
         text.push_str(response.reply());
         text
@@ -1119,13 +1098,6 @@ mod tests {
 
     #[test]
     fn c_parsing_helpers() {
-        assert_eq!(strtol_whole("0x2B", 0), Some(0x2B));
-        assert_eq!(strtol_whole("022", 0), Some(18));
-        assert_eq!(strtol_whole("18", 0), Some(18));
-        assert_eq!(strtol_whole("0x", 0), None);
-        assert_eq!(strtol_whole("7a", 10), None);
-        assert_eq!(atoi("12abc"), 12);
-        assert_eq!(atoi("x"), 0);
         assert_eq!(skip_token("  1 SF6 MT"), "SF6 MT");
         let mut rest = "MESHTASTIC 0x2B extra";
         assert_eq!(token(&mut rest, 24), Some("MESHTASTIC"));
@@ -1169,6 +1141,8 @@ mod tests {
             "SPLIT RNODE 6 7",
             "SPLIT",
             "BRIDGE MT 6 9",
+            "KEEP MT 6",
+            "KEEP MC 6 7",
         ] {
             let mut line = String::from("/nexus-local TIER ");
             line.push_str(bad);
@@ -1176,6 +1150,12 @@ mod tests {
         }
         assert_eq!(context.vault.save_version(), 77);
         assert!(run(&mut context, "/nexus-local TIER SPLIT MT 2 SF6").contains("\nMT SPLIT 6-7"));
+        assert!(run(&mut context, "/nexus-local TIER BRIDGE MT 6 7").contains("\nMT BRIDGE 6-7"));
+        assert!(run(&mut context, "/nexus-local TIER KEEP MT 7 6").contains("\nMT KEEP 6-7"));
+        assert_eq!(context.vault.bytes(fields::TIER_SPLIT)[..2], [3, 0x76]);
+        assert_eq!(context.vault.save_version(), 78);
+        assert!(!run(&mut context, "/nexus-local TIER KEEP MT OFF").contains("\nMT"));
+        assert_eq!(context.vault.save_version(), 77);
         assert!(run(&mut context, "/nexus-local TIER BRIDGE MT 6 7").contains("\nMT BRIDGE 6-7"));
         // A side taken away: shown, without effect.
         assert!(run(&mut context, "/nexus-local TIER SIDE 1 OFF").contains("removed"));

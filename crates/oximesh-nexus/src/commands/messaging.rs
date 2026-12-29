@@ -9,7 +9,7 @@ use core::fmt::Write as _;
 use heapless::String;
 use oximesh_store::nexus_vault::fields;
 
-use crate::args::{atoi, skip_token, strtol};
+use crate::args::{int, skip_token, strtol};
 use crate::commands::channels::{channel_name, find_channel_by_name_or_index};
 use crate::commands::node_lists::find_node;
 use crate::context::NexusContext;
@@ -116,11 +116,6 @@ command!(
 /// C++ text payloads hold 233 bytes.
 const MAX_TEXT: usize = 233;
 
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
 fn args<'a>(invocation: &Invocation<'a>) -> &'a str {
     invocation.args.trim_start_matches(' ')
 }
@@ -136,11 +131,24 @@ fn text(
 ) -> Result<(), CommandError> {
     let message = args(invocation);
     if message.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
+    }
+    if tx_off(context, out) {
+        return Ok(());
     }
     context.send_text(0xFFFF_FFFF, 0, payload(message), false);
     write!(out, "OM: Text sent to Ch 0")?;
     Ok(())
+}
+
+/// Answers "Not sent" with the reason when the radio can't send (C++
+/// `sendFailure`).
+fn tx_off(context: &dyn NexusContext, out: &mut Response) -> bool {
+    let reason = context.tx_blocked();
+    if let Some(reason) = reason {
+        let _ = write!(out, "OM: Not sent: {reason}");
+    }
+    reason.is_some()
 }
 
 fn text_channel(
@@ -150,7 +158,7 @@ fn text_channel(
 ) -> Result<(), CommandError> {
     let text = args(invocation);
     if text.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let (channel, message) = find_channel_by_name_or_index(context, text);
     let Some(channel) = channel else {
@@ -159,6 +167,9 @@ fn text_channel(
     };
     if message.is_empty() {
         write!(out, "OM: Empty message")?;
+        return Ok(());
+    }
+    if tx_off(context, out) {
         return Ok(());
     }
     context.send_text(0xFFFF_FFFF, channel, payload(message), false);
@@ -178,7 +189,7 @@ fn text_sf(
 ) -> Result<(), CommandError> {
     // C++ only matches "TEXTSF " with its space.
     if !invocation.line.contains(' ') {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let (sf, rest) = strtol(args(invocation));
     match sf {
@@ -199,7 +210,7 @@ fn text_channel_sf(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.line.contains(' ') {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let (sf, rest) = strtol(args(invocation));
     let Some(sf) = sf.filter(|_| rest.starts_with(' ')) else {
@@ -243,6 +254,9 @@ fn send_text_on_sf(
         home_sf,
         sf,
     );
+    if tx_off(context, out) {
+        return Ok(());
+    }
     if !context.send_text_pinned(0xFFFF_FFFF, channel, payload(message), pin) {
         write!(out, "OM: Text not sent: radio queue full, try again.")?;
         return Ok(());
@@ -268,12 +282,15 @@ fn direct_message(
 ) -> Result<(), CommandError> {
     let text = args(invocation);
     if text.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let target = find_node(context, text);
     let message = skip_token(text);
     if target == 0 || message.is_empty() {
         write!(out, "OM: Usage DM !id|name message")?;
+        return Ok(());
+    }
+    if tx_off(context, out) {
         return Ok(());
     }
     context.send_text(target, 0, payload(message), true);
@@ -287,7 +304,7 @@ fn dm_test(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !args(invocation).is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let requester = context.requester();
     let mut has_key = false;
@@ -296,6 +313,9 @@ fn dm_test(
             has_key = true;
         }
     });
+    if tx_off(context, out) {
+        return Ok(());
+    }
     if has_key {
         context.send_text(requester, 0, "OM: Hello World (DM Test)", false);
         write!(out, "OM: DM Test sent to !{requester:08x}")?;
@@ -324,7 +344,9 @@ fn dm_forward(
         )?;
         return Ok(());
     }
-    let on = text.eq_ignore_ascii_case("ON");
+    let Some(on) = crate::args::on_off(out, text) else {
+        return Ok(());
+    };
     context.with_vault(&mut |vault| vault.set_u8(fields::DM_FORWARD, u8::from(on)));
     write!(
         out,
@@ -341,10 +363,15 @@ fn send_status(
 ) -> Result<(), CommandError> {
     let text = args(invocation);
     if text.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
-    context.send_status(text, 0);
-    write!(out, "OM: Status sent ({} chars)", text.len())?;
+    if tx_off(context, out) {
+        return Ok(());
+    }
+    // `StatusMessage.status` holds 79 bytes.
+    let sent = &text[..crate::response::floor_char_boundary(text, 79)];
+    context.send_status(sent, 0);
+    write!(out, "OM: Status sent ({} chars)", sent.len())?;
     Ok(())
 }
 
@@ -361,10 +388,13 @@ fn status_ps(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     let text = args(invocation);
+    if tx_off(context, out) {
+        return Ok(());
+    }
     let requested = if text.is_empty() {
         5
     } else {
-        match atoi(text) {
+        match int(text) {
             value if value > 0 => value as u32,
             _ => 5,
         }
@@ -428,7 +458,10 @@ fn send_position(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !args(invocation).is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
+    }
+    if tx_off(context, out) {
+        return Ok(());
     }
     let dm = context.request_to_us();
     let to = if dm { context.requester() } else { 0xFFFF_FFFF };
@@ -482,10 +515,17 @@ fn send_node(
     }
     let (mut hop_limit, mut hop_start) = (3, 3);
     if has('H') {
-        hop_limit = atoi(rest);
+        hop_limit = int(rest);
         rest = skip_token(rest);
-        hop_start = atoi(rest);
+        hop_start = int(rest);
         rest = skip_token(rest);
+    }
+    if !(0..=7).contains(&hop_limit) || !(0..=7).contains(&hop_start) {
+        write!(out, "OM: Give the hops as <limit> <start>, 0 to 7 each")?;
+        return Ok(());
+    }
+    if tx_off(context, out) {
+        return Ok(());
     }
     let target = if my_node {
         context.system().node_num
@@ -561,7 +601,7 @@ mod tests {
     fn textsf_bad_input_gets_the_cpp_texts() {
         let mut context = TestContext::default();
         for (line, reply) in [
-            ("TEXTSF", "OM: Unknown command 'TEXTSF'"),
+            ("TEXTSF", "OM: Usage: TEXTSF <sf> <msg>"),
             ("TEXTSF x hi", "OM: Usage TEXTSF <sf> <msg>"),
             ("TEXTSF 9x hi", "OM: Usage TEXTSF <sf> <msg>"),
             ("TEXTSF 4 hi", "OM: SF must be 5-12 on this radio"),

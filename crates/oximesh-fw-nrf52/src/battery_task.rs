@@ -12,6 +12,7 @@
 use embassy_nrf::gpio::Output;
 use embassy_nrf::saadc::Saadc;
 use embassy_time::{Duration, Timer};
+use oximesh_node::sensors;
 
 use crate::{board, state};
 
@@ -56,6 +57,6 @@ pub async fn run(mut enable: Option<Output<'static>>, mut adc: Saadc<'static, 1>
             state::set_battery(percent as u8, pack_mv);
         }
 
-        Timer::after(Duration::from_secs(30)).await;
+        sensors::wait(sensors::Reader::Battery, Duration::from_secs(30)).await;
     }
 }

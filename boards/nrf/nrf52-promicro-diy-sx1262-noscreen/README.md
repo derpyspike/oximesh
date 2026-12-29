@@ -10,6 +10,9 @@ as the screen build does on hers.
 ## Quirks
 
 - PIN_3V3_EN (P0.13) is driven high at boot, as C++ `initVariant`.
+- Modules with a TCXO or with a crystal both work, as C++ `TCXO_OPTIONAL`:
+  the first radio start tries the TCXO and takes the crystal if it does not
+  start. `/nexus HW` shows which one it has.
 - Battery on P0.31 with C++'s 1.73 divider.
 - The radio is fixed to SX1262, as this C++ env; `nrf52-promicro-diy-tcxo`
   is the board that probes for the module at boot.

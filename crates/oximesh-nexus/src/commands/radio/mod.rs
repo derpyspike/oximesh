@@ -143,7 +143,8 @@ mod tests {
         let invocation = parse("/nexus-local LORA").unwrap();
         let mut context = TestContext::default();
         let mut response = Response::new();
-        (LORA.run)(&invocation, &mut context, &mut response).unwrap();
+        LORA.answer(&invocation, &mut context, &mut response)
+            .unwrap();
         // Same layout and values as C++ `LORA` on Phantump.
         assert_eq!(
             response.reply(),

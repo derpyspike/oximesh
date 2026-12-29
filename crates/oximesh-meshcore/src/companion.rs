@@ -1178,6 +1178,8 @@ pub struct Companion {
     pending: [Pending; PENDING_ACKS],
     last_tx_timestamp: u32,
     for_us: bool,
+    /// [`Self::advert_is_verified`] for the next frame.
+    verified: bool,
     learned: Option<LearnedPath>,
     response: Option<Response>,
 }
@@ -1202,6 +1204,7 @@ impl Companion {
             pending: [Pending::default(); PENDING_ACKS],
             last_tx_timestamp: 0,
             for_us: false,
+            verified: false,
             learned: None,
             response: None,
         }
@@ -1645,6 +1648,12 @@ impl Companion {
         self.for_us
     }
 
+    /// The next frame is an ADVERT whose signature is good: checked before the
+    /// lock around the companion was taken, as it takes tens of milliseconds.
+    pub fn advert_is_verified(&mut self) {
+        self.verified = true;
+    }
+
     /// C++ `handleFrame`: one received JenCore frame. `channel_keys` are our
     /// `JC:` channels (slot, key).
     pub fn handle_frame<'k>(
@@ -1656,10 +1665,11 @@ impl Companion {
         self.for_us = false;
         self.learned = None;
         self.response = None;
+        let verified = core::mem::take(&mut self.verified);
         let info = FrameInfo::parse(frame)?;
         match info.payload_type {
             PayloadType::GroupText => self.group_text(frame, &info, channel_keys),
-            PayloadType::Advert => self.advert(frame, &info),
+            PayloadType::Advert => self.advert(frame, &info, verified),
             PayloadType::TextMessage => self.direct(frame, &info, path_len_byte),
             PayloadType::Ack if info.payload_len >= 4 => {
                 let p = &frame[info.header_len..];
@@ -1730,7 +1740,7 @@ impl Companion {
         None
     }
 
-    fn advert(&mut self, frame: &[u8], info: &FrameInfo) -> Option<Event> {
+    fn advert(&mut self, frame: &[u8], info: &FrameInfo, verified: bool) -> Option<Event> {
         const APP_AT: usize = 32 + 4 + 64;
         const MAX_ADVERT_APP_DATA: usize = 32;
         let (_, our_key) = self.identity?;
@@ -1776,7 +1786,7 @@ impl Companion {
             return None;
         }
         // Upstream verifies every ADVERT before anything uses it.
-        if !repeater::verify_advert(&payload[..end]) {
+        if !verified && !repeater::verify_advert(&payload[..end]) {
             return None;
         }
         // Upstream's replay check: a contact's ADVERT must be newer than the

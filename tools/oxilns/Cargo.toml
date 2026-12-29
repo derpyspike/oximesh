@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
+[package]
+name = "oxilns"
+version = "0.1.0"
+edition = "2021"
+description = "A small LoRaWAN network server for JenWAN nodes: one gateway, a web page and MQTT"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Its own workspace: a Linux host tool, never built with the firmware.
+[workspace]
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+oximesh-lorawan = { path = "../../crates/oximesh-lorawan", features = ["network"] }
+rumqttc = { version = "0.24", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+toml = "0.8"
+
+[profile.release]
+strip = true

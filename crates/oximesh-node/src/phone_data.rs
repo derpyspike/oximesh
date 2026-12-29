@@ -180,7 +180,7 @@ impl PhoneDataSource for FirmwareData {
                 config.statusmessage().cloned().unwrap_or_default(),
             ),
             14 => ModuleConfig_::PayloadVariant::TrafficManagement(
-                config.traffic_management().cloned().unwrap_or_default(),
+                crate::modules::traffic_management_config(&config),
             ),
             15 => ModuleConfig_::PayloadVariant::Tak(config.tak().cloned().unwrap_or_default()),
             16 => ModuleConfig_::PayloadVariant::MeshBeacon(
@@ -264,7 +264,7 @@ impl PhoneDataSource for FirmwareData {
     }
 }
 
-fn own_metrics() -> DeviceMetrics {
+pub(crate) fn own_metrics() -> DeviceMetrics {
     let telemetry = state::device_telemetry();
     let mut metrics = DeviceMetrics::default();
     metrics.set_uptime_seconds((state::now_ms64() / 1000) as u32);

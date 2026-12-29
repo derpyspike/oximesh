@@ -12,7 +12,7 @@ use core::fmt::Write as _;
 use heapless::{String, Vec};
 use oximesh_store::nexus_vault::{fields, NexusVault};
 
-use crate::args::{atof, atoi};
+use crate::args::{atof, int};
 use crate::context::NexusContext;
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -395,7 +395,7 @@ fn volt(
             0
         }
     } else {
-        match atoi(volt_text) {
+        match int(volt_text) {
             value @ 1..=30 => value as u32 * 1000,
             value if value > 30 => value as u32,
             _ => 0,
@@ -463,6 +463,10 @@ fn volt(
             return Ok(());
         }
     }
+    if command.is_empty() && matches!(action, Action::Command) {
+        write!(out, "OM VOLT: CMD needs a command. Not set.")?;
+        return Ok(());
+    }
     let rule = Rule {
         mv: mv as u16,
         action,
@@ -519,7 +523,11 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local VOLT 2 12 >= CMD CH2").0,
-            "OM VOLT: [2] 12.00V HIGH CMD [CH2] configured (RAM). Run /nexus SAVE to persist."
+            "OM VOLT: CMD needs a command. Not set."
+        );
+        assert_eq!(
+            run(&mut context, "/nexus-local VOLT 2 12 >= HIB CH2").0,
+            "OM VOLT: [2] 12.00V HIGH HIB [CH2] configured (RAM). Run /nexus SAVE to persist."
         );
         assert_eq!(
             run(&mut context, "/nexus-local VOLT 1 5 SIDEWAYS CMD").0,
@@ -537,7 +545,7 @@ mod tests {
         assert_eq!(reply, "OM: Paging VOLT rules...");
         assert_eq!(
             report,
-            "OM VOLT Rules:\nOM VOLT (Bat: 0.00V, Hib: NO):\n[1] 3.30V LOW HIB [BAT] (ARMED, cur 0.00V) : UPTIME\n[2] 12.00V HIGH CMD [CH2] (ARMED, cur 0.00V)\n[3] OFF\n[4] OFF\n"
+            "OM VOLT Rules:\nOM VOLT (Bat: 0.00V, Hib: NO):\n[1] 3.30V LOW HIB [BAT] (ARMED, cur 0.00V) : UPTIME\n[2] 12.00V HIGH HIB [CH2] (ARMED, cur 0.00V)\n[3] OFF\n[4] OFF\n"
         );
         assert_eq!(
             run(&mut context, "/nexus-local VOLT 2 off").0,

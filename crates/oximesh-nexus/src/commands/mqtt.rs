@@ -131,7 +131,7 @@ mod tests {
     fn reply(line: &str, context: &mut TestContext) -> heapless::String<160> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (MQTT.run)(&invocation, context, &mut response);
+        let _ = MQTT.answer(&invocation, context, &mut response);
         heapless::String::try_from(response.reply()).unwrap()
     }
 

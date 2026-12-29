@@ -36,6 +36,8 @@ pub enum RadioError {
     DutyCycleUnsupported,
     TimedSingleRxUnsupported,
     RngUnsupported,
+    /// The chip changed its set-up and wants a reset and another init.
+    ResetNeeded,
 }
 
 /// Received signal strength in units of 0.25 dBm.
@@ -138,6 +140,35 @@ pub struct FlrcParams {
     /// 32-bit sync word
     pub sync_word: u32,
 }
+
+/// GFSK settings (SX126x, LR2021): while a chip runs GFSK, its modulation
+/// and packet parameter calls program GFSK and the LoRa fields in them are
+/// ignored (frequency and payload length still apply). Everything else is
+/// one wire format for every chip, Nexus's: no pulse shaping, no whitening,
+/// a length byte, and CRC-16 with [`GFSK_CRC_INIT`] and [`GFSK_CRC_POLY`],
+/// inverted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt-03", derive(defmt::Format))]
+pub struct GfskParams {
+    /// Bit rate in bit/s
+    pub bitrate_bps: u32,
+    /// Frequency deviation in Hz
+    pub deviation_hz: u32,
+    /// Receive bandwidth in Hz; the chip takes its next wider filter
+    pub rx_bandwidth_hz: u32,
+    /// Preamble in bits, at least 16
+    pub preamble_bits: u16,
+    /// 32-bit sync word
+    pub sync_word: u32,
+}
+
+/// GFSK CRC-16 start value (Nexus `setCRC(2, 0x1D0F, 0x1021, true)`)
+pub const GFSK_CRC_INIT: u16 = 0x1D0F;
+/// GFSK CRC-16 polynomial
+pub const GFSK_CRC_POLY: u16 = 0x1021;
+/// Preamble bits a GFSK receiver must see before it looks for the sync word:
+/// half of the shortest preamble sent, so it may miss the start.
+pub const GFSK_PREAMBLE_DETECT_BITS: u8 = 16;
 
 /// Status for a received packet
 #[derive(Clone, Copy, Debug)]

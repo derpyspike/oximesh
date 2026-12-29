@@ -14,6 +14,8 @@ description = "SX1262/SX1268/LLCC68 driver for OxiMesh"
 # ADS-B receive on 1090 MHz (LR2021). Off: an ADS-B link is refused and the
 # chip code for it is left out.
 adsb = []
+# FSK links (SX126x, LR2021). Off: refused, and the chip code left out.
+gfsk = ["lora-phy/gfsk"]
 # FLRC frames up to 511 bytes (see oximesh-radio's long-frames)
 long-frames = ["oximesh-radio/long-frames"]
 

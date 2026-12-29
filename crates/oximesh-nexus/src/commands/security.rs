@@ -9,7 +9,7 @@ use core::fmt::Write as _;
 use heapless::String;
 use oximesh_store::nexus_vault::{fields, NexusVault};
 
-use crate::args::{atoi, strtol};
+use crate::args::int;
 use crate::context::NexusContext;
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -56,11 +56,6 @@ command!(
     "Show the command packet's signature",
     checksig
 );
-
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
 
 /// A token of at most `max` bytes, then the text after it.
 fn token(text: &str, max: usize) -> (&str, &str) {
@@ -229,10 +224,10 @@ fn skey(
 ) -> Result<(), CommandError> {
     // C++ only knows "SKEY <...>".
     if !invocation.line.contains(' ') {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let p = invocation.args.trim_start_matches(' ');
-    let index = atoi(p);
+    let index = int(p);
     let input = p[p.find(' ').unwrap_or(p.len())..].trim_start_matches(' ');
     if !(1..=4).contains(&index) {
         write!(out, "OM: Invalid SKEY index (1-4)")?;
@@ -302,7 +297,7 @@ fn trusted(
     let (slot_text, rest) = token(p, 7);
     let name = rest.trim_start_matches(' ');
     // Not a number is no slot, not slot 0 as C++ `atoi` (review M-15).
-    let slot = strtol(slot_text).0.map_or(-1, |slot| slot.clamp(-1, 2));
+    let slot = int(slot_text);
     if !(0..2).contains(&slot) {
         write!(out, "OM: Invalid slot (0-1)")?;
         return Ok(());
@@ -374,14 +369,6 @@ fn hex64(mask: u64) -> String<20> {
     text
 }
 
-/// C++ `strtoull(text, &end, 16)`: digits read and overflow.
-fn hex_prefix(text: &str) -> (usize, Option<u64>) {
-    let digits = text
-        .find(|c: char| !c.is_ascii_hexdigit())
-        .unwrap_or(text.len());
-    (digits, u64::from_str_radix(&text[..digits], 16).ok())
-}
-
 fn features(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -414,30 +401,14 @@ fn features(
         write!(out, "OM FEATURES: off (mask=0x0)")?;
         return Ok(());
     }
-    let hex = if let Some(digits) = sub.strip_prefix("0x").or_else(|| sub.strip_prefix("0X")) {
-        // All of it must be hex (C++ strtoull takes "0x12zz" as 0x12).
-        let (count, value) = hex_prefix(digits);
-        Some(if count == 0 || count != digits.len() {
-            None
-        } else {
-            value
-        })
-    } else if !sub.is_empty() && sub.len() <= 16 && sub.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Some(hex_prefix(sub).1)
-    } else {
-        None
-    };
-    match hex {
-        Some(Some(value)) => {
-            set(context, value);
-            write!(out, "OM FEATURES: {}", hex64(value))?;
-            return Ok(());
-        }
-        Some(None) => {
-            write!(out, "OM FEATURES: bad hex '{sub}'")?;
-            return Ok(());
-        }
-        None => {}
+    if let Some(value) = crate::args::hex(sub, 16) {
+        set(context, value);
+        write!(out, "OM FEATURES: {}", hex64(value))?;
+        return Ok(());
+    }
+    if crate::args::starts_ci(sub, "0x") {
+        write!(out, "OM FEATURES: bad hex '{sub}'")?;
+        return Ok(());
     }
     let (name, verb) = match sub.find(' ') {
         Some(space) => (
@@ -484,7 +455,7 @@ fn checksig(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let signature = context.request_signature();
     let full = signature.size == 64;

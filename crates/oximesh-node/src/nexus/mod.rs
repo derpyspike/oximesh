@@ -9,6 +9,8 @@
 
 pub mod alerts;
 pub mod automation;
+#[cfg(feature = "cmd-full-config-dump")]
+pub mod config_dump;
 pub mod context;
 pub mod deferred;
 pub mod jctrace;
@@ -185,8 +187,14 @@ mod loggable_tests {
 /// a local Nexus command: `TIER`, or `/nexus-local TIER`. `None` when Nexus
 /// has no such command. A reply that waits for storage goes to the log; the
 /// app gets the immediate one.
-#[inline(never)]
 pub fn run_cli(line: &str) -> Option<Response> {
+    run_line(line, deferred::Route::Log)
+}
+
+/// Runs `line` as a local command, with or without its root. What comes
+/// later goes to `late`. `None` when Nexus has no such command.
+#[inline(never)]
+pub fn run_line(line: &str, late: deferred::Route) -> Option<Response> {
     let mut text = heapless::String::<256>::new();
     if oximesh_nexus::invocation::parse(line).is_none() {
         text.push_str("/nexus-local ").ok()?;
@@ -204,7 +212,7 @@ pub fn run_cli(line: &str) -> Option<Response> {
         to_us: true,
         redirected_to_us: None,
         origin: Origin::Local,
-        route: deferred::Route::Log,
+        route: late.clone(),
         signature: Default::default(),
     });
     let result = table.dispatch(&invocation, Origin::Local, &mut NodeContext, &mut response);
@@ -212,7 +220,7 @@ pub fn run_cli(line: &str) -> Option<Response> {
         return None;
     }
     if let Some(job) = response.deferred().cloned() {
-        deferred::wait(job, deferred::Route::Log);
+        deferred::wait(job, late);
     }
     Some(response)
 }

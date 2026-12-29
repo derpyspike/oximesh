@@ -65,6 +65,10 @@ fn telemetry(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
+    super::hardware::Reading::Telemetry.answer(context, out)
+}
+
+pub(super) fn show(context: &mut dyn NexusContext, out: &mut Response) -> Result<(), CommandError> {
     let telemetry = context.telemetry();
     writeln!(out, "OM TELEMETRY:")?;
     writeln!(
@@ -117,7 +121,7 @@ mod tests {
     ) -> heapless::String<1024> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         heapless::String::try_from(response.reply()).unwrap()
     }
 

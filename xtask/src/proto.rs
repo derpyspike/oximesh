@@ -77,6 +77,7 @@ pub fn generate() -> Result<(), Box<dyn Error>> {
     generator.compile_protos(&protos, &output)?;
 
     outline_codecs(&output)?;
+    gate_key_verification(&output)?;
     prepend_generated_header(&output)?;
 
     println!(
@@ -191,14 +192,10 @@ const SKIPPED_UNUSED: &[&str] = &[
     ".meshtastic.Telemetry.host_metrics",
     ".meshtastic.Telemetry.traffic_management_stats",
     ".meshtastic.Telemetry.soil_water_metrics",
-    // Phone messages OxiMesh never sends (it sends `clientNotification`
-    // warnings, but only plain, duplicated-key and low-entropy ones; and
-    // `fileInfo` in images with XModem).
+    // Phone messages OxiMesh never sends (`fileInfo` goes out in images with
+    // XModem).
     ".meshtastic.FromRadio.rebooted",
     ".meshtastic.FromRadio.lockdown_status",
-    ".meshtastic.ClientNotification.key_verification_number_inform",
-    ".meshtastic.ClientNotification.key_verification_number_request",
-    ".meshtastic.ClientNotification.key_verification_final",
 ];
 
 fn skip_unused(generator: &mut Generator) {
@@ -487,6 +484,41 @@ fn outline_codecs(path: &Path) -> Result<(), Box<dyn Error>> {
             }
         }
         out.push_str(line);
+    }
+    fs::write(path, out)?;
+    Ok(())
+}
+
+/// Puts the key verification notices of `ClientNotification` behind the
+/// `key-verification` feature: only some images have the module, and the
+/// codec costs flash in all.
+fn gate_key_verification(path: &Path) -> Result<(), Box<dyn Error>> {
+    const VARIANT: &str = "ClientNotification_::PayloadVariant::KeyVerification";
+    let body = fs::read_to_string(path)?;
+    let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    let mut out = String::with_capacity(body.len() + 1024);
+    let mut gates = 0;
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        let next = |from: usize, to: usize| lines[index..].iter().skip(from).take(to);
+        let variant = ["KeyVerificationNumber", "KeyVerificationFinal"]
+            .iter()
+            .any(|name| trimmed.starts_with(name))
+            && trimmed.contains("(super::");
+        let encode_arm =
+            trimmed.starts_with(VARIANT) && next(1, 1).any(|line| line.trim() == "val_ref,");
+        let decode_arm =
+            trimmed.ends_with("u32 => {\n") && next(1, 6).any(|line| line.contains(VARIANT));
+        if variant || encode_arm || decode_arm {
+            out.push_str(&line[..line.len() - trimmed.len()]);
+            out.push_str("#[cfg(feature = \"key-verification\")]\n");
+            gates += 1;
+        }
+        out.push_str(line);
+    }
+    // Three notices: a variant, a decoder, an encoder and a size each.
+    if gates != 12 {
+        return Err(format!("{gates} key verification gates, not 12").into());
     }
     fs::write(path, out)?;
     Ok(())

@@ -59,19 +59,28 @@ ble = [
 ]
 
 module-neighbor-info = ["oximesh-node/module-neighbor-info"]
+module-neighbor-info-rx = ["module-neighbor-info", "oximesh-node/module-neighbor-info-rx"]
 module-environment-telemetry = ["oximesh-node/module-environment-telemetry"]
 module-power-telemetry = ["oximesh-node/module-power-telemetry"]
 # Sensors, each only where a board can have one (the telemetry modules
 # above send what they measure): BME280/BMP280 for environment telemetry,
 # INA219/INA226/INA3221 for power telemetry.
-sensor-bme280 = ["module-environment-telemetry", "dep:bme280"]
+sensor-bme280 = ["module-environment-telemetry"]
 sensor-ina = ["module-power-telemetry"]
 module-detection-sensor = ["oximesh-node/module-detection-sensor"]
-module-canned-message = ["oximesh-node/module-canned-message"]
+module-canned-message = ["oximesh-node/module-canned-message", "oximesh-ui-ssd1306?/canned"]
 module-external-notification = ["oximesh-node/module-external-notification"]
 module-serial = ["oximesh-node/module-serial"]
 module-remote-hardware = ["oximesh-node/module-remote-hardware"]
+opaque-to-phone = ["oximesh-node/opaque-to-phone"]
+mqtt-traceroute-hop = ["oximesh-node/mqtt-traceroute-hop"]
+jentag = ["oximesh-node/jentag"]
+cmd-full-config-dump = ["oximesh-node/cmd-full-config-dump"]
+jenwan = ["oximesh-node/jenwan"]
+module-waypoint = ["oximesh-node/module-waypoint", "oximesh-ui-ssd1306?/waypoints"]
+module-message-history = ["oximesh-node/module-message-history"]
 module-status-message = ["oximesh-node/module-status-message"]
+module-status-message-rx = ["module-status-message", "oximesh-node/module-status-message-rx"]
 module-mesh-beacon = ["oximesh-node/module-mesh-beacon"]
 radio-ota = ["oximesh-node/radio-ota"]
 # OxiCore repeater admin: logins to this node, as to a MeshCore repeater
@@ -102,6 +111,12 @@ no-cmd-watch = ["oximesh-node/no-cmd-watch"]
 no-cmd-noise = ["oximesh-node/no-cmd-noise"]
 no-cmd-presetscan = ["oximesh-node/no-cmd-presetscan"]
 no-cmd-lna = ["oximesh-node/no-cmd-lna"]
+no-cmd-bleota = ["oximesh-node/no-cmd-bleota"]
+no-cmd-fwstats = ["oximesh-node/no-cmd-fwstats"]
+no-cmd-ratelimit = ["oximesh-node/no-cmd-ratelimit"]
+no-cmd-fsig = ["oximesh-node/no-cmd-fsig"]
+no-cmd-hopscale = ["oximesh-node/no-cmd-hopscale"]
+no-cmd-sfrole = ["oximesh-node/no-cmd-sfrole"]
 thin-mobile = ["oximesh-node/thin-mobile"]
 # XModem file transfer with the phone app (C++ `xmodem.cpp`).
 xmodem = ["oximesh-node/xmodem"]
@@ -146,7 +161,10 @@ firmware = [
     "dep:oximesh-node",
     # Its log lines go to the USB serial port: always built on ESP32.
     "oximesh-node/log",
+    "oximesh-node/app-slots",
     "oximesh-node/deep-sleep",
+    "oximesh-node/gfsk",
+    "oximesh-radio-sx126x/gfsk",
     "dep:oximesh-phone",
     "dep:oximesh-proto",
     "dep:oximesh-radio",
@@ -166,7 +184,6 @@ oximesh-nexus.workspace = true
 oximesh-i2c.workspace = true
 
 bt-hci = { workspace = true, optional = true }
-bme280 = { version = "0.5.1", default-features = false, features = ["sync"], optional = true }
 critical-section = { workspace = true, optional = true }
 defmt = { version = "1.2", optional = true }
 embassy-executor = { version = "0.10", features = ["defmt", "executor-thread"], optional = true }

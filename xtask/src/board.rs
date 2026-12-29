@@ -182,6 +182,10 @@ pub struct RadioManifest {
     pub dio2_rf_switch: bool,
     /// TCXO control voltage in millivolts.
     pub tcxo_voltage_mv: u16,
+    /// The module may have a crystal instead (C++ `TCXO_OPTIONAL`): found
+    /// out at boot, SX126x only.
+    #[serde(default)]
+    pub tcxo_optional: bool,
     /// Whether the board uses the radio's DC-DC regulator.
     pub dcdc: bool,
     /// Whether to enable receive boost.
@@ -542,6 +546,10 @@ impl RadioManifest {
                 "unsupported TCXO voltage {} mV",
                 self.tcxo_voltage_mv
             ));
+        }
+
+        if self.tcxo_optional && !["sx1262", "sx1268", "auto"].contains(&self.kind.as_str()) {
+            return Err(format!("tcxo_optional does not work on {}", self.kind));
         }
 
         for (name, pin) in [

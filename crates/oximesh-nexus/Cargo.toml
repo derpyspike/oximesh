@@ -11,6 +11,10 @@ publish.workspace = true
 description = "Rust Nexus command layer"
 
 [features]
+# FWS counts the packets we could not decrypt that went to the phone.
+opaque-to-phone = []
+# `SETFSK` on a radio with FSK.
+gfsk = []
 # The `OTA` command (updates in checked blocks).
 radio-ota = []
 # The `JENCORE`/`JC` command (OxiCore).
@@ -26,6 +30,17 @@ g3 = []
 # Leaves out `GPIO` (and, in the firmware, the pin driver and watch); for
 # tight images (the X1, Jenny 2026-12-03). C++ has it on every board.
 no-gpio = []
+# The `FULLCONFIGDUMP` command (~16 KB of flash).
+cmd-full-config-dump = []
+# The full `TM` command, for builds with the traffic management module.
+traffic-management = []
+# The `JW` command (LoRaWAN end device).
+jenwan = []
+# The `JENTAG` command (a tag of the owner's OpenHaystack app).
+jentag = []
+# `WIFIOTA`, `OTAMODE` and `ROLLBACK`: boards with two app slots (ESP32).
+# The others answer "Only available on ESP32".
+app-slots = []
 # `SDS`, `BATSLEEP` and `WINTER`: boards that deep sleep (ESP32).
 deep-sleep = []
 # The `TIER` command: LR2021 boards only, as C++ `#if USE_LR2021` (about
@@ -49,12 +64,25 @@ no-cmd-relaystats = []
 no-cmd-clientscan = []
 # `WATCH`.
 no-cmd-watch = []
-# `NOISE` and `FREQSCAN`.
+# `NOISE`.
 no-cmd-noise = []
+# `PRESETSCAN`, `PRESETSWEEP` and `FREQSCAN`.
 no-cmd-presetscan = []
 # `LNA` and `SETLNA`: boards without a LoRa front-end module, where they
 # only answer NO_FEM.
 no-cmd-lna = []
+# `BLEOTA` (nRF52 update over Bluetooth): images without the flash for it.
+no-cmd-bleota = []
+# `FIREWALLSTATS`
+no-cmd-fwstats = []
+# `RATELIMIT` and `RATELIMITSTAT`. Limits in the vault still apply.
+no-cmd-ratelimit = []
+# `FSIG`. Signatures in the vault still apply.
+no-cmd-fsig = []
+# `HOPSCALE`; the scaling itself stays.
+no-cmd-hopscale = []
+# `SETROLESF` and `SETREBROADCASTSF`. What the vault has still applies.
+no-cmd-sfrole = []
 # C++ NEXUS_THIN_MOBILE: the four excludes of a thin mobile node.
 thin-mobile = ["no-cmd-chs", "no-cmd-netscan", "no-cmd-help", "no-cmd-zerohop"]
 

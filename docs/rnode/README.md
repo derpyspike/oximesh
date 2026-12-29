@@ -75,6 +75,12 @@ node still answers 1.85 and follows that version.
   of a waiting split packet goes to OxiRNode **first**, then OxiCore and
   Meshtastic carry on as before (Jenny, 2026-12-03). An RNode header byte
   can pass as a MeshCore one, hence first.
+  A frame that also keeps Reticulum's own header rules (`is_certainly_rnode`:
+  about 1 foreign Meshtastic DM in 1,600 passes them, no broadcast), is not
+  to or from us, does not decode on our channels and names no known node as
+  its sender never reaches Meshtastic, so a relaying node does not repeat it
+  (Jenny, 2026-12-25). Packets with an access code (IFAC) are masked, cannot
+  be told for sure and carry on.
 - **Pure `0x1424`**: non-MeshCore frames are RNode's, as before.
 - **LR2021 TIER**: the `RNODE` tier's detector says RNode; on shared tiers
   frames that are not OxiCore's and not ours go to RNode (C++ order).
@@ -99,7 +105,7 @@ node still answers 1.85 and follows that version.
   RNode's preamble, and sends at the host's TX power. The bandwidth is
   RNode's step for the host's value (the first of 7.8, 10.4, 15.6, 20.8,
   31.25, 41.7, 62.5, 125, 250 kHz at or above it, else 500 kHz), as
-  `setSignalBandwidth`; the echo stays the number the host sent. Packets the
+  `setSignalBandwidth`, and is echoed as that step, as upstream does. Packets the
   host sends while its radio is off are dropped (a real RNode sends
   nothing), with a `READY`. TIER (LR2021 side
   detectors) is off meanwhile; everything heard goes to the host; queued

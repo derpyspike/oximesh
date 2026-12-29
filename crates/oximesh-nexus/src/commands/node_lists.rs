@@ -67,34 +67,6 @@ pub const IGNORED: CommandSpec = CommandSpec {
     run: ignored,
 };
 
-/// C `strtoul(text, &end, 16)` that must consume the whole text: `None`
-/// when anything but an optional `0x` and hex digits is left.
-fn whole_hex(text: &str) -> Option<u32> {
-    let digits = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .unwrap_or(text);
-    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    if digits.is_empty() {
-        return Some(0);
-    }
-    Some(u32::from_str_radix(digits, 16).unwrap_or(u32::MAX))
-}
-
-/// C `strtoul(text, NULL, 16)`: the leading hex digits, 0 when none.
-fn leading_hex(text: &str) -> u32 {
-    let end = text
-        .find(|c: char| !c.is_ascii_hexdigit())
-        .unwrap_or(text.len());
-    match u32::from_str_radix(&text[..end], 16) {
-        Ok(value) => value,
-        Err(_) if end > 0 => u32::MAX,
-        Err(_) => 0,
-    }
-}
-
 /// C++ `findNodeByShortNameOrHex`: the first word of `text` as `!hex` or
 /// `0xhex`, an ALIAS, a short name in the NodeDB, or bare hex. 0 when none.
 pub(crate) fn find_node(context: &mut dyn NexusContext, text: &str) -> u32 {
@@ -104,19 +76,11 @@ pub(crate) fn find_node(context: &mut dyn NexusContext, text: &str) -> u32 {
         return 0;
     }
 
-    let prefixed = if let Some(hex) = target.strip_prefix('!') {
-        Some(hex)
-    } else if target.starts_with(['x', 'X']) {
-        Some(target)
-    } else {
-        target
-            .strip_prefix("0x")
-            .or_else(|| target.strip_prefix("0X"))
-    };
-    if let Some(hex) = prefixed {
-        let node = leading_hex(hex);
-        if node != 0 {
-            return node;
+    let number = crate::args::hex(target, 8).unwrap_or(0) as u32;
+    if number != 0 && target.starts_with(['!', '0']) {
+        let prefixed = target.starts_with('!') || target[1..].starts_with(['x', 'X']);
+        if prefixed {
+            return number;
         }
     }
 
@@ -145,7 +109,7 @@ pub(crate) fn find_node(context: &mut dyn NexusContext, text: &str) -> u32 {
     if named != 0 {
         return named;
     }
-    whole_hex(target).unwrap_or(0)
+    number
 }
 
 fn node_flag(
@@ -156,8 +120,7 @@ fn node_flag(
     let target = invocation.args.trim_start_matches(' ');
     if target.is_empty() {
         // C++ only matches these names followed by a space.
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Ok(());
+        return Err(CommandError::Usage);
     }
     let is = |name: &str| invocation.command.eq_ignore_ascii_case(name);
     let force = is("FFAV") || is("FUNFAV") || is("FIGNORE") || is("FUNIGNORE");
@@ -202,11 +165,12 @@ fn delnode(
 ) -> Result<(), CommandError> {
     let target = invocation.args.trim_start_matches(' ');
     if target.is_empty() {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Ok(());
+        return Err(CommandError::Usage);
     }
     let node = find_node(context, target);
-    if node == 0 {
+    let mut known = false;
+    context.visit_nodes(&mut |entry| known |= entry.num == node);
+    if !known {
         write!(out, "OM: DELNODE Error - Node '{target}' not found")?;
     } else {
         context.delete_node(node);
@@ -321,7 +285,7 @@ mod tests {
     fn run(spec: CommandSpec, line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response
     }
 
@@ -359,7 +323,7 @@ mod tests {
         );
         assert_eq!(
             run(FAV, "/nexus-local FAV", &mut context).reply(),
-            "OM: Unknown command 'FAV'"
+            "OM: Usage: FAV|UNFAV <node>  (FFAV/FUNFAV create unknown nodes)"
         );
         let favs = run(FAVS, "/nexus-local FAVS", &mut context);
         assert_eq!(favs.reply(), "OM: Paging favorites to mesh...");
@@ -391,7 +355,9 @@ mod tests {
         let mut context = TestContext::default();
         let invocation = parse("/nexus-local INFRA").unwrap();
         let mut response = Response::new();
-        (INFRA.run)(&invocation, &mut context, &mut response).unwrap();
+        INFRA
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.reply(), "OM: Paging infrastructure (0 nodes)...");
         assert_eq!(
             response.report_text(),
@@ -399,7 +365,9 @@ mod tests {
         );
         context.system.role_id = 2; // ROUTER
         let mut response = Response::new();
-        (INFRA.run)(&invocation, &mut context, &mut response).unwrap();
+        INFRA
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.reply(), "OM: Paging infrastructure (1 nodes)...");
         assert!(response.report_text().ends_with(":ROUTER:H-1\n"));
     }

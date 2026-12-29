@@ -878,6 +878,31 @@ pub fn advert_frame(
     total
 }
 
+/// [`Repeater::advertiser`]: signing takes tens of milliseconds.
+pub struct Advertiser {
+    identity: Identity,
+    node_type: u8,
+    position: Option<(i32, i32)>,
+    tag: Option<u16>,
+    path_len: Option<u8>,
+}
+
+impl Advertiser {
+    /// The signed frame; its length.
+    pub fn frame(&self, name: &str, timestamp: u32, out: &mut [u8; MAX_FRAME_LEN]) -> usize {
+        advert_frame(
+            &self.identity,
+            self.node_type,
+            self.position,
+            self.tag,
+            name,
+            timestamp,
+            self.path_len,
+            out,
+        )
+    }
+}
+
 /// C++ `advertSignatureValid`: Ed25519 over pub | timestamp | app data.
 pub fn verify_advert(payload: &[u8]) -> bool {
     const HEAD: usize = PUB_KEY_SIZE + 4;
@@ -1685,6 +1710,34 @@ impl Repeater {
         }
     }
 
+    /// The ADVERT to relay next, copied to `out`, when its signature is not
+    /// checked yet: its length and the hash for [`Self::advert_checked`]. The
+    /// caller checks it outside its lock ([`verify_advert`] takes tens of
+    /// milliseconds).
+    pub fn advert_to_check(&self, out: &mut [u8; MAX_FRAME_LEN], now: u32) -> Option<(usize, u32)> {
+        let f = &self.queue[self.pick_next(now)?];
+        if !f.needs_verify || !deadline_passed(now, f.deadline_ms) {
+            return None;
+        }
+        let len = usize::from(f.len);
+        out[..len].copy_from_slice(&f.data[..len]);
+        Some((len, f.hash))
+    }
+
+    /// The result for [`Self::advert_to_check`]: a forged one is dropped.
+    pub fn advert_checked(&mut self, hash: u32, valid: bool) {
+        let found = self
+            .queue
+            .iter()
+            .position(|f| f.len != 0 && f.needs_verify && f.hash == hash);
+        let Some(slot) = found else { return };
+        self.queue[slot].needs_verify = false;
+        if !valid {
+            self.release(slot);
+            self.counters.rx_dropped += 1;
+        }
+    }
+
     /// C++ `takePendingFrame`: copies the next frame out (an ADVERT's
     /// signature is checked here, as late as possible). It stays queued until
     /// [`Self::clear_pending`].
@@ -1782,6 +1835,18 @@ impl Repeater {
         DELAY_FLOOR_MS + rng.random(0, jitter + 1)
     }
 
+    /// What our ADVERT is made of, for [`Advertiser::frame`] outside the
+    /// caller's lock; `None` without an identity.
+    pub fn advertiser(&self, flood: bool) -> Option<Advertiser> {
+        Some(Advertiser {
+            identity: self.identity.clone()?,
+            node_type: self.node_type,
+            position: self.advert_position,
+            tag: self.config.firmware_tag(),
+            path_len: flood.then(|| self.config.own_path_len_byte()),
+        })
+    }
+
     /// C++ `buildAdvert`: our signed ADVERT, flood or zero-hop, with
     /// [`Self::advert_position`] when set (upstream `AdvertDataBuilder`:
     /// latitude and longitude before the name, which gets the rest of the
@@ -1793,17 +1858,7 @@ impl Repeater {
         timestamp: u32,
         flood: bool,
     ) -> Option<usize> {
-        let path_len = flood.then(|| self.config.own_path_len_byte());
-        Some(advert_frame(
-            self.identity.as_ref()?,
-            self.node_type,
-            self.advert_position,
-            self.config.firmware_tag(),
-            name,
-            timestamp,
-            path_len,
-            out,
-        ))
+        Some(self.advertiser(flood)?.frame(name, timestamp, out))
     }
 
     /// C++ `queueOwnFrame`: one of our frames, due after `delay_ms`, scoped
@@ -2149,6 +2204,28 @@ mod tests {
         repeater.handle_received(&group_flood(&[2], 3), 8.0, 100, true, true, 5, &mut Low);
         assert_eq!(repeater.counters.rx_dup, 1);
         assert!(!repeater.has_pending());
+    }
+
+    /// The node checks a due ADVERT outside its lock, then tells the result.
+    #[test]
+    fn a_due_advert_is_checked_by_the_caller() {
+        let mut advert = [0u8; MAX_FRAME_LEN];
+        let len = relay_with_identity()
+            .build_advert(&mut advert, "Fay", 1, true)
+            .unwrap();
+        let mut repeater = relay_with_identity();
+        let mut out = [0u8; MAX_FRAME_LEN];
+        for (hash, valid) in [(7, true), (8, false)] {
+            assert!(repeater.queue_relay(&advert[..len], hash, 1, 10, 1, true, 0));
+            assert_eq!(repeater.advert_to_check(&mut out, 5), None, "not due");
+            assert_eq!(repeater.advert_to_check(&mut out, 20), Some((len, hash)));
+            assert_eq!(out[..len], advert[..len]);
+            repeater.advert_checked(hash, valid);
+            assert_eq!(repeater.advert_to_check(&mut out, 20), None);
+            assert_eq!(repeater.take_pending(&mut out, 20).is_some(), valid);
+            repeater.clear_pending(20);
+        }
+        assert_eq!(repeater.counters.rx_dropped, 1);
     }
 
     /// Review RT-12: after dropping a forged ADVERT, `take_pending` must not

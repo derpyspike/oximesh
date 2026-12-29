@@ -6,7 +6,7 @@
 //! A mode, RAM only, as `SETFLRC`: on until `SETADSB OFF`, gone after a
 //! reboot. While it is on the radio listens on 1090 MHz only, so the node
 //! hears nothing on the mesh and sends nothing at all; `SETADSB OFF` puts
-//! back the mesh link as it was, LoRa or FLRC, because ADS-B never touches
+//! back the mesh link as it was, LoRa, FSK or FLRC, because ADS-B never touches
 //! their settings.
 //!
 //! The chip checks each frame's parity and hands over its 11 data bytes;

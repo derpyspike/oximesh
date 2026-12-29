@@ -69,22 +69,12 @@ command!(
     decode_url
 );
 
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
 /// The argument C++ reads after `"NAME "`; a bare name is unknown there.
-fn required<'a>(
-    invocation: &Invocation<'a>,
-    out: &mut Response,
-) -> Result<Option<&'a str>, CommandError> {
-    let args = invocation.args.trim_start_matches(' ');
-    if args.is_empty() {
-        unknown(invocation, out)?;
-        return Ok(None);
+fn required<'a>(invocation: &Invocation<'a>) -> Result<&'a str, CommandError> {
+    match invocation.args.trim_start_matches(' ') {
+        "" => Err(CommandError::Usage),
+        args => Ok(args),
     }
-    Ok(Some(args))
 }
 
 fn unprotected(invocation: &Invocation<'_>) -> bool {
@@ -122,15 +112,13 @@ fn add_channel(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(args) = required(invocation, out)? else {
+    let args = required(invocation)?;
+    let (name, psk_text) = args.split_once(' ').unwrap_or((args, ""));
+    if name.len() > 11 {
+        write!(out, "OM: Not added: a channel name has at most 11 bytes")?;
         return Ok(());
-    };
-    // C++ reads up to 15 characters of the name token.
-    let token_end = args.find(' ').unwrap_or(args.len());
-    let name = &args[..floor_char_boundary(&args[..token_end], 15)];
-    // C++ continues right after those characters: a longer token spills
-    // into the PSK.
-    let psk_text = args[name.len()..].trim_start_matches(' ');
+    }
+    let psk_text = psk_text.trim_start_matches(' ');
     let free = (0..8u8).find_map(|index| context.channel_slot(index).filter(|slot| slot.role == 0));
     let Some(mut slot) = free else {
         write!(out, "OM: No free channel slots")?;
@@ -162,9 +150,7 @@ fn delete_channel(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(args) = required(invocation, out)? else {
-        return Ok(());
-    };
+    let args = required(invocation)?;
     let (index, _) = find_channel_by_name_or_index(context, args);
     if index == Some(0) {
         write!(out, "OM: Error - Cannot delete Primary (Index 0)")?;
@@ -188,9 +174,7 @@ fn set_channel_name(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(args) = required(invocation, out)? else {
-        return Ok(());
-    };
+    let args = required(invocation)?;
     let (index, name) = find_channel_by_name_or_index(context, args);
     if index.is_none() {
         write!(out, "OM: Invalid channel")?;
@@ -203,12 +187,15 @@ fn set_channel_name(
     let Some(mut slot) = editable_slot(context, out, index, unprotected(invocation))? else {
         return Ok(());
     };
+    if name.len() > 11 {
+        write!(out, "OM: Not set: a channel name has at most 11 bytes")?;
+        return Ok(());
+    }
     slot.name = slot_name(name);
     if !context.write_channel_slot(&slot) {
         write!(out, "OM: Ch {} could not be saved", slot.index)?;
         return Ok(());
     }
-    // C++ echoes the name as typed, before its 11-byte cut.
     write!(out, "OM: Ch {} name set to '{name}'", slot.index)?;
     Ok(())
 }
@@ -218,9 +205,7 @@ fn set_channel_psk(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(args) = required(invocation, out)? else {
-        return Ok(());
-    };
+    let args = required(invocation)?;
     let (index, psk_text) = find_channel_by_name_or_index(context, args);
     if index.is_none() {
         write!(out, "OM: Invalid channel")?;
@@ -293,9 +278,7 @@ fn share(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(target) = required(invocation, out)? else {
-        return Ok(());
-    };
+    let target = required(invocation)?;
     let num = find_node(context, target);
     if num == 0 {
         write!(out, "OM: Share Error - Node '{target}' not found.")?;
@@ -327,9 +310,7 @@ fn decode_url(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(url) = required(invocation, out)? else {
-        return Ok(());
-    };
+    let url = required(invocation)?;
     let add = invocation.command.eq_ignore_ascii_case("ADDURL");
     let label = if add { "ADDURL" } else { "DU" };
     let data = url.split_once('#').map_or(url, |(_, data)| data);
@@ -399,7 +380,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> StdString {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response.reply().into()
     }
 
@@ -434,12 +415,9 @@ mod tests {
                 &SETCHNAME,
                 "/nexus-local SETCHNAME 0 A very long name"
             ),
-            "OM: Ch 0 name set to 'A very long name'"
+            "OM: Not set: a channel name has at most 11 bytes"
         );
-        assert_eq!(
-            context.written_slots.last().unwrap().name.as_str(),
-            "A very long"
-        );
+        assert_eq!(context.written_slots.last().unwrap().name.as_str(), "Nexus");
         assert_eq!(
             run(&mut context, &SETCHNAME, "/nexus-local SETCHNAME 0"),
             "OM: Missing new channel name"
@@ -470,7 +448,7 @@ mod tests {
         }
         assert_eq!(
             run(&mut context, &ADDCH, "/nexus-local ADDCH"),
-            "OM: Unknown command 'ADDCH'"
+            "OM: Usage: ADDCH <name> [base64 PSK]"
         );
     }
 

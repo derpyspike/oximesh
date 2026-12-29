@@ -152,7 +152,7 @@ fn top_n(args: &str) -> u32 {
     if args.is_empty() {
         return u32::MAX;
     }
-    u32::try_from(crate::args::atoi(args)).unwrap_or(0)
+    u32::try_from(crate::args::int(args)).unwrap_or(0)
 }
 
 /// The next index in C++'s insertion-sort order (packets descending, index
@@ -592,7 +592,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> (StdString, StdString) {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         (response.reply().into(), response.report_text().into())
     }
 

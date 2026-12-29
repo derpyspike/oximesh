@@ -6,6 +6,8 @@
 //! handlers do not need to slice strings by hand and cannot accidentally split
 //! UTF-8 in the middle of a character.
 
+use core::fmt::Write as _;
+
 use crate::error::CommandError;
 
 /// Borrowed command arguments.
@@ -75,46 +77,65 @@ impl<'a> Args<'a> {
 
 /// Parses a hex integer with an optional `0x` prefix.
 pub fn parse_hex_u32(token: &str) -> Result<u32, CommandError> {
-    let token = token
-        .strip_prefix("0x")
-        .or_else(|| token.strip_prefix("0X"))
-        .unwrap_or(token);
-    u32::from_str_radix(token, 16).map_err(|_| CommandError::InvalidArgument)
+    hex(token, 8)
+        .map(|value| value as u32)
+        .ok_or(CommandError::InvalidArgument)
 }
 
 /// Parses a node id with an optional `!` prefix.
 pub fn parse_node_id(token: &str) -> Result<u32, CommandError> {
-    parse_hex_u32(token.strip_prefix('!').unwrap_or(token))
+    parse_hex_u32(token)
 }
 
-/// C `strtoul(text, NULL, 0)`: base from the prefix (`0x` hex, `0`
-/// octal, else decimal), digits up to the first other character.
-pub fn strtoul_base0(text: &str) -> u64 {
-    let text = text.trim_start_matches([' ', '\t']);
-    let (negative, text) = match text.strip_prefix('-') {
+/// C++ `nexus::parseHex`: 1 to `max_digits` hex digits after an optional
+/// `!`, `*` or `0x`, and nothing else.
+pub fn hex(text: &str, max_digits: usize) -> Option<u64> {
+    let text = text.trim_matches(' ');
+    let digits = ["!", "*", "0x", "0X"]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(text);
+    let valid = digits.len() <= max_digits && !digits.starts_with('+');
+    u64::from_str_radix(digits, 16).ok().filter(|_| valid)
+}
+
+/// The relay byte in `text`, always hex as the replies show it; a whole node
+/// ID stands for its last byte.
+pub fn relay_id(text: &str) -> Option<u8> {
+    hex(text, 8).map(|id| id as u8)
+}
+
+/// The reply to what [`relay_id`] refuses (C++ text).
+pub fn not_a_relay(out: &mut crate::response::Response, text: &str) -> core::fmt::Result {
+    write!(out, "OM: '{}' is not a hex relay ID", capped(text, 20))
+}
+
+/// A whole number and nothing else, spaces around it aside; base 0 takes
+/// `0x` hex, leading-0 octal or decimal, as C.
+pub fn whole_number(text: &str, base: u32) -> Option<i64> {
+    let text = text.trim_matches(' ');
+    let (negative, digits) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
+        None => (false, text),
     };
-    let hex = text
+    let (radix, digits) = if base != 0 {
+        (base, digits)
+    } else if let Some(hex) = digits
         .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit()));
-    let (radix, digits) = match hex {
-        Some(rest) => (16, rest),
-        None if text.starts_with('0') => (8, text),
-        None => (10, text),
-    };
-    let mut value: u64 = 0;
-    for digit in digits.chars().map_while(|c| c.to_digit(radix)) {
-        value = value
-            .wrapping_mul(u64::from(radix))
-            .wrapping_add(u64::from(digit));
-    }
-    if negative {
-        value.wrapping_neg()
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        (16, hex)
+    } else if digits.len() > 1 && digits.starts_with('0') {
+        (8, &digits[1..])
     } else {
-        value
+        (10, digits)
+    };
+    // `from_str_radix` would take a second sign.
+    if digits.starts_with(['+', '-']) {
+        return None;
     }
+    let value = i64::from_str_radix(digits, radix).ok()?;
+    Some(if negative { -value } else { value })
 }
 
 /// A plain decimal number (`-12.345`, `+7`, `.5`): sign, digits, an
@@ -195,30 +216,31 @@ pub fn atof(text: &str) -> f32 {
     parse_decimal(&text[..end]).unwrap_or(0.0) as f32
 }
 
-/// A number that must be there and in `range`: C `strtol` semantics (leading
-/// spaces, a sign, the leading digits), but `None` when there are no digits
-/// or the value is out of range, where C++ `atoi` applied 0 or a truncated
-/// value (review NX-10).
+/// The first word of `text` as a whole number in `range`.
 pub fn number_in(text: &str, range: core::ops::RangeInclusive<i64>) -> Option<i64> {
-    strtol(text).0.filter(|value| range.contains(value))
+    let word = text.trim_start_matches(' ').split(' ').next()?;
+    whole_number(word, 10).filter(|value| range.contains(value))
 }
 
-/// C `atoi`: leading spaces, an optional sign and the leading digits; 0
-/// when there are none. Out-of-range values saturate at `i32::MIN` /
-/// `i32::MAX`, as the C++ targets' `strtol` (32-bit `long`) does, so a huge
-/// number fails a range check instead of becoming 0 (review NX-11).
-pub fn atoi(text: &str) -> i32 {
-    let text = text.trim_start_matches(' ');
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let mut value: i64 = 0;
-    for digit in digits.bytes().take_while(u8::is_ascii_digit) {
-        value = (value * 10 + i64::from(digit - b'0')).min(i64::from(u32::MAX) + 1);
+/// `ON`/`1` or `OFF`/`0`. Anything else gets an error and `None`: C++ took
+/// a typo as OFF.
+pub fn on_off(out: &mut crate::response::Response, text: &str) -> Option<bool> {
+    let is = |name: &str| text.eq_ignore_ascii_case(name);
+    if is("ON") || is("1") {
+        return Some(true);
     }
-    let value = if negative { -value } else { value };
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    if is("OFF") || is("0") {
+        return Some(false);
+    }
+    let _ = write!(out, "OM: '{text}' is not ON or OFF. Not set.");
+    None
+}
+
+/// The first word of `text` as a whole number. Anything else is
+/// `i32::MIN`, which every range check refuses: C++ `atoi` made a typo 0 and
+/// the command applied it.
+pub fn int(text: &str) -> i32 {
+    number_in(text, i64::from(i32::MIN)..=i64::from(i32::MAX)).map_or(i32::MIN, |v| v as i32)
 }
 
 /// C `strtol` (base 10): leading spaces, an optional sign and the digits.
@@ -273,17 +295,32 @@ pub fn starts_ci(text: &str, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn atoi_is_c_atoi_and_saturates() {
-        use super::atoi;
-        assert_eq!(atoi("  42abc"), 42);
-        assert_eq!(atoi("-7"), -7);
-        assert_eq!(atoi("+3"), 3);
-        assert_eq!(atoi("abc"), 0);
-        assert_eq!(atoi(""), 0);
-        assert_eq!(atoi("99999999999"), i32::MAX);
-        assert_eq!(atoi("-99999999999"), i32::MIN);
-        assert_eq!(atoi("-2147483648"), i32::MIN);
-        assert_eq!(atoi("2147483647"), i32::MAX);
+    fn a_typo_is_no_number() {
+        use super::{hex, int, number_in, relay_id, whole_number};
+        assert_eq!(int("  42 abc"), 42);
+        assert_eq!(int("-7"), -7);
+        assert_eq!(int("2147483647"), i32::MAX);
+        for wrong in ["", "abc", "42abc", "0x10", "--5", "-+5", "99999999999"] {
+            assert_eq!(int(wrong), i32::MIN, "{wrong}");
+        }
+        assert_eq!(number_in("5 7", 0..=7), Some(5));
+        assert_eq!(number_in("8", 0..=7), None);
+
+        assert_eq!(whole_number(" 0x2B ", 0), Some(0x2B));
+        assert_eq!(whole_number("022", 0), Some(18));
+        assert_eq!(whole_number("18", 0), Some(18));
+        for wrong in ["", "0x", "0xZZ", "7a", "1 2", "-"] {
+            assert_eq!(whole_number(wrong, 0), None, "{wrong}");
+        }
+
+        assert_eq!(hex("0x1F", 16), Some(0x1F));
+        assert_eq!(hex("!0a1b2c67", 8), Some(0x0a1b_2c67));
+        for wrong in ["", "zz", "ffzz", "+f", "-1", "1ffffffffffffffff"] {
+            assert_eq!(hex(wrong, 16), None, "{wrong}");
+        }
+        assert_eq!(relay_id("*a4"), Some(0xA4));
+        assert_eq!(relay_id("!0a1b2c67"), Some(0x67));
+        assert_eq!(relay_id("240"), Some(0x40));
     }
 
     #[test]

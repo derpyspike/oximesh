@@ -150,6 +150,9 @@ pub struct ExternalNotification {
 static NOTIFICATION_PRESENT: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 static RING_BELL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// [`ring_message`] was called.
+#[cfg(feature = "waypoint")]
+static RING_MESSAGE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static NAGGING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static STOP_NOW: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static MUTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -234,6 +237,13 @@ pub fn notification_muted() -> bool {
 /// True once an [`ExternalNotification`] module exists.
 pub fn notification_present() -> bool {
     NOTIFICATION_PRESENT.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Rings on the next tick as for a message that is no DM (C++
+/// `startNotification`, for a new waypoint).
+#[cfg(feature = "waypoint")]
+pub fn ring_message() {
+    RING_MESSAGE.store(true, core::sync::atomic::Ordering::Relaxed);
 }
 
 /// Nexus `BELL`: the notification module rings on its next tick, as for a
@@ -426,6 +436,19 @@ impl Module for ExternalNotification {
             let led = self.alert_bell || self.alert_message;
             let vibra = self.alert_bell_vibra || self.alert_message_vibra;
             self.trigger(now_ms, led, vibra, false);
+        }
+        #[cfg(feature = "waypoint")]
+        if RING_MESSAGE.swap(false, core::sync::atomic::Ordering::Relaxed) && self.enabled {
+            // C++ startNotification; a waypoint is no DM, so the buzzer
+            // stays quiet in DIRECT_MSG_ONLY.
+            let buzzer = can_buzz() && self.alert_message_buzzer && !direct_messages_only();
+            self.trigger_all(
+                now_ms,
+                self.alert_message,
+                self.alert_message_vibra,
+                buzzer,
+                true,
+            );
         }
         let stop = STOP_NOW.swap(false, core::sync::atomic::Ordering::Relaxed);
         if self.active && stop {

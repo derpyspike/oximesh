@@ -21,6 +21,8 @@
 
 pub mod api;
 
+#[cfg(feature = "key-verification")]
+pub use api::KeyNotice;
 pub use api::{
     encode_from_radio, encode_from_radio_raw, Notification, NotificationKind, PhoneApi,
     PhoneDataSource, PhoneError, ToRadioEvent, PHONE_CHANNELS, PHONE_CONFIGS, PHONE_MODULE_CONFIGS,
@@ -82,6 +84,11 @@ enum State {
     Payload,
 }
 
+/// A frame that stops halfway for this long is given up (`Decoder::reset`):
+/// an app that left in the middle would else take the start of the next app
+/// with it.
+pub const FRAME_STALLED_MS: u64 = 1_000;
+
 /// Incremental StreamAPI decoder.
 ///
 /// Feed bytes one at a time. When a complete frame is available, [`push`]
@@ -115,6 +122,11 @@ impl Decoder {
         self.state = State::Idle;
         self.expected_len = 0;
         self.written = 0;
+    }
+
+    /// True while a frame has started and is not complete.
+    pub fn mid_frame(&self) -> bool {
+        self.state != State::Idle
     }
 
     /// Pushes one byte and returns a completed payload when the frame ends.
@@ -181,6 +193,25 @@ impl Default for Decoder {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cut_frame_is_seen_and_given_up() {
+        let mut decoder = Decoder::new();
+        assert!(!decoder.mid_frame());
+        for byte in [super::START_1, super::START_2, 0, 9, 1, 2] {
+            assert_eq!(decoder.push(byte), Ok(None));
+            assert!(decoder.mid_frame());
+        }
+        decoder.reset();
+        assert!(!decoder.mid_frame());
+        let mut frame = [0u8; 8];
+        let len = encode(&[0x18, 42], &mut frame).unwrap();
+        for &byte in &frame[..len - 1] {
+            assert_eq!(decoder.push(byte), Ok(None));
+        }
+        assert_eq!(decoder.push(42), Ok(Some(&[0x18, 42][..])));
+        assert!(!decoder.mid_frame());
+    }
+
     use super::{encode, Decoder, FrameError, HEADER_LEN, MAX_PAYLOAD};
 
     #[test]

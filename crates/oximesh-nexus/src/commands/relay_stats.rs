@@ -70,7 +70,10 @@ fn relays(
 ) -> Result<(), CommandError> {
     let args = invocation.args.trim_start_matches(' ');
     if !args.is_empty() {
-        let id = crate::args::strtoul_base0(args) as u8;
+        let Some(id) = crate::args::relay_id(args) else {
+            crate::args::not_a_relay(out, args)?;
+            return Ok(());
+        };
         let mut counter = RelayCounter::default();
         context.with_traffic(&mut |stats| counter = stats.relays[usize::from(id)]);
         let names = relay_names::<63>(context, id);
@@ -139,7 +142,7 @@ fn sorted_relays(
         u32::MAX
     } else {
         // atoi; zero or garbage shows no rows.
-        u32::try_from(crate::args::atoi(args)).unwrap_or(0)
+        u32::try_from(crate::args::int(args)).unwrap_or(0)
     };
     let (mut active, mut grand) = (0u32, 0u32);
     context.with_traffic(&mut |stats| {
@@ -254,7 +257,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> (String, String) {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         (response.reply().into(), response.report_text().into())
     }
 
@@ -287,11 +290,10 @@ mod tests {
             reply,
             "Relay *67 (Uxie) Stats:\nDirect: 5\nRelayed: 1\nTotal: 6"
         );
-        // strtoul base 0: "a4" is not a number.
         let (reply, _) = run(&mut context, &RELAYS, "/nexus-local RELAYS a4");
         assert_eq!(
             reply,
-            "Relay *00 (Unknown) Stats:\nDirect: 0\nRelayed: 0\nTotal: 0"
+            "Relay *a4 (Unknown) Stats:\nDirect: 0\nRelayed: 0\nTotal: 0"
         );
         let (reply, report) = run(&mut context, &RELAYS, "/nexus-local RELAYS");
         assert_eq!(reply, "OM: Paging RELAYS (3 active) to mesh...");

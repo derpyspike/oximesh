@@ -328,7 +328,9 @@ pub fn bandwidth_value(bandwidth: Bandwidth) -> Result<u8, RadioError> {
         Bandwidth::_250KHz => Ok(0x05),
         Bandwidth::_500KHz => Ok(0x06),
         // 2.4 GHz, on the LR1120/LR1121 only
-        Bandwidth::_406KHz | Bandwidth::_812KHz => Err(RadioError::UnavailableBandwidth),
+        Bandwidth::_203KHz | Bandwidth::_406KHz | Bandwidth::_812KHz | Bandwidth::_1000KHz => {
+            Err(RadioError::UnavailableBandwidth)
+        }
     }
 }
 
@@ -1398,8 +1400,8 @@ impl RampTime {
 /// Values are from SWDR001 for the common LoRaWAN bandwidths.
 pub fn lora_rx_input_delay_in_us(bandwidth: Bandwidth) -> u32 {
     match bandwidth {
-        Bandwidth::_500KHz | Bandwidth::_406KHz | Bandwidth::_812KHz => 16,
-        Bandwidth::_250KHz => 31,
+        Bandwidth::_500KHz | Bandwidth::_406KHz | Bandwidth::_812KHz | Bandwidth::_1000KHz => 16,
+        Bandwidth::_250KHz | Bandwidth::_203KHz => 31,
         Bandwidth::_125KHz => 57,
         // Lower bandwidths have longer settling times (extrapolated)
         Bandwidth::_62KHz => 114,

@@ -53,8 +53,9 @@ pub const PHM: CommandSpec = CommandSpec {
 /// `<start> <limit>`, both required and 0..=7. C++ `atoi` turned a missing
 /// or garbage value into 0 and applied it (review NX-10).
 fn start_limit(text: &str) -> Option<HopMask> {
+    let second = skip_token(text);
     let start = crate::args::number_in(text, 0..=7)?;
-    let limit = crate::args::number_in(skip_token(text), 0..=7)?;
+    let limit = crate::args::number_in(second, 0..=7).filter(|_| skip_token(second).is_empty())?;
     Some(HopMask {
         active: true,
         start: start as u8,
@@ -209,7 +210,7 @@ fn phm(
     let port = crate::args::capped(&args[..end], 15);
     let rest = args[end..].trim_start_matches(' ');
     let Some(index) = port_index(port) else {
-        write!(out, "OM: Invalid Port (NI|TL|PO|TR)")?;
+        write!(out, "OM: Invalid Port (NI|TL|PO|TR|TX)")?;
         return Ok(());
     };
     if rest.eq_ignore_ascii_case("OFF") {
@@ -256,7 +257,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> std::string::String {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         response.reply().into()
     }
 
@@ -357,7 +358,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, &PHM, "/nexus-local PHM ROUTING 1 1"),
-            "OM: Invalid Port (NI|TL|PO|TR)"
+            "OM: Invalid Port (NI|TL|PO|TR|TX)"
         );
         assert_eq!(
             crate::hop_masks::outgoing(&context.vault, 3, Some(4)),

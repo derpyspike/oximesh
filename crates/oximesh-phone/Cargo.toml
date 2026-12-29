@@ -13,6 +13,8 @@ description = "Meshtastic StreamAPI framing and phone protobuf flow"
 [features]
 # XModem file transfer and the handshake's file list.
 xmodem = []
+# The notices of the key verification.
+key-verification = ["oximesh-proto/key-verification"]
 
 [dependencies]
 heapless.workspace = true

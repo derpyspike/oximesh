@@ -71956,6 +71956,66 @@ pub mod r#meshtastic {
                                 .decode_string(mut_ref, ::micropb::Presence::Implicit)?;
                         };
                     }
+                    #[cfg(feature = "key-verification")]
+                    11u32 => {
+                        let mut_ref = loop {
+                            if let ::core::option::Option::Some(variant) = &mut self
+                                .r#payload_variant
+                            {
+                                if let ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
+                                    variant,
+                                ) = &mut *variant {
+                                    break &mut *variant;
+                                }
+                            }
+                            self.r#payload_variant = ::core::option::Option::Some(
+                                ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
+                                    ::core::default::Default::default(),
+                                ),
+                            );
+                        };
+                        decoder.decode_submessage_delimited(mut_ref)?;
+                    }
+                    #[cfg(feature = "key-verification")]
+                    12u32 => {
+                        let mut_ref = loop {
+                            if let ::core::option::Option::Some(variant) = &mut self
+                                .r#payload_variant
+                            {
+                                if let ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
+                                    variant,
+                                ) = &mut *variant {
+                                    break &mut *variant;
+                                }
+                            }
+                            self.r#payload_variant = ::core::option::Option::Some(
+                                ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
+                                    ::core::default::Default::default(),
+                                ),
+                            );
+                        };
+                        decoder.decode_submessage_delimited(mut_ref)?;
+                    }
+                    #[cfg(feature = "key-verification")]
+                    13u32 => {
+                        let mut_ref = loop {
+                            if let ::core::option::Option::Some(variant) = &mut self
+                                .r#payload_variant
+                            {
+                                if let ClientNotification_::PayloadVariant::KeyVerificationFinal(
+                                    variant,
+                                ) = &mut *variant {
+                                    break &mut *variant;
+                                }
+                            }
+                            self.r#payload_variant = ::core::option::Option::Some(
+                                ClientNotification_::PayloadVariant::KeyVerificationFinal(
+                                    ::core::default::Default::default(),
+                                ),
+                            );
+                        };
+                        decoder.decode_submessage_delimited(mut_ref)?;
+                    }
                     14u32 => {
                         let mut_ref = loop {
                             if let ::core::option::Option::Some(variant) = &mut self
@@ -72049,6 +72109,48 @@ pub mod r#meshtastic {
             match 'oneof: {
                 let mut max_size = 0;
                 match ::micropb::const_map!(
+                    ::micropb::const_map!(< KeyVerificationNumberInform as
+                    ::micropb::MessageEncode > ::MAX_SIZE, | size |
+                    ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
+                ) {
+                    ::core::result::Result::Ok(size) => {
+                        if size > max_size {
+                            max_size = size;
+                        }
+                    }
+                    ::core::result::Result::Err(err) => {
+                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
+                    }
+                }
+                match ::micropb::const_map!(
+                    ::micropb::const_map!(< KeyVerificationNumberRequest as
+                    ::micropb::MessageEncode > ::MAX_SIZE, | size |
+                    ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
+                ) {
+                    ::core::result::Result::Ok(size) => {
+                        if size > max_size {
+                            max_size = size;
+                        }
+                    }
+                    ::core::result::Result::Err(err) => {
+                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
+                    }
+                }
+                match ::micropb::const_map!(
+                    ::micropb::const_map!(< KeyVerificationFinal as
+                    ::micropb::MessageEncode > ::MAX_SIZE, | size |
+                    ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
+                ) {
+                    ::core::result::Result::Ok(size) => {
+                        if size > max_size {
+                            max_size = size;
+                        }
+                    }
+                    ::core::result::Result::Err(err) => {
+                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
+                    }
+                }
+                match ::micropb::const_map!(
                     ::micropb::const_map!(< DuplicatedPublicKey as
                     ::micropb::MessageEncode > ::MAX_SIZE, | size |
                     ::micropb::size::sizeof_len_record(size)), | size | size + 1usize
@@ -72122,6 +72224,30 @@ pub mod r#meshtastic {
             }
             if let Some(oneof) = &self.r#payload_variant {
                 match &*oneof {
+                    #[cfg(feature = "key-verification")]
+                    ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
+                        val_ref,
+                    ) => {
+                        let val_ref = &*val_ref;
+                        encoder.encode_varint32(90u32)?;
+                        val_ref.encode_len_delimited(encoder)?;
+                    }
+                    #[cfg(feature = "key-verification")]
+                    ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
+                        val_ref,
+                    ) => {
+                        let val_ref = &*val_ref;
+                        encoder.encode_varint32(98u32)?;
+                        val_ref.encode_len_delimited(encoder)?;
+                    }
+                    #[cfg(feature = "key-verification")]
+                    ClientNotification_::PayloadVariant::KeyVerificationFinal(
+                        val_ref,
+                    ) => {
+                        let val_ref = &*val_ref;
+                        encoder.encode_varint32(106u32)?;
+                        val_ref.encode_len_delimited(encoder)?;
+                    }
                     ClientNotification_::PayloadVariant::DuplicatedPublicKey(
                         val_ref,
                     ) => {
@@ -72166,6 +72292,39 @@ pub mod r#meshtastic {
             }
             if let Some(oneof) = &self.r#payload_variant {
                 match &*oneof {
+                    #[cfg(feature = "key-verification")]
+                    ClientNotification_::PayloadVariant::KeyVerificationNumberInform(
+                        val_ref,
+                    ) => {
+                        let val_ref = &*val_ref;
+                        size
+                            += 1usize
+                                + ::micropb::size::sizeof_len_record(
+                                    val_ref.compute_size(),
+                                );
+                    }
+                    #[cfg(feature = "key-verification")]
+                    ClientNotification_::PayloadVariant::KeyVerificationNumberRequest(
+                        val_ref,
+                    ) => {
+                        let val_ref = &*val_ref;
+                        size
+                            += 1usize
+                                + ::micropb::size::sizeof_len_record(
+                                    val_ref.compute_size(),
+                                );
+                    }
+                    #[cfg(feature = "key-verification")]
+                    ClientNotification_::PayloadVariant::KeyVerificationFinal(
+                        val_ref,
+                    ) => {
+                        let val_ref = &*val_ref;
+                        size
+                            += 1usize
+                                + ::micropb::size::sizeof_len_record(
+                                    val_ref.compute_size(),
+                                );
+                    }
                     ClientNotification_::PayloadVariant::DuplicatedPublicKey(
                         val_ref,
                     ) => {
@@ -72193,6 +72352,12 @@ pub mod r#meshtastic {
     pub mod ClientNotification_ {
         #[derive(Debug, PartialEq, Clone)]
         pub enum PayloadVariant {
+            #[cfg(feature = "key-verification")]
+            KeyVerificationNumberInform(super::KeyVerificationNumberInform),
+            #[cfg(feature = "key-verification")]
+            KeyVerificationNumberRequest(super::KeyVerificationNumberRequest),
+            #[cfg(feature = "key-verification")]
+            KeyVerificationFinal(super::KeyVerificationFinal),
             DuplicatedPublicKey(super::DuplicatedPublicKey),
             LowEntropyKey(super::LowEntropyKey),
         }

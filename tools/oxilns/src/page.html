@@ -1,0 +1,985 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JenWAN</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%236a4ce2'/%3E%3Cg fill='none' stroke='white' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 12v6M8.5 14.5a5 5 0 1 1 7 0M6 17a8.5 8.5 0 1 1 12 0'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f5f4f7, #131117); --surface: light-dark(#ffffff, #1c1a21);
+  --line: light-dark(#e4e2e8, #302d37); --axis: light-dark(#c9c6cf, #4a4653);
+  --ink: light-dark(#1d1a22, #efedf3); --ink-2: light-dark(#66616f, #a19ca9);
+  --series: light-dark(#257de0, #338ced); --accent: light-dark(#6a4ce2, #9887ef); --on-accent: light-dark(#ffffff, #17131f);
+  --good: light-dark(#008a17, #0aac23); --warn: light-dark(#b26a00, #e5a62e); --bad: light-dark(#c92f31, #f07b7c); --bad-wash: light-dark(#fdeeee, #3a2023);
+  --wash: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+h1, h2, h3 { font-size: 16px; margin: 0; }
+h1 { font-size: 24px; line-height: 1.25; }
+a { color: inherit; }
+.inner, main { padding: 0 20px; }
+main { padding-bottom: 40px; }
+.top { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+.top .inner { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 17px; text-decoration: none; }
+.brand svg { width: 24px; height: 24px; color: var(--accent); }
+.states { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 13px; }
+.states a { text-decoration: none; }
+.tabs { display: flex; gap: 2px; overflow-x: auto; }
+.tabs a {
+  padding: 14px 14px 12px; text-decoration: none; color: var(--ink-2); white-space: nowrap;
+  border-bottom: 2px solid transparent;
+}
+.tabs a:hover { color: var(--ink); }
+.tabs a[aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+#view-node .tabs { border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+#view-node .tabs a { padding: 9px 14px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 22px 0 14px; }
+.bar > :first-child { margin-right: auto; }
+.quiet { color: var(--ink-2); }
+.small { font-size: 13px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.panel + .panel, .panel + #charts { margin-top: 14px; }
+.panel > h2 { padding: 14px 18px 0; }
+.status::before { content: "● "; color: var(--good); }
+.status.bad::before { content: "▲ "; color: var(--bad); }
+.status.off::before { content: "○ "; color: var(--ink-2); }
+button, input, select { font: inherit; color: inherit; }
+button {
+  background: var(--surface); border: 1px solid var(--axis); border-radius: 8px;
+  padding: 6px 13px; cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.danger { color: var(--bad); }
+.group { display: inline-flex; }
+.group button { border-radius: 0; margin-left: -1px; }
+.group button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+.group button:last-child { border-radius: 0 8px 8px 0; }
+.group button[aria-pressed="true"] { background: var(--wash); color: var(--accent); font-weight: 600; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tabs a:focus-visible { outline-offset: -3px; }
+input, select { background: var(--page); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 500; font-size: 13px; color: var(--ink-2); }
+th, td { padding: 8px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+.number { text-align: right; }
+.empty { padding: 26px 20px; margin: 0; }
+.empty p { margin: 0 0 12px; max-width: 60ch; }
+
+#nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 16px; }
+#nodes .panel { margin-top: 0; }
+.card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px 14px; text-decoration: none; }
+.card:hover { border-color: var(--accent); }
+.card .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.card .name { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .values { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.card .values b { display: block; font-size: 21px; font-weight: 600; line-height: 1.25; }
+.card .spark { display: block; width: 100%; height: 44px; }
+.card .row:last-child { margin-top: auto; }
+.card .radio { flex: none; }
+.card .radio .bars { margin-right: 3px; }
+.bars { width: 22px; height: 15px; vertical-align: -2px; }
+.level { display: inline-block; width: 34px; height: 9px; border: 1px solid var(--axis); border-radius: 3px; padding: 1px; margin-right: 6px; }
+.level i { display: block; height: 100%; border-radius: 1px; background: var(--ink-2); }
+.level.low i { background: var(--bad); }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 16px 20px; padding: 16px 18px; }
+.facts b { display: block; font-size: 21px; font-weight: 600; line-height: 1.25; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 14px; margin-top: 14px; }
+.charts .panel { margin-top: 0; }
+.chart { padding: 13px 15px 9px; position: relative; }
+.chart .row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; margin-top: 6px; }
+.chart text { fill: var(--ink-2); font-size: 12px; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--ink); color: var(--surface);
+  border-radius: 6px; padding: 3px 8px; font-size: 13px; white-space: nowrap;
+}
+#map { height: max(360px, calc(100vh - 190px)); height: max(360px, calc(100dvh - 190px)); position: relative; overflow: hidden; touch-action: none; cursor: grab; }
+#map img { position: absolute; width: 256px; height: 256px; user-select: none; }
+#map svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#map .pin {
+  position: absolute; transform: translate(-7px, -50%); display: flex; gap: 6px; align-items: center;
+  border: 0; background: none; padding: 0; color: #1d1a22; font-weight: 600; font-size: 13px;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff;
+}
+#map .pin::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: #6a4ce2; border: 2px solid #fff; }
+#map .pin.gateway::before { border-radius: 3px; background: #c4501b; }
+#map .zoom { position: absolute; top: 10px; right: 10px; display: grid; gap: 4px; }
+#map .credit { position: absolute; right: 0; bottom: 0; background: #ffffffd9; color: #333; font-size: 11px; padding: 1px 6px; }
+#map .credit a { color: inherit; }
+#sky { display: flex; flex-wrap: wrap; align-items: flex-start; }
+#sky svg { width: 280px; height: 280px; margin: 14px 20px; }
+#sky svg text { font-size: 11px; fill: var(--ink-2); }
+#sky .scroll { flex: 1 1 320px; }
+.matrix td.number, .matrix th.number { text-align: center; min-width: 74px; }
+.matrix th:first-child { width: 22%; }
+.matrix .sum { font-weight: 600; }
+.matrix tr:last-child td { border-top: 1px solid var(--axis); }
+form { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.settings { padding: 18px; display: grid; gap: 18px; }
+.settings label { min-width: 150px; }
+.settings form + form { border-top: 1px solid var(--line); padding-top: 18px; }
+.ask { padding: 16px 18px; display: grid; gap: 10px; }
+.ask input { flex: 1 1 220px; min-width: 0; font-family: ui-monospace, monospace; }
+.ask p { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { padding: 2px 11px; border-radius: 99px; font-size: 13px; }
+#commands { display: grid; gap: 12px; margin-top: 14px; }
+.command { padding: 13px 18px; }
+.command + .command { margin-top: 0; }
+.command .row { display: flex; flex-wrap: wrap; gap: 2px 14px; justify-content: space-between; align-items: baseline; }
+.command b, .command pre { font-family: ui-monospace, monospace; }
+.command pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 2px; max-height: 420px; overflow-y: auto; }
+.trouble { background: var(--bad-wash); border-radius: 8px; padding: 9px 14px; margin: 16px 0 0; }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); width: min(640px, 92vw); padding: 20px 22px; }
+dialog::backdrop { background: #0007; }
+dialog p { margin: 10px 0; }
+dialog .bar { margin: 14px 0 0; }
+dialog .bar > :first-child { margin-right: 0; }
+pre { background: var(--page); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 13px; margin: 10px 0; user-select: all; }
+@media (max-width: 720px) {
+  .top .inner { padding-top: 10px; }
+  .top .tabs { order: 3; flex-basis: 100%; }
+  .top .tabs a { flex: 1; text-align: center; padding: 10px 6px 9px; }
+  .inner, main { padding-left: 14px; padding-right: 14px; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="inner">
+  <a class="brand" href="#/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 12v9M8.5 14.5a5 5 0 1 1 7 0M5.6 18a9 9 0 1 1 12.8 0"/></svg>JenWAN</a>
+  <nav class="tabs" id="tabs" aria-label="Pages">
+    <a href="#/">Nodes</a><a href="#/map">Map</a><a href="#/traffic">Traffic</a><a href="#/channels">Channels</a><a href="#/gateway">Gateway</a>
+  </nav>
+  <div class="states">
+    <a href="#/gateway" id="gateway" class="status off">Gateway</a>
+    <a href="#/gateway" id="mqtt" class="status off">MQTT</a>
+    <button id="theme" type="button"></button>
+  </div>
+</div></header>
+<main>
+  <p id="trouble" class="trouble" role="alert" hidden></p>
+  <section id="view-nodes" hidden>
+    <div class="bar"><h1>Nodes</h1><button id="add" class="main">Add node</button></div>
+    <div id="nodes"></div>
+  </section>
+  <section id="view-node" hidden></section>
+  <section id="view-map" hidden>
+    <div class="bar"><h1>Map</h1><span class="quiet small">The lines are the last 24 hours.</span><button id="fit">Show all</button></div>
+    <div id="map" class="panel"></div>
+    <p id="nowhere" class="panel empty quiet">The map appears when the gateway or a node knows its position.</p>
+  </section>
+  <section id="view-traffic" hidden>
+    <div class="bar"><h1>Traffic</h1>
+      <select id="from" aria-label="Node"></select>
+      <div class="group" id="way" role="group" aria-label="Direction"></div>
+    </div>
+    <div id="frames" class="panel scroll"></div>
+  </section>
+  <section id="view-channels" hidden>
+    <div class="bar"><h1>Channels</h1>
+      <select id="of" aria-label="Node"></select>
+      <div class="group" id="ways" role="group" aria-label="Direction"></div>
+      <div class="group" id="spans" role="group" aria-label="Time"></div>
+    </div>
+    <div class="bar"><span id="counts" class="quiet small"></span>
+      <div class="group" id="measures" role="group" aria-label="Show"></div>
+    </div>
+    <div id="by-channel" class="panel scroll"></div>
+    <div class="bar"><h2>By node</h2></div>
+    <div id="by-node" class="panel scroll"></div>
+  </section>
+  <section id="view-gateway" hidden>
+    <div class="bar"><h1>Gateway</h1></div>
+    <div id="station" class="panel facts"></div>
+    <div id="sky" class="panel" hidden></div>
+  </section>
+</main>
+<dialog id="dialog"></dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+/** An element. Text goes in as text: names and data come from outside. */
+function h(tag, props = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("on")) element.addEventListener(key.slice(2), value);
+    else if (key in element && key !== "list") element[key] = value;
+    else element.setAttribute(key, value);
+  }
+  element.append(...children.flat().filter(child => child != null));
+  return element;
+}
+const SVG = "http://www.w3.org/2000/svg";
+function s(tag, props = {}, text) {
+  const element = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(props)) element.setAttribute(key, value);
+  if (text != null) element.textContent = text;
+  return element;
+}
+
+// Name, unit, digits. The order is that of the page.
+const KINDS = {
+  temperature: ["Temperature", "°C", 1], humidity: ["Humidity", "%", 1], pressure: ["Pressure", "hPa", 1],
+  bank_state: ["Power bank", "", 0], bank_battery: ["Power bank battery", "%", 0], cell_temperature: ["Cell temperature", "°C", 1],
+  bus_voltage: ["Bus voltage", "V", 2], bus_current: ["Bus current", "A", 2],
+  port_c1: ["Port C1", "", 0], port_c2: ["Port C2", "", 0], fast_charge: ["Fast charge", "", 0],
+  wireless_power: ["Wireless power", "W", 2], wireless_protocol: ["Wireless protocol", "", 0],
+  bank_voltage: ["Power bank voltage", "V", 2],
+  board_temperature_1: ["Board temperature 1", "°C", 0], board_temperature_2: ["Board temperature 2", "°C", 0],
+  chip_temperature: ["Chip temperature", "°C", 1], battery: ["Battery", "%", 0], battery_voltage: ["Battery voltage", "V", 2],
+  voltage: ["Voltage", "V", 2], current: ["Current", "A", 3],
+  noise_floor: ["Noise floor", "dBm", 0], wifi_signal: ["Wi-Fi signal", "dBm", 0],
+  channel_use: ["Mesh channel use", "%", 1], mesh_airtime: ["Mesh airtime", "%", 2], bad_packets: ["Bad mesh packets", "%", 1],
+  free_memory: ["Free memory", "KiB", 1], uptime: ["Uptime", "h", 1],
+  altitude: ["Altitude", "m", 0], rssi: ["Signal", "dBm", 0], snr: ["Signal to noise", "dB", 1],
+  sf: ["Spreading factor", "", 0], latitude: ["Latitude", "°", 4], longitude: ["Longitude", "°", 4],
+};
+// Readings that are codes: the words by their number.
+const PORT = ["Idle", "Charges the bank", "Powers a device"];
+const WORDS = {
+  port_c1: PORT, port_c2: PORT,
+  fast_charge: ["None", "QC2", "QC3", "QC3+", "FCP", "SCP", "PD", "PPS", "PE1.1", "PE2.0", "?", "AFC"],
+  wireless_protocol: ["None", "BPP", "Apple 7.5W", "Apple", "EPP", "Samsung", "Huawei", "Qi2 ltd", "Qi2"],
+};
+/** The power bank in a word: its bits, the most urgent first. */
+function bankState(bits) {
+  for (const [bit, word] of [[16, "Too hot"], [32, "Object on the pad"], [1, "Charging"], [2, "Plugged in"], [8, "Idle"], [4, "On"]])
+    if (bits & bit) return word;
+  return "Silent";
+}
+const isCode = name => name in WORDS || name === "bank_state";
+const order = Object.keys(KINDS);
+const rank = name => order.includes(name) ? order.indexOf(name) : order.length;
+const kind = name => KINDS[name] || [name.replaceAll("_", " "), "", 2];
+const number = (value, digits) => value.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+function show(name, value) {
+  if (name === "bank_state") return bankState(value);
+  if (name in WORDS) return WORDS[name][value] ?? "Code " + value;
+  const [, unit, digits] = kind(name);
+  return number(value, digits) + (unit ? (unit === "°" ? "" : " ") + unit : "");
+}
+/** YYYY-MM-DD HH:MM:SS in the time zone of whoever looks. */
+const clock = time => new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace("T", " ");
+function ago(time) {
+  const seconds = Math.max(0, Math.round((state.now - time) / 1000));
+  if (seconds < 90) return seconds + " s ago";
+  if (seconds < 5400) return Math.round(seconds / 60) + " min ago";
+  if (seconds < 129600) return Math.round(seconds / 3600) + " h ago";
+  return Math.round(seconds / 86400) + " days ago";
+}
+
+// What is shown: a page, and for a node its key and one of its tabs.
+const PAGES = ["nodes", "map", "traffic", "channels", "gateway"], NODE_TABS = ["readings", "commands", "settings"];
+let page = "nodes", selected = null, tab = "readings";
+let state = null, days = 1, history = [], asTable = false;
+/** The last 24 hours of every node, for the cards and the map. */
+const today = new Map();
+
+async function ask(path, body) {
+  const options = body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const answer = await fetch(path, options);
+  const result = await answer.json();
+  if (!answer.ok) throw new Error(result.error || "the server said " + answer.status);
+  return result;
+}
+
+const nodeOf = eui => state?.nodes.find(node => node.eui === eui);
+const nodeLink = (eui, tab) => `#/node/${eui}` + (tab && tab !== NODE_TABS[0] ? "/" + tab : "");
+
+async function refresh() {
+  try {
+    const before = nodeOf(selected)?.last?.time;
+    state = await ask("/api/state");
+    await Promise.all(state.nodes.map(async node => {
+      const time = node.last?.time, known = today.get(node.eui);
+      if (known ? known.time === time : !time) return;
+      today.set(node.eui, { time, readings: await ask(`/api/history/${node.eui}?days=1`) });
+    }));
+    if (selected && nodeOf(selected)?.last?.time !== before) await load();
+    if (page === "channels") await loadTraffic();
+    render();
+  } catch (error) {
+    trouble("No answer from the server: " + error.message);
+  }
+}
+async function load() {
+  const eui = selected, wanted = days;
+  const result = await ask(`/api/history/${eui}?days=${wanted}`);
+  if (eui === selected && wanted === days) history = result;
+}
+function trouble(text) { $("trouble").textContent = text; $("trouble").hidden = !text; }
+
+async function route() {
+  const [first, eui, wanted] = location.hash.replace(/^#\/?/, "").split("/");
+  const before = [page, selected, tab].join();
+  page = first === "node" ? "node" : PAGES.includes(first) ? first : "nodes";
+  tab = NODE_TABS.includes(wanted) ? wanted : NODE_TABS[0];
+  const other = page === "node" ? eui : null;
+  if (other !== selected) {
+    selected = other; history = today.get(other)?.readings ?? []; days = 1;
+  }
+  if ([page, selected, tab].join() !== before) scrollTo(0, 0);
+  if (state) render();
+  if (state && page === "channels") pickSpan(span);
+}
+addEventListener("hashchange", route);
+
+function render() {
+  if (page === "node" && !nodeOf(selected)) { location.replace("#/"); return; }
+  for (const name of [...PAGES, "node"]) $("view-" + name).hidden = name !== page;
+  for (const link of $("tabs").children) {
+    const here = link.hash === (page === "nodes" || page === "node" ? "#/" : "#/" + page);
+    if (here) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  }
+  document.title = (page === "node" ? nodeOf(selected).name : page[0].toUpperCase() + page.slice(1)) + " · JenWAN";
+  renderStatus();
+  ({ nodes: renderNodes, node: renderDetail, map: renderMap, traffic: renderTraffic, channels: renderChannels, gateway: renderStation })[page]();
+}
+
+// Light, dark, or what the device says.
+const THEMES = { auto: "Auto", light: "Light", dark: "Dark" };
+function theme(name) {
+  if (!(name in THEMES)) name = "auto";
+  document.documentElement.dataset.theme = name;
+  $("theme").textContent = THEMES[name];
+  $("theme").title = "Light or dark. Auto follows this device.";
+  try { localStorage.setItem("theme", name); } catch { /* only not remembered */ }
+}
+$("theme").addEventListener("click", () => {
+  const names = Object.keys(THEMES);
+  theme(names[(names.indexOf(document.documentElement.dataset.theme) + 1) % names.length]);
+});
+let kept = "auto";
+try { kept = localStorage.getItem("theme"); } catch { /* as above */ }
+theme(kept);
+
+function renderStatus() {
+  const { gateway, mqtt } = state;
+  const there = gateway.last_seen && state.now - gateway.last_seen < 90000;
+  $("gateway").className = "status" + (there ? "" : " bad");
+  $("gateway").textContent = there
+    ? "Gateway"
+    : gateway.last_seen ? "Gateway silent since " + clock(gateway.last_seen) : "Gateway not connected";
+  $("mqtt").className = "status" + (!mqtt.host ? " off" : mqtt.connected ? "" : " bad");
+  $("mqtt").textContent = !mqtt.host ? "MQTT off" : mqtt.connected ? "MQTT" : "MQTT not connected";
+  const notes = [];
+  if (mqtt.host && !mqtt.connected && mqtt.problem) notes.push(`MQTT on ${mqtt.host}: ${mqtt.problem}`);
+  if (gateway.last_problem && state.now - gateway.last_problem[0] < 3600000)
+    notes.push(`The gateway did not send an answer ${ago(gateway.last_problem[0])}: ${gateway.last_problem[1]}`);
+  trouble(notes.join(". "));
+}
+
+function renderStation() {
+  const { gateway, gps, satellites, mqtt } = state;
+  const fact = (name, value, note) => h("div", {}, h("span", { className: "quiet small" }, name), h("b", {}, value),
+    h("span", { className: "quiet small" }, note || ""));
+  const facts = [fact("MQTT", !mqtt.host ? "Off" : mqtt.connected ? "Connected" : "Not connected", mqtt.host ?? "not set up"),
+    fact("Server running since", clock(state.started))];
+  if (gateway.temperature != null) facts.push(fact("Radio temperature", number(gateway.temperature, 1) + " °C"));
+  facts.push(fact("Frames heard", gateway.heard, `${gateway.strangers} from strangers`),
+    fact("Answers sent", gateway.sent, gateway.refused ? `${gateway.refused} not sent` : ""));
+  const alive = gps.last_seen && state.now - gps.last_seen < 15000;
+  if (!alive) facts.push(fact("GPS", "–", gps.last_seen ? "silent since " + clock(gps.last_seen) : "nothing heard from it"));
+  else {
+    const heard = satellites.filter(one => one.signal != null).length;
+    facts.push(fact("GPS", gps.fix ? "Working" : "Searching", gps.antenna ? `Antenna ${gps.antenna}` : ""),
+      fact("Satellites", gps.fix ? `${gps.used} used` : `${heard} heard`, gps.fix ? `${heard} heard, ${satellites.length} in view` : "4 are needed for a position"));
+    if (gps.hdop != null) facts.push(fact("Accuracy, HDOP", number(gps.hdop, 1), "1 is good, above 5 is bad"));
+  }
+  if (gps.position) {
+    const when = alive && gps.fix ? "" : "from " + clock(gps.position.time);
+    facts.push(fact("Latitude", number(gps.position.latitude, 5) + "°", when), fact("Longitude", number(gps.position.longitude, 5) + "°", when));
+    if (gps.position.altitude != null) facts.push(fact("Altitude", number(gps.position.altitude, 0) + " m", when));
+  }
+  $("station").replaceChildren(...facts);
+
+  $("sky").hidden = !alive || !satellites.length;
+  if ($("sky").hidden) return;
+  // The sky from below: the middle is straight up, the rim the horizon.
+  const plot = s("svg", { viewBox: "-125 -125 250 250", role: "img", "aria-label": "Where the satellites are in the sky; the table has the same" });
+  for (const r of [35, 70, 105]) plot.append(s("circle", { r, fill: "none", stroke: "var(--line)" }));
+  for (const [name, x, y] of [["N", 0, -111], ["E", 116, 4], ["S", 0, 120], ["W", -116, 4]]) plot.append(s("text", { x, y, "text-anchor": "middle" }, name));
+  for (const one of satellites) {
+    if (one.elevation == null || one.azimuth == null) continue;
+    const far = (90 - one.elevation) / 90 * 105, angle = one.azimuth * Math.PI / 180;
+    const cx = far * Math.sin(angle), cy = -far * Math.cos(angle);
+    plot.append(s("circle", { cx, cy, r: 5, fill: one.signal == null ? "var(--surface)" : "var(--series)", stroke: one.signal == null ? "var(--axis)" : "var(--surface)", "stroke-width": 2 }),
+      s("text", { x: cx + 8, y: cy + 4 }, one.number));
+  }
+  const cell = value => h("td", { className: "number" }, value ?? "–");
+  $("sky").replaceChildren(plot, h("div", { className: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Satellite"),
+    ["Signal, dB-Hz", "Height, °", "Direction, °"].map(text => h("th", { className: "number" }, text)))),
+    h("tbody", {}, [...satellites].sort((a, b) => (b.signal ?? -1) - (a.signal ?? -1)).map(one =>
+      h("tr", {}, h("td", {}, `${one.system} ${one.number}`), cell(one.signal), cell(one.elevation), cell(one.azimuth)))))));
+}
+
+/** How a node is doing: a class for the mark, and words. */
+function health(node) {
+  if (!node.last) return node.joined ? ["off", "Joined, no data yet"] : ["off", "Not joined yet"];
+  const times = (today.get(node.eui)?.readings ?? []).map(reading => reading.time);
+  const waits = times.slice(1).map((time, index) => time - times[index]).sort((a, b) => a - b);
+  // Late after three times its usual wait, or an hour when that is not known.
+  const usual = waits.length > 2 ? Math.max(waits[waits.length >> 1], 300000) : 1200000;
+  return state.now - node.last.time > 3 * usual ? ["bad", "Quiet since " + clock(node.last.time)] : ["", "Heard " + ago(node.last.time)];
+}
+/** Bars and their colour by how far the signal is above what its spreading factor needs. */
+function signal(last) {
+  const spare = last.snr + 7.5 + 2.5 * (last.sf - 7), good = spare > 15 ? 4 : spare > 10 ? 3 : spare > 5 ? 2 : 1;
+  const colour = good > 2 ? "var(--good)" : good === 2 ? "var(--warn)" : "var(--bad)";
+  const icon = s("svg", { class: "bars", viewBox: "0 0 22 15", role: "img", "aria-label": `Signal ${good} of 4` });
+  for (let bar = 0; bar < 4; bar++)
+    icon.append(s("rect", { x: bar * 6, y: 11 - bar * 3.5, width: 4, height: 4 + bar * 3.5, rx: 1, fill: bar < good ? colour : "var(--axis)" }));
+  return icon;
+}
+function level(percent) {
+  return h("span", { className: "level" + (percent < 20 ? " low" : ""), "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, percent)}%` }));
+}
+function spark(name, readings) {
+  const points = readings.filter(reading => name in reading.values).map(reading => [reading.time, reading.values[name]]);
+  if (points.length < 3) return null;
+  const values = points.map(point => point[1]);
+  let low = Math.min(...values), high = Math.max(...values);
+  const least = 5 * 10 ** -kind(name)[2];
+  if (high - low < least) { const middle = (high + low) / 2; low = middle - least / 2; high = middle + least / 2; }
+  const start = state.now - 864e5;
+  const svg = s("svg", { class: "spark", viewBox: "0 0 300 44", preserveAspectRatio: "none", role: "img", "aria-label": `${kind(name)[0]}, last 24 hours` });
+  svg.append(s("path", { d: line(points, time => (time - start) / 864e5 * 300, value => 40 - (value - low) / (high - low) * 36),
+    fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" }));
+  return h("div", {}, h("span", { className: "quiet small" }, `${kind(name)[0]}, last 24 hours`), svg);
+}
+
+function renderNodes() {
+  if (!state.nodes.length) {
+    $("nodes").replaceChildren(h("div", { className: "panel empty" },
+      h("p", {}, "No nodes yet. Add one here, and you get the commands to type on it."),
+      h("button", { className: "main", onclick: addNode }, "Add node")));
+    return;
+  }
+  const cards = state.nodes.map(node => {
+    const [mark, words] = health(node);
+    // Not what it stopped sending a day ago, nor what has no name: its own page has all.
+    const names = Object.keys(node.values).filter(name => name in KINDS && node.last.time - node.values[name][1] < 864e5
+      && !["latitude", "longitude", "altitude", "battery", "bank_battery"].includes(name))
+      .sort((a, b) => rank(a) - rank(b)).slice(0, 3);
+    const battery = (node.values.bank_battery ?? node.values.battery)?.[0];
+    return h("a", { className: "panel card", href: nodeLink(node.eui) },
+      h("div", { className: "row" }, h("span", { className: "name" }, node.name),
+        node.last ? h("span", { className: "small radio", title: "Signal, signal to noise, spreading factor" },
+          signal(node.last), ` ${[show("rssi", node.last.rssi), show("snr", node.last.snr), "SF" + node.last.sf].join(" · ")}`) : null),
+      names.length ? h("div", { className: "values" }, names.map(name =>
+        h("div", {}, h("span", { className: "quiet small" }, kind(name)[0]), h("b", {}, show(name, node.values[name][0]))))) : null,
+      names.some(name => !isCode(name)) ? spark(names.find(name => !isCode(name)), today.get(node.eui)?.readings ?? []) : null,
+      h("div", { className: "row small" }, h("span", { className: "status" + (mark && " " + mark) }, words),
+        battery == null ? null : h("span", {}, level(battery), show("battery", battery))));
+  });
+  const focused = [...$("nodes").children].indexOf(document.activeElement);
+  $("nodes").replaceChildren(...cards);
+  $("nodes").children[focused]?.focus();
+}
+
+// Built once for a node, or typing would be lost while the numbers change.
+let shownFor = null;
+function renderDetail() {
+  const node = nodeOf(selected), box = $("view-node");
+  if (shownFor !== node.eui) { shownFor = node.eui; buildDetail(node); }
+  const [mark, words] = health(node);
+  $("title").textContent = node.name;
+  $("health").className = "small status" + (mark && " " + mark);
+  $("health").textContent = words;
+  for (const name of NODE_TABS) {
+    $("tab-" + name).hidden = name !== tab;
+    const link = $("to-" + name);
+    if (name === tab) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  }
+  for (const button of box.querySelectorAll(".range")) button.setAttribute("aria-pressed", Number(button.value) === days);
+  $("as-charts").setAttribute("aria-pressed", !asTable);
+  $("as-table").setAttribute("aria-pressed", asTable);
+  $("csv").disabled = !history.length;
+
+  const fact = (name, value, note, hint) => h("div", { title: hint || "" }, h("span", { className: "quiet small" }, name), h("b", {}, value),
+    h("span", { className: "quiet small" }, note || ""));
+  const facts = Object.keys(node.values).sort((a, b) => rank(a) - rank(b)).map(name => {
+    const [value, time] = node.values[name];
+    return fact(kind(name)[0], show(name, value), ago(time));
+  });
+  if (node.last) facts.push(fact("Signal", show("rssi", node.last.rssi), `SNR ${number(node.last.snr, 1)} dB, SF${node.last.sf}`),
+    fact("Messages", node.uplinks, node.missed ? `${node.missed} numbers skipped` : "none missed",
+      "Skipped numbers are lost messages, or a restart: a node jumps ahead in its count then."));
+  if (node.raw) facts.push(h("div", {}, h("span", { className: "quiet small" }, "Unknown data, hex"), h("b", { className: "small" }, node.raw)));
+  $("facts").replaceChildren(...(facts.length ? facts
+    : [h("span", { className: "quiet" }, "Nothing heard from this node yet.")]));
+  $("limit").textContent = node.power_dbm == null ? "" : `The server believes it sends with up to ${node.power_dbm} dBm now.`;
+  $("waiting").textContent = node.waiting ? `${node.waiting} waiting for its next uplink.` : "It arrives after its next uplink.";
+  $("clear").hidden = !node.waiting;
+  const said = JSON.stringify(node.commands);
+  if ($("commands").dataset.said !== said) {
+    $("commands").dataset.said = said;
+    $("commands").replaceChildren(...node.commands.map(command => h("div", { className: "panel command" },
+      h("div", { className: "row" }, h("b", {}, command.text),
+        h("span", { className: "quiet small" }, !command.sent ? "Waits for the next uplink" : !command.answer ? `Sent ${clock(command.sent)}, no answer yet`
+          : command.done ? `Answered, sent ${clock(command.sent)}` : `Sent ${clock(command.sent)}, more is coming`)),
+      command.answer ? h("pre", {}, command.answer) : null)));
+  }
+  // Only when there is something new: a tooltip would go away.
+  const drawn = [selected, days, asTable, history.length, history.at(-1)?.time].join();
+  if ($("charts").dataset.drawn !== drawn) {
+    if (asTable) renderTable(); else renderCharts();
+    $("charts").dataset.drawn = drawn;
+  }
+}
+
+function buildDetail(node) {
+  const link = (name, text) => h("a", { id: "to-" + name, href: nodeLink(node.eui, name) }, text);
+  const pick = table => () => { asTable = table; renderDetail(); };
+  $("view-node").replaceChildren(
+    h("div", { className: "bar" }, h("div", {}, h("a", { href: "#/", className: "quiet small" }, "All nodes"),
+      h("h1", { id: "title" }), h("span", { id: "health" }))),
+    h("nav", { className: "tabs", "aria-label": "This node" }, link("readings", "Readings"), link("commands", "Commands"), link("settings", "Settings")),
+    h("div", { id: "tab-readings" },
+      h("div", { id: "facts", className: "panel facts" }),
+      h("div", { className: "bar" },
+        h("div", { className: "group", role: "group", "aria-label": "Time" }, [[1, "Day"], [7, "Week"], [30, "Month"], [366, "Year"]].map(([value, text]) =>
+          h("button", { className: "range", value, onclick: async () => {
+            days = value; renderDetail();
+            try { await load(); renderDetail(); } catch (error) { trouble(error.message); }
+          } }, text))),
+        h("div", { className: "group", role: "group", "aria-label": "Show as" },
+          h("button", { id: "as-charts", onclick: pick(false) }, "Charts"), h("button", { id: "as-table", onclick: pick(true) }, "Table")),
+        h("button", { id: "csv", onclick: download }, "Save as CSV")),
+      h("div", { id: "charts" })),
+    h("div", { id: "tab-commands" }, askForm(node.eui), h("div", { id: "commands" })),
+    h("div", { id: "tab-settings" }, settings(node)));
+}
+
+/** The readings on screen as a file, with the time in UTC. */
+function download() {
+  const names = readingNames(), rows = [["time", ...names, "rssi", "snr", "sf"]];
+  for (const reading of history)
+    rows.push([new Date(reading.time).toISOString(), ...names.map(name => reading.values[name] ?? ""), reading.rssi, reading.snr, reading.sf]);
+  const url = URL.createObjectURL(new Blob([rows.map(row => row.join()).join("\n") + "\n"], { type: "text/csv" }));
+  h("a", { href: url, download: `${nodeOf(selected).name.replace(/[^\w-]+/g, "_")}-${days}d.csv` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const readingNames = () => [...new Set(history.flatMap(reading => Object.keys(reading.values)))].sort((a, b) => rank(a) - rank(b));
+
+function series() {
+  const all = new Map();
+  for (const reading of history) {
+    const values = { ...reading.values, rssi: reading.rssi, snr: reading.snr };
+    for (const [name, value] of Object.entries(values)) {
+      if (name === "latitude" || name === "longitude" || isCode(name)) continue;
+      if (!all.has(name)) all.set(name, []);
+      all.get(name).push([reading.time, value]);
+    }
+  }
+  return [...all].sort((a, b) => rank(a[0]) - rank(b[0]));
+}
+
+function renderTable() {
+  if (!history.length) return renderCharts();
+  const names = readingNames();
+  const rows = history.slice(-500).reverse().map(reading => h("tr", {}, h("td", {}, clock(reading.time)),
+    names.map(name => h("td", { className: "number" }, name in reading.values ? show(name, reading.values[name]) : "")),
+    ["rssi", "snr", "sf"].map(name => h("td", { className: "number" }, show(name, reading[name])))));
+  $("charts").className = "panel scroll";
+  $("charts").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Time"),
+    [...names, "rssi", "snr", "sf"].map(name => h("th", { className: "number" }, kind(name)[0])))), h("tbody", {}, rows)),
+    history.length > 500 ? h("p", { className: "quiet small", style: "padding:0 14px" }, `The latest 500 of ${history.length}.`) : null);
+}
+
+function renderCharts() {
+  $("charts").className = "charts";
+  const charts = series().filter(([, points]) => points.length > 1).map(([name, points]) => chart(name, points));
+  $("charts").replaceChildren(...(charts.length ? charts
+    : [h("p", { className: "panel empty quiet" }, "Not enough readings in this time for a chart.")]));
+}
+
+/** Round steps for an axis. */
+function steps(low, high, count) {
+  const rough = (high - low) / count, power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map(factor => factor * power).find(step => step >= rough);
+  const first = Math.floor(low / step + 1e-9), last = Math.ceil(high / step - 1e-9);
+  return Array.from({ length: last - first + 1 }, (_, index) => (first + index) * step);
+}
+
+/** A path only where the node kept talking: a gap of many usual waits stays a gap. */
+function line(points, x, y) {
+  const waits = points.slice(1).map((point, index) => point[0] - points[index][0]).sort((a, b) => a - b);
+  const gap = 4 * waits[waits.length >> 1];
+  return points.map(([time, value], index) => {
+    const alone = index === 0 || time - points[index - 1][0] > gap;
+    return `${alone ? "M" : "L"}${x(time).toFixed(1)} ${y(value).toFixed(1)}` + (alone ? "h0" : "");
+  }).join("");
+}
+
+function chart(name, points) {
+  const [title, , digits] = kind(name);
+  const W = 400, H = 165, left = 46, right = 10, top = 8, bottom = 22;
+  const values = points.map(point => point[1]);
+  const least = values.reduce((a, b) => Math.min(a, b)), most = values.reduce((a, b) => Math.max(a, b));
+  let low = least, high = most;
+  const room = 2 * 10 ** -digits;
+  if (high - low < room) { low -= room; high += room; }
+  const ticks = steps(low, high, 3);
+  low = ticks[0]; high = ticks.at(-1);
+  const end = state.now, start = Math.max(end - days * 864e5, points[0][0] - 1);
+  const x = time => left + (time - start) / (end - start) * (W - left - right);
+  const y = value => top + (high - value) / (high - low) * (H - top - bottom);
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label":
+    `${title}: ${show(name, values.at(-1))} now, ${show(name, least)} to ${show(name, most)}` });
+  const tickDigits = Math.max(0, -Math.floor(Math.log10(ticks[1] - ticks[0]) + 1e-9));
+  for (const tick of ticks) {
+    svg.append(s("line", { x1: left, x2: W - right, y1: y(tick), y2: y(tick), stroke: "var(--line)" }),
+      s("text", { x: left - 6, y: y(tick) + 4, "text-anchor": "end" }, number(tick, tickDigits)));
+  }
+  const long = end - start > 1.5 * 864e5;
+  const label = time => long ? clock(time).slice(5, 10) : clock(time).slice(11, 16);
+  for (const [part, anchor] of [[0, "start"], [.5, "middle"], [1, "end"]]) {
+    const time = start + part * (end - start);
+    svg.append(s("text", { x: x(time), y: H - 5, "text-anchor": anchor }, label(time)));
+  }
+  svg.append(s("path", { d: line(points, x, y), fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  const cross = s("line", { y1: top, y2: H - bottom, stroke: "var(--axis)", visibility: "hidden" });
+  const dot = s("circle", { r: 4.5, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" });
+  svg.append(cross, dot);
+  const tip = h("div", { className: "tip", hidden: true });
+  const box = h("div", { className: "panel chart" }, h("div", { className: "row" }, h("b", {}, title),
+    h("span", { className: "quiet small" }, least === most ? show(name, most) : `${number(least, digits)} to ${show(name, most)}`)), svg, tip);
+  const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); };
+  svg.addEventListener("pointermove", event => {
+    const matrix = svg.getScreenCTM(), at = (event.clientX - matrix.e) / matrix.a;
+    let best = points[0];
+    for (const point of points) if (Math.abs(x(point[0]) - at) < Math.abs(x(best[0]) - at)) best = point;
+    const px = x(best[0]), py = y(best[1]);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px);
+    dot.setAttribute("cx", px); dot.setAttribute("cy", py);
+    cross.setAttribute("visibility", "visible"); dot.setAttribute("visibility", "visible");
+    tip.textContent = `${show(name, best[1])}, ${clock(best[0])}`;
+    tip.hidden = false;
+    const area = box.getBoundingClientRect(), wide = tip.offsetWidth;
+    const middle = px * matrix.a + matrix.e - area.left;
+    tip.style.left = Math.min(Math.max(4, middle - wide / 2), area.width - wide - 4) + "px";
+    tip.style.top = "8px";
+  });
+  svg.addEventListener("pointerleave", hide);
+  return box;
+}
+
+const result = () => h("span", { className: "result small", role: "status" });
+/** Sends something for a node, and says in its form how that went. */
+const acting = eui => async (action, body, form) => {
+  const note = form.querySelector(".result");
+  try {
+    const answer = await ask(`/api/nodes/${eui}/${action}`, body);
+    note.textContent = "Done.";
+    await refresh();
+    return answer;
+  } catch (error) { note.textContent = error.message; }
+};
+
+function askForm(eui) {
+  const text = h("input", { id: "line", maxLength: 48, required: true, placeholder: "UPTIME", autocapitalize: "off", autocomplete: "off", spellcheck: false, "aria-label": "Nexus command" });
+  const form = h("form", { onsubmit: async event => {
+    event.preventDefault();
+    if (await acting(eui)("command", { text: text.value }, form)) text.value = "";
+  } }, text, h("button", { className: "main" }, "Send"), result());
+  return h("div", { className: "panel ask" }, form,
+    h("div", { className: "chips" }, ["UPTIME", "V", "JW", "LRS", "RAM", "NODES"].map(name =>
+      h("button", { type: "button", onclick: () => { text.value = name; text.focus(); } }, name))),
+    h("p", { className: "quiet small" }, "It runs after the node's next message. The node has to allow it with JW DOWNLINK CMD. No passwords or keys: they stay readable here."));
+}
+
+function settings(node) {
+  const eui = node.eui;
+  const act = acting(eui);
+  const text = h("input", { id: "text", maxLength: 48, required: true, size: 30 });
+  const send = h("form", { onsubmit: async event => {
+    event.preventDefault();
+    if (await act("send", { text: text.value, port: 10 }, send)) text.value = "";
+  } }, h("label", { htmlFor: "text" }, "Message to the node"), text, h("button", {}, "Send"),
+    h("button", { id: "clear", type: "button", onclick: () => act("clear", {}, send) }, "Cancel waiting"),
+    h("span", { id: "waiting", className: "quiet small" }), result());
+  const limit = h("input", { id: "dbm", type: "number", min: 7, max: 27, required: true, value: node.max_dbm });
+  const power = h("form", { onsubmit: event => { event.preventDefault(); act("power", { max_dbm: Number(limit.value) }, power); } },
+    h("label", { htmlFor: "dbm" }, "Most power, dBm"), limit, h("button", {}, "Save"),
+    h("span", { id: "limit", className: "quiet small" }), result());
+  const choosers = [["gateway", "Chosen by the gateway (ADR)"], ["node", "Chosen by the node"], ...[7, 8, 9, 10, 11, 12].map(sf => [{ fixed: sf }, "Always SF" + sf])];
+  const factor = h("select", { id: "factor", onchange: () => explain() }, choosers.map(([value, text]) => h("option", { value: JSON.stringify(value) }, text)));
+  factor.value = JSON.stringify(node.chooser);
+  const about = h("span", { className: "quiet small" });
+  const explain = () => { about.textContent = (factor.value === '"gateway"' ? "SF and power follow how well the gateway hears the node."
+    : factor.value === '"node"' ? "The SF it joined with, at the most power. It gets slower when nobody answers for long." : "At the most power.")
+    + " A change arrives after the node's next uplink."; };
+  explain();
+  const rate = h("form", { onsubmit: event => { event.preventDefault(); act("rate", { chooser: JSON.parse(factor.value) }, rate); } },
+    h("label", { htmlFor: "factor" }, "Spreading factor"), factor, h("button", {}, "Save"), about, result());
+  const name = h("input", { id: "name", maxLength: 32, required: true, value: node.name });
+  const rename = h("form", { onsubmit: event => { event.preventDefault(); act("rename", { name: name.value }, rename); } },
+    h("label", { htmlFor: "name" }, "Name"), name, h("button", {}, "Save"), result());
+  const rest = h("form", { onsubmit: event => event.preventDefault() },
+    h("span", { className: "quiet small", style: "margin-right:auto" }, `DevEUI ${eui}`),
+    h("button", { type: "button", onclick: () => confirmThen("Make a new key?",
+      `${nodeOf(eui).name} has to get the new commands before it can join again. Its readings stay.`, "Make new key",
+      async () => { const made = await ask(`/api/nodes/${eui}/key`, {}); await refresh(); commands(nodeOf(eui).name, made.commands); }) }, "New key"),
+    h("button", { type: "button", className: "danger", onclick: () => confirmThen(`Remove ${nodeOf(eui).name}?`,
+      "The server forgets its key, and it disappears from Home Assistant. The file with its readings stays on the server.", "Remove",
+      async () => { await ask(`/api/nodes/${eui}/remove`, {}); $("dialog").close(); location.hash = "#/"; await refresh(); }) }, "Remove"));
+  return h("div", { className: "panel settings" }, send, rate, power, rename, rest);
+}
+
+function dialog(...content) {
+  $("dialog").replaceChildren(...content);
+  if (!$("dialog").open) $("dialog").showModal();
+}
+const closer = text => h("button", { type: "button", onclick: () => $("dialog").close() }, text);
+function confirmThen(title, text, button, action) {
+  const note = h("p", { role: "alert" });
+  dialog(h("h2", {}, title), h("p", {}, text), note, h("div", { className: "bar" },
+    h("button", { className: "main", onclick: async () => { try { await action(); } catch (error) { note.textContent = error.message; } } }, button),
+    closer("Cancel")));
+}
+function commands(name, lines) {
+  dialog(h("h2", {}, `Commands for ${name}`),
+    h("p", {}, "Type them on the node itself, one after the other. They carry its key, so do not send them to a mesh channel. This is the only time they are shown."),
+    lines.map(line => h("pre", {}, line)),
+    h("p", { className: "quiet small" }, "ESP915 is only for Spain. The node sends every 15 minutes (900 seconds). For its position or an INA sensor, do the same with POS or PWR in place of DEV."),
+    closer("Close"));
+}
+function addNode() {
+  const name = h("input", { id: "new", maxLength: 32, required: true }), note = h("span", { role: "alert" });
+  dialog(h("h2", {}, "Add node"), h("form", { style: "margin-top:14px", onsubmit: async event => {
+    event.preventDefault();
+    try {
+      const made = await ask("/api/nodes", { name: name.value });
+      await refresh(); location.hash = nodeLink(made.eui);
+      commands(name.value.trim(), made.commands);
+    } catch (error) { note.textContent = error.message; }
+  } }, h("label", { htmlFor: "new" }, "Name"), name, h("button", { className: "main" }, "Add"), closer("Cancel"), note));
+}
+$("add").addEventListener("click", addNode);
+
+/** Fills a list of nodes; what is chosen in it, as long as that is there. */
+function nodeChoice(list, chosen, key) {
+  const choices = [["", "All nodes"], ...state.nodes.map(node => [key(node), node.name]), ["?", "Strangers"]];
+  if (!choices.some(([value]) => value === chosen)) chosen = "";
+  if (list.dataset.names !== JSON.stringify(choices)) {
+    list.dataset.names = JSON.stringify(choices);
+    list.replaceChildren(...choices.map(([value, text]) => h("option", { value }, text)));
+    list.value = chosen;
+  }
+  return chosen;
+}
+const WAYS = [["", "Both"], ["up", "Heard"], ["down", "Sent"]];
+let from = "", way = "";
+$("way").append(...WAYS.map(([value, text]) => h("button", { value, onclick: () => { way = value; renderTraffic(); } }, text)));
+$("from").addEventListener("change", () => { from = $("from").value; renderTraffic(); });
+
+function renderTraffic() {
+  from = nodeChoice($("from"), from, node => "n" + node.name);
+  for (const button of $("way").children) button.setAttribute("aria-pressed", button.value === way);
+  const frames = state.frames.filter(frame => (!from || (from === "?" ? !frame.node : from === "n" + frame.node))
+    && (!way || frame.down === (way === "down")));
+
+  if (!frames.length) {
+    $("frames").replaceChildren(h("p", { className: "empty quiet" }, state.frames.length ? "Nothing like that among the last messages." : "Nothing heard yet."));
+    return;
+  }
+  const rows = frames.slice(0, 100).map(frame => h("tr", {},
+    h("td", {}, clock(frame.time)),
+    h("td", {}, frame.down ? "↓ sent" : "↑ heard"),
+    h("td", {}, frame.node || h("span", { className: "quiet" }, "stranger")), h("td", {}, frame.what),
+    h("td", { className: "number" }, number(frame.mhz, 1)), h("td", { className: "number" }, frame.sf),
+    h("td", { className: "number" }, frame.rssi == null ? "" : number(frame.rssi, 0)),
+    h("td", { className: "number" }, frame.snr == null ? "" : number(frame.snr, 1)),
+    h("td", { className: "number" }, frame.bytes), h("td", { className: "number" }, number(frame.airtime_ms, 0))));
+  $("frames").replaceChildren(h("table", {}, h("thead", {}, h("tr", {},
+    ["Time", "", "Node", "What"].map(text => h("th", {}, text)),
+    ["MHz", "SF", "RSSI, dBm", "SNR, dB", "Bytes", "Airtime, ms"].map(text => h("th", { className: "number" }, text)))), h("tbody", {}, rows)));
+}
+
+// The channels page: what the matrix shows, how it is written, and how strong
+// its colour is, from 0 to 1.
+const MEASURES = {
+  count: ["Messages", sum => number(sum.count, 0), (sum, most) => sum.count / most.count],
+  rssi: ["Signal", sum => sum.rssi == null ? "–" : number(sum.rssi, 0) + " dBm", sum => sum.rssi == null ? 0 : (sum.rssi + 130) / 90],
+  snr: ["SNR", sum => sum.snr == null ? "–" : number(sum.snr, 1) + " dB", sum => sum.snr == null ? 0 : (sum.snr + 20) / 35],
+  airtime_ms: ["Airtime", sum => number(sum.airtime_ms / 1000, 1) + " s", (sum, most) => sum.airtime_ms / most.airtime_ms],
+};
+let traffic = null, trafficOf = "", span = 1, ofNode = "", ofWay = "", measure = "count";
+$("ways").append(...WAYS.map(([value, text]) => h("button", { value, onclick: () => { ofWay = value; renderChannels(); } }, text)));
+$("measures").append(...Object.entries(MEASURES).map(([value, [text]]) => h("button", { value, onclick: () => { measure = value; renderChannels(); } }, text)));
+$("spans").append(...[[1, "Day"], [7, "Week"], [30, "Month"], [366, "Year"]].map(([value, text]) => h("button", { value, onclick: () => pickSpan(value) }, text)));
+$("of").addEventListener("change", () => { ofNode = $("of").value; renderChannels(); });
+
+/** Asks for the counts when there is something new. */
+async function loadTraffic() {
+  const wanted = [span, state.frames[0]?.time, state.started].join();
+  if (wanted === trafficOf) return;
+  const result = await ask(`/api/traffic?days=${span}`);
+  if (Number(wanted.split(",")[0]) === span) { traffic = result; trafficOf = wanted; }
+}
+async function pickSpan(value) {
+  span = value;
+  try { await loadTraffic(); if (page === "channels") renderChannels(); } catch (error) { trouble(error.message); }
+}
+
+/** Cells together: the averages are only over what was heard. */
+function together(cells) {
+  const heard = cells.filter(cell => cell.rssi != null);
+  const add = (list, value) => list.reduce((sum, cell) => sum + value(cell), 0);
+  const count = add(heard, cell => cell.count);
+  const average = name => count ? add(heard, cell => cell[name] * cell.count) / count : null;
+  return { count: add(cells, cell => cell.count), airtime_ms: add(cells, cell => cell.airtime_ms), rssi: average("rssi"), snr: average("snr") };
+}
+/** A table with a row for each of `rows` ([title, note, its cells]) and a column for each spreading factor. */
+function matrix(title, rows, cells) {
+  const factors = [...new Set([7, 8, 9, 10, 11, 12, ...cells.map(cell => cell.sf)])].sort((a, b) => a - b);
+  const [, text, strength] = MEASURES[measure];
+  const at = (cells, sf) => cells.filter(cell => cell.sf === sf);
+  const sums = rows.flatMap(row => factors.map(sf => together(at(row[2], sf))));
+  const most = { count: Math.max(1, ...sums.map(sum => sum.count)), airtime_ms: Math.max(1, ...sums.map(sum => sum.airtime_ms)) };
+  const cell = (cells, shaded) => {
+    const sum = together(cells);
+    if (!sum.count) return h("td", { className: "number quiet" + (shaded ? "" : " sum") }, "–");
+    const part = Math.round(8 + 37 * Math.min(1, Math.max(0, strength(sum, most))));
+    return h("td", { className: "number" + (shaded ? "" : " sum"), title: `${sum.count} messages`,
+      style: shaded ? `background:color-mix(in srgb, var(--series) ${part}%, transparent)` : "" }, text(sum));
+  };
+  return h("table", { className: "matrix" },
+    h("thead", {}, h("tr", {}, h("th", {}, title), [...factors.map(sf => "SF" + sf), "All"].map(name => h("th", { className: "number" }, name)))),
+    h("tbody", {}, rows.map(([name, note, own]) => h("tr", {}, h("td", {}, name, note ? h("span", { className: "quiet small" }, " " + note) : null),
+      factors.map(sf => cell(at(own, sf), true)), cell(own))),
+      h("tr", {}, h("td", { className: "sum" }, "All"), factors.map(sf => cell(at(cells, sf))), cell(cells))));
+}
+
+function renderChannels() {
+  ofNode = nodeChoice($("of"), ofNode, node => node.eui);
+  for (const [id, value] of [["ways", ofWay], ["spans", span], ["measures", measure]])
+    for (const button of $(id).children) button.setAttribute("aria-pressed", button.value === String(value));
+  if (!traffic) return;
+  const known = new Set(state.nodes.map(node => node.eui));
+  const directed = traffic.cells.filter(cell => !ofWay || cell.down === (ofWay === "down"));
+  const cells = directed.filter(cell => !ofNode || (ofNode === "?" ? !cell.eui : cell.eui === ofNode));
+  $("counts").textContent = traffic.since ? `Counted since ${clock(traffic.since)}.` : "Nothing counted in this time.";
+
+  const others = [...new Set(cells.map(cell => cell.hz))].filter(hz => !state.channels.includes(hz));
+  $("by-channel").replaceChildren(matrix("Channel", [...state.channels, ...others].sort((a, b) => a - b).map(hz => [
+    number(hz / 1e6, 1) + " MHz", state.strong_channels.includes(hz) ? "500 mW" : state.channels.includes(hz) ? "25 mW" : "not ours",
+    cells.filter(cell => cell.hz === hz)]), cells));
+
+  const rows = state.nodes.map(node => [h("a", { href: nodeLink(node.eui) }, node.name), "", directed.filter(cell => cell.eui === node.eui)]);
+  const gone = directed.filter(cell => cell.eui && !known.has(cell.eui)), strangers = directed.filter(cell => !cell.eui);
+  if (gone.length) rows.push(["Removed nodes", "", gone]);
+  if (strangers.length) rows.push(["Strangers", "", strangers]);
+  $("by-node").replaceChildren(matrix("Node", rows, directed));
+}
+
+// A small map: OpenStreetMap's tiles, moved and zoomed by hand. They are only
+// asked for when a node has said where it is.
+const view = { x: 0, y: 0, zoom: null };
+const tiles = new Map();
+const project = (latitude, longitude, zoom) => {
+  const size = 256 * 2 ** zoom, sine = Math.sin(latitude * Math.PI / 180);
+  return [(longitude + 180) / 360 * size, (.5 - Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI)) * size];
+};
+const placed = values => values.latitude != null && values.longitude != null && Math.abs(values.latitude) < 85
+  && (values.latitude !== 0 || values.longitude !== 0);
+function places() {
+  const found = state.nodes.map(node => ({ name: node.name, eui: node.eui, time: node.values.latitude?.[1],
+    latitude: node.values.latitude?.[0], longitude: node.values.longitude?.[0] }));
+  if (state.gps.position) found.push({ name: "Gateway", ...state.gps.position });
+  return found.filter(placed);
+}
+function renderMap() {
+  const found = places(), map = $("map");
+  map.hidden = !found.length;
+  $("nowhere").hidden = !!found.length;
+  if (!found.length) return;
+  const width = map.clientWidth, height = map.clientHeight;
+  if (view.zoom == null) {
+    for (view.zoom = 15; view.zoom > 1; view.zoom--) {
+      const points = found.map(place => project(place.latitude, place.longitude, view.zoom));
+      const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
+      view.x = (Math.min(...xs) + Math.max(...xs)) / 2; view.y = (Math.min(...ys) + Math.max(...ys)) / 2;
+      if (Math.max(...xs) - Math.min(...xs) < width * .7 && Math.max(...ys) - Math.min(...ys) < height * .7) break;
+    }
+  }
+  const left = Math.round(view.x - width / 2), top = Math.round(view.y - height / 2), count = 2 ** view.zoom;
+  const wanted = new Set();
+  for (let column = Math.floor(left / 256); column * 256 < left + width; column++) {
+    for (let row = Math.max(0, Math.floor(top / 256)); row * 256 < top + height && row < count; row++) {
+      const key = `${view.zoom}/${column}/${row}`;
+      wanted.add(key);
+      if (!tiles.has(key)) {
+        const tile = h("img", { alt: "", draggable: false, src: `https://tile.openstreetmap.org/${view.zoom}/${((column % count) + count) % count}/${row}.png` });
+        tiles.set(key, tile); map.prepend(tile);
+      }
+      const tile = tiles.get(key);
+      tile.style.left = column * 256 - left + "px"; tile.style.top = row * 256 - top + "px";
+    }
+  }
+  for (const [key, tile] of tiles) if (!wanted.has(key)) { tile.remove(); tiles.delete(key); }
+  map.querySelectorAll(".pin, svg, .zoom, .credit").forEach(old => old.remove());
+  const lines = s("svg");
+  for (const { readings } of today.values()) {
+    const track = readings.filter(reading => placed(reading.values))
+      .map(reading => project(reading.values.latitude, reading.values.longitude, view.zoom)).map(([x, y]) => `${x - left},${y - top}`);
+    if (track.length > 1) lines.append(s("polyline", { points: track.join(" "), fill: "none", stroke: "#6a4ce2", "stroke-width": 3, "stroke-opacity": .7, "stroke-linejoin": "round" }));
+  }
+  map.append(lines);
+  for (const place of found) {
+    const [x, y] = project(place.latitude, place.longitude, view.zoom);
+    const pin = h("button", { className: place.eui ? "pin" : "pin gateway", title: clock(place.time),
+      onclick: () => { location.hash = place.eui ? nodeLink(place.eui) : "#/gateway"; } }, place.name);
+    pin.style.left = x - left + "px"; pin.style.top = y - top + "px";
+    map.append(pin);
+  }
+  map.append(h("div", { className: "zoom" },
+    h("button", { "aria-label": "Zoom in", onclick: () => zoom(1) }, "+"), h("button", { "aria-label": "Zoom out", onclick: () => zoom(-1) }, "−")),
+    h("div", { className: "credit" }, "© ", h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "OpenStreetMap contributors")));
+}
+/** Around `dx`, `dy` from the middle, which stays where it is. */
+function zoom(step, dx = 0, dy = 0) {
+  const next = Math.min(18, Math.max(2, view.zoom + step)), factor = 2 ** (next - view.zoom);
+  view.x = (view.x + dx) * factor - dx; view.y = (view.y + dy) * factor - dy; view.zoom = next;
+  renderMap();
+}
+$("map").addEventListener("wheel", event => {
+  event.preventDefault();
+  const box = $("map").getBoundingClientRect();
+  zoom(event.deltaY < 0 ? 1 : -1, event.clientX - box.left - box.width / 2, event.clientY - box.top - box.height / 2);
+}, { passive: false });
+let drag = null;
+$("map").addEventListener("pointerdown", event => { if (!event.target.closest("button, a")) { drag = [event.clientX, event.clientY]; $("map").setPointerCapture(event.pointerId); } });
+$("map").addEventListener("pointermove", event => {
+  if (!drag) return;
+  view.x -= event.clientX - drag[0]; view.y -= event.clientY - drag[1];
+  drag = [event.clientX, event.clientY];
+  renderMap();
+});
+for (const end of ["pointerup", "pointercancel"]) $("map").addEventListener(end, () => { drag = null; });
+addEventListener("resize", () => state && page === "map" && renderMap());
+$("fit").addEventListener("click", () => { view.zoom = null; renderMap(); });
+
+route();
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+</script>
+</body>
+</html>

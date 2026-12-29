@@ -234,13 +234,12 @@ fn compilation(
     writeln!(out, "Built: {}", info.board.build_date)?;
     // C++ joins its optional build features with '+' (JENTAG, ADV); ours
     // are the cargo features this image was built with.
-    write!(out, "Flags: ")?;
-    let mut any = false;
+    out.start_report("Flags");
+    let mut before = "";
     for (_, name) in info.board.flags.iter().filter(|(on, _)| *on) {
-        write!(out, "{}{name}", if any { "+" } else { "" })?;
-        any = true;
+        write!(out.report(), "{before}{name}")?;
+        before = "+";
     }
-    writeln!(out, "{}", if any { "" } else { "none" })?;
     Ok(())
 }
 
@@ -258,7 +257,7 @@ mod tests {
     ) -> heapless::String<1024> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         heapless::String::try_from(response.reply()).unwrap()
     }
 
@@ -274,7 +273,9 @@ mod tests {
 
         let invocation = parse("/nexus-local MCUINFO").unwrap();
         let mut response = Response::new();
-        (MCUINFO.run)(&invocation, &mut context, &mut response).unwrap();
+        MCUINFO
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.reply(), "OM: Paging MCU info...\n");
         assert!(response
             .report_text()
@@ -339,8 +340,12 @@ mod tests {
         let text = run(COMPILATION, "/nexus-local COMPILATION", &mut context);
         assert_eq!(
             text,
-            "OM COMPILATION:\nVer: 2.8.3-Oxi_7bddacf\nTgt: heltec-v3 (esp32)\nRepo: OxiMesh\nBuilt: 2026-11-27\nFlags: WIFI+OXICORE\n"
+            "OM COMPILATION:\nVer: 2.8.3-Oxi_7bddacf\nTgt: heltec-v3 (esp32)\nRepo: OxiMesh\nBuilt: 2026-11-27\n"
         );
+        let mut response = Response::new();
+        let line = parse("/nexus-local COMP").unwrap();
+        (COMPILATION.run)(&line, &mut context, &mut response).unwrap();
+        assert_eq!(response.report_text(), "OM Flags:\nWIFI+OXICORE");
     }
 
     #[test]

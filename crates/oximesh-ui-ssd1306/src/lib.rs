@@ -148,6 +148,14 @@ where
         Tab::NodeDb => render_nodes(display, view)?,
         Tab::ChannelMessages => render_chat(display, view.channel_messages)?,
         Tab::DirectMessages => render_chat(display, view.direct_messages)?,
+        #[cfg(feature = "canned")]
+        Tab::Canned => render_lines(display, view.canned)?,
+        #[cfg(feature = "waypoints")]
+        Tab::Waypoints if view.waypoints.is_empty() => {
+            draw_line(display, CONTENT_TOP + 10, "No waypoints")?;
+        }
+        #[cfg(feature = "waypoints")]
+        Tab::Waypoints => render_lines(display, view.waypoints)?,
         Tab::LoRa => render_lora(display, view)?,
         Tab::Gps => render_gps(display, view)?,
         Tab::Radio => render_radio(display, view)?,
@@ -364,6 +372,17 @@ where
         let mut line = String::<48>::new();
         let _ = write!(line, "{}: {}", message.from.as_str(), message.text.as_str());
         draw_line(display, CONTENT_TOP + 10 * index as i32, &line)?;
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "canned", feature = "waypoints"))]
+fn render_lines<D>(display: &mut D, lines: &[String<40>]) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = BinaryColor>,
+{
+    for (index, line) in lines.iter().take(5).enumerate() {
+        draw_line(display, CONTENT_TOP + 10 * index as i32, line)?;
     }
     Ok(())
 }
@@ -837,29 +856,37 @@ mod tests {
 
     #[test]
     fn header_shows_page_and_transport_flags() {
+        let page = |tab: Tab, flags: &str| {
+            let mut text = heapless::String::<16>::new();
+            let _ = core::fmt::Write::write_fmt(
+                &mut text,
+                format_args!("{}/{}{flags}", tab.number(), oximesh_ui::TAB_COUNT),
+            );
+            text
+        };
         assert_eq!(
             header_status(Tab::NodeInfo, &node(false, false, false)).as_str(),
-            "1/12"
+            page(Tab::NodeInfo, "").as_str()
         );
         assert_eq!(
             header_status(Tab::NodeDb, &node(true, false, false)).as_str(),
-            "2/12 U"
+            page(Tab::NodeDb, " U").as_str()
         );
         assert_eq!(
             header_status(Tab::Radio, &node(true, true, true)).as_str(),
-            "7/12 UBW"
+            page(Tab::Radio, " UBW").as_str()
         );
         assert_eq!(
             header_status(Tab::System, &node(false, false, true)).as_str(),
-            "10/12 W"
+            page(Tab::System, " W").as_str()
         );
         assert_eq!(
             header_status(Tab::Ram, &node(false, false, true)).as_str(),
-            "11/12 W"
+            page(Tab::Ram, " W").as_str()
         );
         assert_eq!(
             header_status(Tab::About, &node(false, false, true)).as_str(),
-            "12/12 W"
+            page(Tab::About, " W").as_str()
         );
     }
 

@@ -72,8 +72,7 @@ fn drop(
     let target = invocation.args.trim();
     if target.is_empty() {
         // C++ only knows "DROP <tag>"; a bare DROP is an unknown command.
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Err(CommandError::UnknownCommand);
+        return Err(CommandError::Usage);
     }
     let Some(tag) = oximesh_firewall::find(INGRESS_TAGS, target) else {
         write!(out, "OM: Invalid filter target")?;
@@ -87,6 +86,9 @@ fn drop(
         "OM: {target} filter {}",
         if on { "ACTIVE" } else { "DISABLED" }
     )?;
+    if on && super::limits::bucket_without_limit(context, tag.bit) {
+        write!(out, ", but no limit is set: drops nothing until RATELIMIT")?;
+    }
     Ok(())
 }
 
@@ -161,31 +163,13 @@ fn sethex(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(mask) = parse_hex_mask(invocation.args) else {
+    let Some(mask) = crate::args::hex(invocation.args, 16) else {
         write!(out, "OM: SETHEX needs a mask of 1 to 16 hex digits")?;
         return Ok(());
     };
     context.set_drop_mask(mask);
     write!(out, "OM: Drops updated to 0x{mask:016X}")?;
     Ok(())
-}
-
-/// A whole firewall mask: an optional `0x`, then 1 to 16 hex digits. C++
-/// `strtoull` made a missing mask 0 (every drop off) and a longer one all
-/// ones (every drop on); both are refused here (review NX-10).
-pub(crate) fn parse_hex_mask(text: &str) -> Option<u64> {
-    let text = text.trim();
-    let text = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .unwrap_or(text);
-    let digits = text
-        .find(|c: char| !c.is_ascii_hexdigit())
-        .unwrap_or(text.len());
-    if !(1..=16).contains(&digits) {
-        return None;
-    }
-    u64::from_str_radix(&text[..digits], 16).ok()
 }
 
 #[cfg(test)]
@@ -197,7 +181,7 @@ mod tests {
     fn run(spec: CommandSpec, line: &str, context: &mut TestContext) -> heapless::String<200> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         heapless::String::try_from(response.reply()).unwrap()
     }
 
@@ -264,10 +248,5 @@ mod tests {
             run(HEXDROPS, "/nexus-local HEXDROPS", &mut context),
             "OM HEXDROPS: 0x0000000000200001"
         );
-        assert_eq!(parse_hex_mask("ffzz"), Some(0xff));
-        assert_eq!(parse_hex_mask("0x1F"), Some(0x1f));
-        assert_eq!(parse_hex_mask("zz"), None);
-        assert_eq!(parse_hex_mask(""), None);
-        assert_eq!(parse_hex_mask("1ffffffffffffffff"), None);
     }
 }

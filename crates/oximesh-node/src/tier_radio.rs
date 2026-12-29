@@ -147,16 +147,23 @@ pub fn active() -> Option<MultiSfConfig> {
     // LoRa detectors.
     if !SIDE_DETECTORS.load(Ordering::Relaxed)
         || crate::rnode::standalone()
-        || crate::flrc::active()
+        || crate::alt_modem::active()
     {
         return None;
     }
     let config = tier_config();
-    (config.enabled != 0).then_some(config)
+    (config.enabled != 0 && fits(&config, home_sf())).then_some(config)
+}
+
+/// False when a side's SF is not above the main one: the chip runs no side
+/// then (the driver parks them), so the whole table is ignored and the node
+/// is on its plain LoRa settings until they fit again.
+fn fits(config: &MultiSfConfig, main_sf: u8) -> bool {
+    config.sides().iter().all(|side| side.sf > main_sf)
 }
 
 fn with_sync_byte(mut link: LinkConfig, byte: u8) -> LinkConfig {
-    if byte != 0 && !crate::flrc::is_flrc(&link) {
+    if byte != 0 && !crate::alt_modem::is_alt(&link) {
         link.sync_word = SyncWord::Lora(oximesh_radio::lora_sync_register(byte));
     }
     link
@@ -191,6 +198,27 @@ pub fn rx_link(link: LinkConfig) -> LinkConfig {
     match active() {
         Some(config) => with_sync_byte(link, config.main_syncword),
         None => crate::jencore::rx_link(link),
+    }
+}
+
+/// The link of the slowest frame we may be hearing now: [`rx_link`] at the
+/// largest SF of the detectors. What a send waits for is timed with it.
+pub fn slowest_rx_link(link: LinkConfig) -> LinkConfig {
+    let link = rx_link(link);
+    // PRESETSCAN listens without the side detectors.
+    if crate::preset_scan::link().is_some() {
+        return link;
+    }
+    match (active(), link.spreading_factor()) {
+        (Some(config), Some(main)) => with_sf(
+            link,
+            config
+                .sides()
+                .iter()
+                .map(|side| side.sf)
+                .fold(main, u8::max),
+        ),
+        _ => link,
     }
 }
 
@@ -310,7 +338,7 @@ pub fn tx_power(link: &LinkConfig) -> i8 {
         .map_or_else(state::tx_power_dbm, state::limit_tx_power)
 }
 
-/// `TIER SPLIT` / `TIER BRIDGE`: the SFs a relay of `wanted` heard at
+/// `TIER SPLIT` / `BRIDGE` / `KEEP`: the SFs a relay of `wanted` heard at
 /// `heard_sf` goes out on, as [`oximesh_hybrid::multi_sf::TierSplit::targets`];
 /// 0 for the usual tier.
 pub fn split_targets(wanted: u8, heard_sf: u8) -> u8 {
@@ -596,6 +624,16 @@ mod tests {
         let mut config = MADRID.config;
         config.enabled = 0;
         assert_eq!(side_detectors(&config, 0x2B).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_table_with_a_side_not_above_the_main_sf_does_not_fit() {
+        let config = MADRID.config;
+        assert!(fits(&config, 5));
+        for main_sf in 6..=12 {
+            assert!(!fits(&config, main_sf), "SF{main_sf}");
+        }
+        assert!(fits(&MultiSfConfig::default(), 12));
     }
 
     #[test]

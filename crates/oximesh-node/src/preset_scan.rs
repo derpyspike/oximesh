@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
-//! Nexus `PRESETSCAN` and `PRESETSWEEP`: a few minutes on another preset,
+//! Nexus `PRESETSCAN`, `PRESETSWEEP` and `FREQSCAN`: a few minutes elsewhere,
 //! receive only, measuring the noise and counting the packets there by
 //! protocol; then back home with the result.
 //!
@@ -216,16 +216,19 @@ pub fn link() -> Option<LinkConfig> {
     } else {
         MESHTASTIC_LORA_SYNCWORD
     };
-    Some(LinkConfig::lora(
-        (preset.freq_mhz * 1_000_000.0) as u32,
-        LoRaParams {
-            spreading_factor: preset.sf,
-            bandwidth_hz: (khz * 1000.0) as u32,
-            coding_rate: preset.cr,
-        },
-        sync_word,
-        16,
-    ))
+    Some(
+        LinkConfig::lora(
+            (preset.freq_mhz * 1_000_000.0) as u32,
+            LoRaParams {
+                spreading_factor: preset.sf,
+                bandwidth_hz: (khz * 1000.0) as u32,
+                coding_rate: preset.cr,
+            },
+            sync_word,
+            16,
+        )
+        .with_coding_number(preset.cr),
+    )
 }
 
 fn with_tally(change: impl FnOnce(&mut Tally)) {
@@ -383,15 +386,15 @@ fn report(job: &Job, upcoming: Option<&ScanPreset>, hybrid: bool) -> heapless::S
     let (preset, tally) = (&job.preset, &job.tally);
     let mut text = heapless::String::new();
     let _ = match job.total {
-        Some(total) => write!(text, "OM PSWEEP {}/{total}", job.index + 1),
-        None => write!(text, "OM PSCAN"),
+        Some(total) => write!(text, "OM PSWEEP {}/{total} {}", job.index + 1, preset.name),
+        None if preset.name.is_empty() => write!(text, "OM FREQSCAN"),
+        None => write!(text, "OM PSCAN {}", preset.name),
     };
     let khz = (preset.freq_mhz * 1000.0 + 0.5) as u32;
     let only = if hybrid { "" } else { " (sync 2B only)" };
     let _ = write!(
         text,
-        " {} {}m\n{}.{:03}M/{}k SF{}{only}",
-        preset.name,
+        " {}m\n{}.{:03}M/{}k SF{}{only}",
         job.minutes,
         khz / 1000,
         khz % 1000,
@@ -530,6 +533,18 @@ mod tests {
             "OM PSCAN SFNARROW 5m\n869.618M/62k SF7\n\
              Noise avg -112.0 sd 0.0 min -112 max -112\n\
              MT 1 MC 1 RN 0 ? 0 bad 2\nBest -84dBm 9.5dB"
+        );
+        let mut by_hand = job(None, 5);
+        by_hand.preset = ScanPreset {
+            name: "",
+            sf: 7,
+            bw: 1000,
+            cr: 5,
+            freq_mhz: 872.0,
+        };
+        assert_eq!(
+            report(&by_hand, None, true).as_str(),
+            "OM FREQSCAN 5m\n872.000M/1000k SF7\nMT 0 MC 0 RN 0 ? 0 bad 0"
         );
     }
 

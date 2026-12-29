@@ -98,7 +98,7 @@ address = 0x3C
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants.
 [release]
-features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb", "xmodem", "module-mesh-beacon", "mcapp-full", "oxicore-repeater-admin", "oxicore-room-server", "persona-rnode"]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb", "xmodem", "module-mesh-beacon", "mcapp-full", "oxicore-repeater-admin", "oxicore-room-server", "persona-rnode", "module-traffic-management", "module-neighbor-info-rx", "module-status-message-rx", "module-remote-hardware", "module-detection-sensor", "module-waypoint", "opaque-to-phone", "mqtt-traceroute-hop", "module-store-forward", "module-key-verification", "module-serial", "module-message-history", "module-canned-message", "jentag", "jenwan", "cmd-full-config-dump"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

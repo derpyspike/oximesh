@@ -10,6 +10,8 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use oximesh_radio::TxCoding;
+
 static RAW: AtomicU8 = AtomicU8::new(0);
 static SUPPORTED: AtomicBool = AtomicBool::new(false);
 
@@ -28,9 +30,49 @@ pub fn raw() -> u8 {
     RAW.load(Ordering::Relaxed)
 }
 
+/// The same as a coding rate, `None` when off.
+pub fn coding() -> Option<TxCoding> {
+    match raw() {
+        8 => TxCoding::new(13),
+        9 => TxCoding::new(14),
+        _ => None,
+    }
+}
+
 /// Turns it on (8 or 9) or off (0); the radio takes it at once, as C++
 /// reconfigures on the spot.
 pub fn set(raw: u8) {
     RAW.store(raw, Ordering::Relaxed);
     let _ = crate::state::RADIO_COMMANDS.try_send(crate::state::RadioCommand::ReloadLink);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::airtime::{max_rx_frame_ms, packet_time_ms};
+
+    #[test]
+    fn is_timed_as_sent_and_never_shortens_the_receive_hold() {
+        let link = oximesh_radio::LinkConfig::lora(
+            869_525_000,
+            oximesh_radio::LoRaParams {
+                spreading_factor: 7,
+                bandwidth_hz: 250_000,
+                coding_rate: 5,
+            },
+            0x2B,
+            16,
+        );
+        let hold = max_rx_frame_ms(&link);
+        for (raw, number) in [(8, 13), (9, 14)] {
+            RAW.store(raw, Ordering::Relaxed);
+            let mut same = link;
+            same.packet.tx_coding = TxCoding::new(number);
+            let (timed, held) = (packet_time_ms(100, &link), max_rx_frame_ms(&link));
+            RAW.store(0, Ordering::Relaxed);
+            assert_eq!(timed, packet_time_ms(100, &same), "raw {raw}");
+            assert!(timed > packet_time_ms(100, &link), "raw {raw}");
+            assert_eq!(held, hold, "raw {raw}");
+        }
+    }
 }

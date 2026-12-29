@@ -40,6 +40,8 @@ dio2_rf_switch = true
 rxen = "P0_17"
 # Every module here runs a 1.8 V TCXO (C++ SX126X/LR11X0/LR2021 DIO3).
 tcxo_voltage_mv = 1800
+# Some modules have a crystal instead (C++ TCXO_OPTIONAL).
+tcxo_optional = true
 dcdc = true
 rx_boost = true
 # LR2021: IRQ on DIO9 (LR2021_IRQ_DIO_NUM), the datasheet LF PA table
@@ -76,19 +78,28 @@ gps_rx = "P0_22"
 gps_enable = "P0_24"
 led = "P0_15"
 
+[[i2c]]
+# PIN_WIRE_SDA/SCL: the header pins for sensors, at Wire's default 100 kHz.
+name = "sensors"
+sda = "P1_04"
+scl = "P0_11"
+frequency_hz = 100000
+
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants. No `LNA`/`SETLNA`: no ProMicro DIY
 # board has a switchable LNA (Jenny, 2026-12-22).
 [release]
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin", "no-cmd-lna"]
+features = ["ble-s140", "module-traffic-management", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin", "sensor-bme280", "sensor-ina", "no-cmd-lna"]
 
 # The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
 # the full app (repeater and room-server management); repeater admin of this
 # node is in the plain image already,
 [[release.variant]]
 suffix = "oxicore"
-# Without `HELP` (flash; Jenny, 2026-12-22: HELP may go on the ProMicro).
+# Without `HELP` (flash; Jenny, 2026-12-22: HELP may go on the ProMicro),
+# and without the sensor drivers: 4.8 KB over with them (2026-12-24).
 features = ["meshcore-app", "mcapp-full", "no-cmd-help"]
+without = ["module-traffic-management", "sensor-bme280", "sensor-ina"]
 
 # and everything that fits, OxiRNode included: not module-mesh-beacon
 # here (flash: 1,104 B were left with it at 789c1fb; Jenny, 2026-12-13),
@@ -98,8 +109,9 @@ features = ["meshcore-app", "mcapp-full", "no-cmd-help"]
 # 2026-12-22).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "persona-rnode", "no-cmd-help", "no-cmd-presetscan"]
-without = ["module-mesh-beacon"]
+# Without BLEOTA: 192 to 256 B over with it (2026-12-24).
+features = ["meshcore-app", "mcapp-full", "persona-rnode", "no-cmd-help", "no-cmd-presetscan", "no-cmd-bleota"]
+without = ["module-traffic-management", "module-mesh-beacon", "sensor-bme280", "sensor-ina"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

@@ -1369,13 +1369,11 @@ pub fn handle(frame: &[u8]) -> Reply {
             let Some(data) = with(|live| live.sign.take()) else {
                 return reply::err(code::ERR_CODE_BAD_STATE).into();
             };
-            crate::jencore::peek(|repeater| {
-                repeater
-                    .and_then(|repeater| repeater.identity.as_ref())
-                    .map(|identity| reply::signature(&identity.sign(&data)))
-            })
-            .unwrap_or_else(|| reply::err(code::ERR_CODE_BAD_STATE))
-            .into()
+            // Signed outside the repeater's lock.
+            crate::jencore::peek(|repeater| repeater.and_then(|repeater| repeater.identity.clone()))
+                .map(|identity| reply::signature(&identity.sign(&data)))
+                .unwrap_or_else(|| reply::err(code::ERR_CODE_BAD_STATE))
+                .into()
         }
         Command::SendTrace {
             tag,
@@ -2108,7 +2106,7 @@ pub(crate) fn lora_with(
     sf: u8,
     cr: u8,
 ) -> oximesh_proto::meshtastic::Config_::LoRaConfig {
-    let mut lora = state::config().lora.clone();
+    let mut lora = state::staged_lora();
     lora.set_use_preset(false);
     lora.set_override_frequency(freq_khz as f32 / 1000.0);
     lora.set_bandwidth(bandwidth_code(bw_hz));
@@ -2134,7 +2132,7 @@ fn set_tx_power(dbm: i8) -> Frame {
         return reply::err(code::ERR_CODE_ILLEGAL_ARG);
     }
     if crate::tier_radio::active().is_none() {
-        let mut lora = state::config().lora.clone();
+        let mut lora = state::staged_lora();
         lora.set_tx_power(dbm);
         state::stage_lora(lora);
     }
@@ -2296,6 +2294,7 @@ mod tests {
             coding_rate: 5,
         };
 
+        crate::jencore::with(|r| r.identity = repeater::Identity::from_seed(&[3; 32]));
         let ours = repeater::Identity::from_seed(&[3; 32]).unwrap();
         crate::jc_companion::with_companion(|companion| {
             companion.set_identity(ours.private_key(), ours.public_key)

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
+[package]
+name = "oximesh-lorawan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "A LoRaWAN 1.0 class A end device: frames, keys, MAC commands and regions"
+
+[features]
+# The other side: what a network does with the frames of a device. Only the
+# server in tools/oxilns needs it.
+network = []
+
+[dependencies]
+aes.workspace = true
+heapless.workspace = true
+
+[lints]
+workspace = true

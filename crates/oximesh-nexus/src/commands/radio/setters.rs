@@ -12,10 +12,10 @@ use core::fmt::Write as _;
 
 use oximesh_store::nexus_vault::fields;
 
-use crate::args::{atof, atoi, skip_token};
+use crate::args::{atof, int, skip_token};
 #[cfg(not(feature = "no-cmd-lna"))]
 use crate::context::LnaControl;
-use crate::context::{LoraStage, NexusContext, ScanPreset};
+use crate::context::{AltModem, LoraStage, NexusContext, ScanPreset};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
 use crate::response::Response;
@@ -104,11 +104,6 @@ command!(
     lora_status
 );
 
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
 fn args<'a>(invocation: &Invocation<'a>) -> &'a str {
     invocation.args.trim_start_matches(' ')
 }
@@ -143,7 +138,7 @@ fn role_number(name: &str) -> Option<u8> {
     } else if is(&["TAK_TRACKER"]) {
         10
     } else if name.starts_with(|c: char| c.is_ascii_digit()) {
-        u8::try_from(atoi(name)).ok().filter(|role| *role <= 13)?
+        u8::try_from(int(name)).ok().filter(|role| *role <= 13)?
     } else {
         return None;
     })
@@ -156,7 +151,7 @@ fn set_role(
 ) -> Result<(), CommandError> {
     let text = args(invocation);
     if text.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     // C++ copies the role token into a 32-byte buffer.
     let end = text.find(' ').unwrap_or(text.len());
@@ -165,6 +160,11 @@ fn set_role(
         .trim_start_matches(' ')
         .eq_ignore_ascii_case("RAM");
     match role_number(name) {
+        // The admin path turns these two into CLIENT (C++ too).
+        Some(3 | 4) => write!(
+            out,
+            "OM: Role not set: {name} is retired, use ROUTER or CLIENT."
+        )?,
         Some(role) if ram => {
             context.set_role(role, true);
             write!(out, "OM: Role set to {name} ({role}) in RAM (no reboot).")?;
@@ -185,16 +185,26 @@ fn set_power(
 ) -> Result<(), CommandError> {
     let text = args(invocation);
     if text.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
-    // C++ narrows atoi() to an int8_t before its range check, so 286 set
+    // C++ narrows int() to an int8_t before its range check, so 286 set
     // 30 dBm and "abc" set 0 (the region maximum). Check the whole number,
     // and want digits (review NX-09).
-    match crate::args::strtol(text).0 {
-        Some(power @ -9..=31) => {
+    match int(text) {
+        power @ -9..=31 => {
             let power = power as i8;
             context.set_tx_power(power);
-            write!(out, "OM: TX Power set to {power} dBm.")?;
+            // The region, the radio and an amplifier cap it; 0 asks for the
+            // maximum. Say what the chip runs at.
+            let chip = context.chip_power();
+            if chip == i32::from(power) {
+                write!(out, "OM: TX Power set to {power} dBm.")?;
+            } else {
+                write!(
+                    out,
+                    "OM: TX Power {power} dBm saved; radio chip at {chip} dBm."
+                )?;
+            }
         }
         _ => write!(out, "OM: Invalid Power (-9 to 31)")?,
     }
@@ -207,10 +217,10 @@ fn get_tx_power(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !args(invocation).is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let active = context.lora().tx_power_dbm;
-    let chip = context.chip_power(active);
+    let chip = context.chip_power();
     write!(out, "OM TX Power:\nActive: {active} dBm\nChip: {chip} dBm")?;
     Ok(())
 }
@@ -230,7 +240,9 @@ fn ignore_mqtt(
         )?;
         return Ok(());
     }
-    let on = text.eq_ignore_ascii_case("ON") || text == "1";
+    let Some(on) = crate::args::on_off(out, text) else {
+        return Ok(());
+    };
     context.set_ignore_mqtt(on);
     write!(
         out,
@@ -252,7 +264,7 @@ fn set_preamble(
         write!(out, "OM Preamble Override: {current}")?;
         return Ok(());
     }
-    let value = atoi(text);
+    let value = int(text);
     if (6..=1024).contains(&value) {
         context.with_vault(&mut |vault| vault.set_u16(fields::PREAMBLE_OVERRIDE, value as u16));
         context.stage_lora(LoraStage::Reapply);
@@ -261,15 +273,6 @@ fn set_preamble(
         write!(out, "OM: Invalid Preamble (6-1024)")?;
     }
     Ok(())
-}
-
-/// C `strtoul(text, &end, 0)` that must read at least one digit.
-fn strtoul_digits(text: &str) -> Option<u64> {
-    let trimmed = text.trim_start_matches([' ', '\t']);
-    let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    unsigned
-        .starts_with(|c: char| c.is_ascii_digit())
-        .then(|| crate::args::strtoul_base0(text))
 }
 
 fn set_syncword(
@@ -289,7 +292,8 @@ fn set_syncword(
         return Ok(());
     }
     let is = |names: &[&str]| names.iter().any(|name| text.eq_ignore_ascii_case(name));
-    if is(&["RESET", "DEFAULT", "DEF"]) {
+    let value = crate::args::whole_number(text, 0).filter(|value| (0..=0xFF).contains(value));
+    if value == Some(0) || is(&["RESET", "DEFAULT", "DEF"]) {
         context.with_vault(&mut |vault| vault.set_u8(fields::SYNCWORD_OVERRIDE, 0));
         context.stage_lora(LoraStage::Reapply);
         write!(
@@ -298,7 +302,7 @@ fn set_syncword(
         )?;
         return Ok(());
     }
-    match strtoul_digits(text).filter(|value| *value <= 0xFF) {
+    match value {
         None => write!(out, "OM: Invalid SyncWord (0x00-0xFF, RESET)")?,
         Some(value) => {
             let byte = value as u8;
@@ -317,13 +321,13 @@ fn set_lora(
 ) -> Result<(), CommandError> {
     let mut text = args(invocation);
     if text.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
-    let sf = atoi(text);
+    let sf = int(text);
     text = skip_token(text);
-    let bw = atoi(text);
+    let bw = int(text);
     text = skip_token(text);
-    let cr = atoi(text);
+    let cr = int(text);
     text = skip_token(text);
     let freq = atof(text);
     let ghz24 = (2400.0..=2500.0).contains(&freq);
@@ -346,6 +350,10 @@ fn set_lora(
         )?;
     } else if params_ok && bw == 31 && no_mini {
         write!(out, "OM: BW 31.25 kHz is not supported on this radio.")?;
+    } else if params_ok && bw == 1600 && context.system().board.radio.eq_ignore_ascii_case("LR2021")
+    {
+        // The LR2021 ends at 1000 kHz.
+        write!(out, "OM: BW 1625 kHz is not supported on this radio.")?;
     } else if params_ok {
         context.stage_lora(LoraStage::Manual {
             sf: sf as u8,
@@ -441,7 +449,7 @@ enum Target {
 }
 
 /// C++ `PRESET` names and targets, in C++ order (generated from
-/// `NexusCommands.cpp`; 57 rows, 159 names).
+/// `NexusCommands.cpp`; 57 rows, 159 names), then our own.
 // The C++ float literals are kept exactly as written there.
 #[allow(clippy::excessive_precision)]
 const PRESETS: &[(&[&str], Target)] = &[
@@ -700,6 +708,32 @@ const PRESETS: &[(&[&str], Target)] = &[
         &["MINI-8", "MINI8", "MICRO-8", "MICRO8"],
         Target::Fixed(p(6, 31, 5, 867.5812, Region::Eu866)),
     ),
+    // OxiMesh only (Jenny, 2026-12-26): 25 mW in 863 to 868 MHz, LR2021 with
+    // convolutional 4/6 (CR 13, as `TIER CR` counts).
+    (
+        &["MAXIPLAID"],
+        Target::Fixed(p(5, 1000, 13, 863.5250, Region::Eu866)),
+    ),
+    (
+        &["MAXIPRO"],
+        Target::Fixed(p(6, 1000, 13, 863.5250, Region::Eu866)),
+    ),
+    (
+        &["MAXIFAST"],
+        Target::Fixed(p(7, 1000, 13, 863.5250, Region::Eu866)),
+    ),
+    (
+        &["MAXIMEDIUM"],
+        Target::Fixed(p(9, 1000, 13, 863.5250, Region::Eu866)),
+    ),
+    (
+        &["MAXISLOW"],
+        Target::Fixed(p(11, 1000, 13, 863.5250, Region::Eu866)),
+    ),
+    (
+        &["MAXILONG"],
+        Target::Fixed(p(12, 1000, 13, 863.5250, Region::Eu866)),
+    ),
 ];
 
 /// The `PRESET` of that name, with band presets resolved for `on_24`.
@@ -741,9 +775,26 @@ fn preset_refusal(radio: &str, params: &Params) -> Option<&'static str> {
         Some("OM: Turbo 2.4GHz presets (BW 1625 kHz) are not supported on this radio.")
     } else if params.bw == 31 && no_mini {
         Some("OM: Mini presets (BW 31.25 kHz) are not supported on this radio.")
+    } else if params.bw == 1000
+        && !["LR2021", "SIM"]
+            .iter()
+            .any(|chip| radio.eq_ignore_ascii_case(chip))
+    {
+        Some("OM: Maxi presets (BW 1000 kHz) need an LR2021.")
     } else {
         None
     }
+}
+
+/// Why `radio` cannot listen on `link` (`FREQSCAN`), as for a preset.
+#[cfg(not(feature = "no-cmd-presetscan"))]
+pub(crate) fn link_refusal(radio: &str, link: &ScanPreset) -> Option<&'static str> {
+    let region = if link.freq_mhz >= 1000.0 {
+        Region::Lora24
+    } else {
+        Region::Eu868
+    };
+    preset_refusal(radio, &p(link.sf, link.bw, link.cr, link.freq_mhz, region))
 }
 
 /// `PRESETSCAN`'s target: the preset of that name, or why not.
@@ -867,7 +918,7 @@ fn lna(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !args(invocation).is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     match context.lna_control() {
         LnaControl::Switchable { enabled } => write!(
@@ -891,7 +942,7 @@ fn set_lna(
 ) -> Result<(), CommandError> {
     let value = args(invocation);
     if value.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     match context.lna_control() {
         LnaControl::Switchable { .. } => {
@@ -924,28 +975,48 @@ fn lora_status(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !args(invocation).is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     let radio = context.radio_status();
     let mut multi_sf = false;
     context.with_vault(&mut |vault| multi_sf = vault.u8(fields::MULTI_SF) != 0);
-    // SETFLRC on: the LoRa values are parked; C++ shows what is on the air
-    // (Jenny, 2026-10-16).
-    if let Some(flrc) = context.flrc() {
+    // SETFSK/SETFLRC on: the LoRa values are parked; C++ shows what is on
+    // the air (Jenny, 2026-10-16).
+    if let Some(modem) = context.alt_modem() {
+        let khz = |hz: u32| crate::fixed::Fixed(hz as f32 / 1000.0);
+        let freq = crate::fixed::Fixed(radio.freq_mhz);
+        let (preamble, bitrate_bps) = match modem {
+            #[cfg(feature = "gfsk")]
+            AltModem::Fsk(fsk) => {
+                write!(
+                    out,
+                    "OM LORA Status:\nMode: FSK (GFSK)\nFreq: {freq:.3}MHz\nBR:{:.1}k dev:{:.1}k RXBW:{:.1}k",
+                    khz(fsk.bitrate_bps),
+                    khz(fsk.deviation_hz),
+                    khz(fsk.rx_bandwidth_hz),
+                )?;
+                (fsk.preamble_bits, fsk.bitrate_bps)
+            }
+            AltModem::Flrc(flrc) => {
+                let bitrate_bps = u32::from(flrc.bitrate_kbps) * 1000;
+                write!(
+                    out,
+                    "OM LORA Status:\nMode: FLRC\nFreq: {freq:.3}MHz\nBR:{:.1}k CR:{} BT:{}",
+                    khz(bitrate_bps),
+                    flrc.cr_name(),
+                    flrc.bt,
+                )?;
+                (flrc.preamble_bits, bitrate_bps)
+            }
+        };
         write!(
             out,
-            "OM LORA Status:\nMode: FLRC\nFreq: {:.3}MHz\nBR:{:.1}k CR:{} BT:{}\nPre:{} bits\nChipPwr:{}dBm\nMultiP:{} JC:{} JR:{} MSF:{}\nSpeed:{} b/s",
-            crate::fixed::Fixed(radio.freq_mhz),
-            crate::fixed::Fixed(f32::from(flrc.bitrate_kbps)),
-            flrc.cr_name(),
-            flrc.bt,
-            flrc.preamble_bits,
+            "\nPre:{preamble} bits\nChipPwr:{}dBm\nMultiP:{} JC:{} JR:{} MSF:{}\nSpeed:{bitrate_bps} b/s",
             radio.chip_power_dbm,
             on_off(radio.jencore.is_some()),
             on_off(radio.jencore == Some(true)),
             on_off(radio.rnode),
             on_off(multi_sf),
-            u32::from(flrc.bitrate_kbps) * 1000,
         )?;
         return Ok(());
     }
@@ -1002,7 +1073,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> String {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response.reply().into()
     }
 
@@ -1118,6 +1189,16 @@ mod tests {
             "OM: Preset 'MINI-3' accepted (EU_866). SF:6 BW:31 CR:5 Freq:866.2188MHz. Applying LIVE in 5s."
         );
         assert_eq!(
+            run(&mut context, &PRESET, "/nexus-local PRESET MaxiFast"),
+            "OM: Maxi presets (BW 1000 kHz) need an LR2021."
+        );
+        context.system.board.radio = "LR2021";
+        assert_eq!(
+            run(&mut context, &PRESET, "/nexus-local PRESET MaxiFast"),
+            "OM: Preset 'MaxiFast' accepted (EU_866). SF:7 BW:1000 CR:13 Freq:863.5250MHz. Applying LIVE in 5s."
+        );
+        context.system.board.radio = "SX1262";
+        assert_eq!(
             run(&mut context, &PRESET, "/nexus-local PRESET nope"),
             "OM: Unknown Preset 'nope'"
         );
@@ -1141,7 +1222,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, &SETLNA, "/nexus-local SETLNA"),
-            "OM: Unknown command 'SETLNA'"
+            "OM: Usage: SETLNA <ON|OFF|BYPASS>"
         );
     }
 

@@ -33,7 +33,7 @@ pub const SPECIAL_NONCE_ONLY_CONFIG: u32 = 69420;
 
 /// What a [`Notification`] carries besides its text (C++
 /// `ClientNotification.payload_variant`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotificationKind {
     /// Text only.
     Plain,
@@ -41,6 +41,67 @@ pub enum NotificationKind {
     DuplicatedPublicKey,
     /// Our key pair is a known weak one (C++ `LowEntropyKey`).
     LowEntropyKey,
+    /// A step of the key verification with another node.
+    #[cfg(feature = "key-verification")]
+    KeyVerification {
+        /// Which exchange.
+        nonce: u64,
+        /// The other node's name.
+        name: heapless::String<40>,
+        /// The step.
+        notice: KeyNotice,
+    },
+}
+
+/// What the owner has to do in a key verification.
+#[cfg(feature = "key-verification")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyNotice {
+    /// Tell the other owner this number.
+    Number(u32),
+    /// Enter the number of the other owner.
+    NumberRequest,
+    /// Compare the characters and accept.
+    Final {
+        /// This node asked for the verification.
+        sender: bool,
+        /// The characters both apps show.
+        code: heapless::String<10>,
+    },
+}
+
+#[cfg(feature = "key-verification")]
+fn key_notice(
+    nonce: u64,
+    name: &heapless::String<40>,
+    notice: &KeyNotice,
+) -> ClientNotification_::PayloadVariant {
+    use oximesh_proto::meshtastic::{
+        KeyVerificationFinal, KeyVerificationNumberInform, KeyVerificationNumberRequest,
+    };
+    use ClientNotification_::PayloadVariant as Payload;
+    let remote_longname = name.clone();
+    match notice {
+        KeyNotice::Number(number) => {
+            Payload::KeyVerificationNumberInform(KeyVerificationNumberInform {
+                nonce,
+                remote_longname,
+                security_number: *number,
+            })
+        }
+        KeyNotice::NumberRequest => {
+            Payload::KeyVerificationNumberRequest(KeyVerificationNumberRequest {
+                nonce,
+                remote_longname,
+            })
+        }
+        KeyNotice::Final { sender, code } => Payload::KeyVerificationFinal(KeyVerificationFinal {
+            nonce,
+            remote_longname,
+            isSender: *sender,
+            verification_characters: code.clone(),
+        }),
+    }
 }
 
 /// A warning for the phone app, shown as a `ClientNotification`: compact
@@ -65,7 +126,7 @@ impl Notification {
             r#time: self.time,
             r#level: self.level,
             r#message: heapless::String::try_from(self.text.as_str()).unwrap_or_default(),
-            r#payload_variant: match self.kind {
+            r#payload_variant: match &self.kind {
                 NotificationKind::Plain => None,
                 NotificationKind::DuplicatedPublicKey => {
                     Some(ClientNotification_::PayloadVariant::DuplicatedPublicKey(
@@ -75,6 +136,12 @@ impl Notification {
                 NotificationKind::LowEntropyKey => Some(
                     ClientNotification_::PayloadVariant::LowEntropyKey(LowEntropyKey::default()),
                 ),
+                #[cfg(feature = "key-verification")]
+                NotificationKind::KeyVerification {
+                    nonce,
+                    name,
+                    notice,
+                } => Some(key_notice(*nonce, name, notice)),
             },
             ..Default::default()
         };
@@ -228,7 +295,7 @@ pub struct PhoneApi {
     xmodem_in: Option<XModem>,
     #[cfg(feature = "xmodem")]
     xmodem_out: Option<XModem>,
-    queue_status: Option<QueueStatus>,
+    queue_status: Deque<QueueStatus, 8>,
     mqtt_in: Option<MqttClientProxyMessage>,
 }
 
@@ -253,7 +320,7 @@ impl PhoneApi {
             xmodem_in: None,
             #[cfg(feature = "xmodem")]
             xmodem_out: None,
-            queue_status: None,
+            queue_status: Deque::new(),
             mqtt_in: None,
         }
     }
@@ -271,7 +338,7 @@ impl PhoneApi {
         self.next_id = 0;
         self.packets.clear();
         self.logs.clear();
-        self.queue_status = None;
+        self.queue_status.clear();
         self.state = if self.only_nodes {
             State::SendOwnNodeInfo
         } else {
@@ -287,7 +354,7 @@ impl PhoneApi {
         self.only_config = false;
         self.packets.clear();
         self.logs.clear();
-        self.queue_status = None;
+        self.queue_status.clear();
     }
 
     /// True after a client has asked for config and before it disconnects.
@@ -343,9 +410,14 @@ impl PhoneApi {
         matches!(self.state, State::Packets)
     }
 
-    /// Queues a queue-status reply, usually after a heartbeat.
+    /// Queues the answer to a packet or a heartbeat of the app: an app waits
+    /// for the one with the id of its packet. When full the oldest goes, as
+    /// in C++ (which keeps 2).
     pub fn push_queue_status(&mut self, status: QueueStatus) {
-        self.queue_status = Some(status);
+        if self.queue_status.is_full() {
+            self.queue_status.pop_front();
+        }
+        let _ = self.queue_status.push_back(status);
     }
 
     /// Queues a warning for the app; a full queue drops the oldest. Returns
@@ -570,7 +642,7 @@ impl PhoneApi {
                         };
                         return Some(self.finish(FromRadio_::PayloadVariant::LogRecord(record)));
                     }
-                    if let Some(status) = self.queue_status.take() {
+                    if let Some(status) = self.queue_status.pop_front() {
                         return Some(self.finish(FromRadio_::PayloadVariant::QueueStatus(status)));
                     }
                     // C++ order: after queue status, before mesh packets.
@@ -1065,6 +1137,25 @@ mod tests {
             ToRadioEvent::Packet
         );
         assert_eq!(packet, expected);
+    }
+
+    #[test]
+    fn every_packet_of_the_app_gets_its_queue_status() {
+        let mut api = PhoneApi::new();
+        api.state = super::State::Packets;
+        for id in 1..=3 {
+            let mut status = QueueStatus::default();
+            status.set_mesh_packet_id(id);
+            api.push_queue_status(status);
+        }
+        for id in 1..=3 {
+            match api.next(&mut MockSource::new()).unwrap().payload_variant {
+                Some(FromRadio_::PayloadVariant::QueueStatus(status)) => {
+                    assert_eq!(status.mesh_packet_id, id)
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]

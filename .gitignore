@@ -1,6 +1,7 @@
 # Rust build output
 /target
 /out
+/tools/*/target
 **/*.rs.bk
 
 # PlatformIO / legacy firmware builds

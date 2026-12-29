@@ -56,6 +56,7 @@ pub fn start(target: u32, pin: Option<crate::split_tx::Pin>) -> TraceStart {
     if target == 0
         || target == u32::MAX
         || target == state::our_num()
+        || !state::tx_enabled()
         || (last != 0 && now.wrapping_sub(last) < COOLDOWN_MS)
     {
         return TraceStart::Failed;

@@ -11,7 +11,9 @@
 //! hardware-dependent modules are still registered here so the phone gets a
 //! stable exclusion mask and a clear "not supported" path.
 
-use oximesh_proto::meshtastic::ExcludedModules;
+use oximesh_proto::meshtastic::{
+    ExcludedModules, LocalModuleConfig, ModuleConfig_::TrafficManagementConfig,
+};
 
 /// A Meshtastic module known to the target matrix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +210,18 @@ impl ModuleKind {
     }
 }
 
+/// The traffic management config: what the app set, else what C++ installs
+/// (identical positions once in 6 hours, the rest off).
+pub fn traffic_management_config(config: &LocalModuleConfig) -> TrafficManagementConfig {
+    match config.traffic_management() {
+        Some(config) => *config,
+        None => TrafficManagementConfig {
+            position_min_interval_secs: 6 * 60 * 60,
+            ..TrafficManagementConfig::default()
+        },
+    }
+}
+
 /// Phone `excluded_modules` mask generated from compiled features.
 pub fn excluded_module_bits() -> u32 {
     let mut bits = 0u32;
@@ -241,7 +255,7 @@ pub fn compiled_modules() -> impl Iterator<Item = ModuleKind> {
 /// MeshModules in C++.
 pub fn cpp_module_names() -> heapless::Vec<&'static str, 32> {
     use ModuleKind::*;
-    const ORDER: [(Option<ModuleKind>, &str); 26] = [
+    const ORDER: &[(Option<ModuleKind>, &str)] = &[
         (Some(TrafficManagement), "TrafficManagement"),
         (Some(Admin), "Admin"),
         (None, "Nexus"),
@@ -249,6 +263,8 @@ pub fn cpp_module_names() -> heapless::Vec<&'static str, 32> {
         (Some(MeshBeacon), "beacon_tx"),
         (Some(MeshBeacon), "beacon_listen"),
         (Some(Position), "position"),
+        #[cfg(feature = "module-waypoint")]
+        (None, "waypoint"),
         (Some(TextMessage), "text"),
         (Some(Traceroute), "traceroute"),
         (Some(NeighborInfo), "neighborinfo"),

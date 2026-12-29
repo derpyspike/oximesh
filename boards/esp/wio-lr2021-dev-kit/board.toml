@@ -93,7 +93,7 @@ address = 0x3D
 # image's features and its subvariants. As the other LR2021 ESP32-S3 boards
 # with PSRAM: everything in one image.
 [release]
-features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb", "xmodem", "module-mesh-beacon", "mcapp-full", "oxicore-repeater-admin", "oxicore-room-server", "persona-rnode"]
+features = ["wifi", "ble", "module-neighbor-info", "module-status-message", "persona-oxicore", "adsb", "xmodem", "module-mesh-beacon", "mcapp-full", "oxicore-repeater-admin", "oxicore-room-server", "persona-rnode", "module-traffic-management", "module-neighbor-info-rx", "module-status-message-rx", "module-remote-hardware", "module-detection-sensor", "module-waypoint", "opaque-to-phone", "mqtt-traceroute-hop", "module-store-forward", "module-key-verification", "module-serial", "module-message-history", "module-canned-message", "jentag", "jenwan", "cmd-full-config-dump"]
 
 # The satellite NodeDBs, as the Nexus C++ env: per-list caps
 # (MAX_SATELLITE_NODES); ESP32-S3 with BOARD_HAS_PSRAM: MEM_CLASS_LARGE,

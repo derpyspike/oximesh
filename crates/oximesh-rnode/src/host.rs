@@ -313,7 +313,12 @@ impl Host {
                         &mut self.params.bandwidth_hz
                     };
                     if value != 0 {
-                        *field = value;
+                        // A running radio answers with the step it uses.
+                        *field = if self.online && command == CMD_BANDWIDTH {
+                            crate::ota::bandwidth_step(value)
+                        } else {
+                            value
+                        };
                     }
                     reply(command, &field.to_be_bytes());
                 }
@@ -535,6 +540,9 @@ mod tests {
                 ..params
             })]
         );
+        // A running radio names the bandwidth step it uses.
+        let (replies, _) = feed(&mut host, &frame(CMD_BANDWIDTH, &100_000u32.to_be_bytes()));
+        assert_eq!(replies, frame(CMD_BANDWIDTH, &125_000u32.to_be_bytes()));
         let (replies, events) = feed(&mut host, &frame(CMD_RADIO_STATE, &[0x00]));
         assert_eq!(events, [Seen::RadioOff]);
         assert_eq!(replies, frame(CMD_RADIO_STATE, &[0x00]));

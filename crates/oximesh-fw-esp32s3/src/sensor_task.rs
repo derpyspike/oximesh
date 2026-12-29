@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
-//! Optional I2C sensor polling for the V3 board.
+//! Optional I2C sensor polling.
 //!
-//! The display and sensors share one blocking bus through a critical-section
-//! device. Sensors are probed on their common addresses; a missing sensor is a
+//! On the board's `sensors` bus where it has one (Heltec V4), else on the
+//! display's, shared through a critical-section device. Sensors are probed on their common addresses; a missing sensor is a
 //! normal configuration and never blocks the radio or phone tasks.
 
 use embassy_time::{Duration, Timer};
 use embedded_hal_bus::i2c::CriticalSectionDevice;
 use esp_hal::i2c::master::I2c;
 use esp_hal::Blocking;
+use oximesh_node::sensors::{wait_for_next_reading, Reader, OFF_SECS};
 
 use crate::state;
 use crate::SharedI2c;
@@ -35,42 +36,33 @@ pub async fn run(bus: &'static SharedI2c) {
 
 #[cfg(feature = "sensor-bme280")]
 async fn environment_loop(bus: &'static SharedI2c) -> ! {
-    use bme280::i2c::BME280;
+    use oximesh_i2c::bmx280::{Bmx280, MEASURE_MS};
 
-    let mut delay = embassy_time::Delay;
-    let mut sensor = loop {
-        let mut primary = BME280::new_primary(CriticalSectionDevice::new(bus));
-        if primary.init(&mut delay).is_ok() {
-            break primary;
-        }
-        let mut secondary = BME280::new_secondary(CriticalSectionDevice::new(bus));
-        if secondary.init(&mut delay).is_ok() {
-            break secondary;
+    let mut device = CriticalSectionDevice::new(bus);
+    let sensor = loop {
+        if let Some(sensor) = Bmx280::find(&mut device) {
+            break sensor;
         }
         crate::logln!("sensors: no BME280/BMP280 found");
         Timer::after(Duration::from_secs(60)).await;
     };
 
     loop {
-        let interval = state::environment_interval_secs();
-        if interval == 0 || !state::environment_measurement_enabled() {
-            Timer::after(Duration::from_secs(30)).await;
+        if !state::environment_measurement_enabled() {
+            wait_for_next_reading(Reader::Climate, OFF_SECS).await;
             continue;
         }
-        match sensor.measure(&mut delay) {
-            Ok(measurements) => {
-                state::update_environment(|metrics| {
-                    metrics
-                        .set_temperature(measurements.temperature)
-                        .set_barometric_pressure(measurements.pressure / 100.0);
-                    if measurements.humidity > 0.0 {
-                        metrics.set_relative_humidity(measurements.humidity);
-                    }
-                });
-            }
-            Err(error) => crate::logln!("sensors: environment read failed: {error:?}"),
+        let started = sensor.start(&mut device);
+        Timer::after(Duration::from_millis(MEASURE_MS)).await;
+        match started.and_then(|()| sensor.read(&mut device)) {
+            Ok(Some(reading)) => oximesh_node::sensors::store_climate(
+                reading.temperature,
+                reading.pressure,
+                reading.humidity,
+            ),
+            _ => crate::logln!("sensors: environment read failed"),
         }
-        oximesh_node::sensors::wait_for_next_reading(interval).await;
+        wait_for_next_reading(Reader::Climate, state::environment_interval_secs().max(30)).await;
     }
 }
 
@@ -91,11 +83,10 @@ async fn power_loop(bus: &'static SharedI2c) -> ! {
         };
         crate::logln!("sensors: {kind:?} at 0x{address:02X}");
         loop {
-            let interval = state::power_interval_secs();
-            if interval == 0 || !state::power_measurement_enabled() {
-                Timer::after(Duration::from_secs(30)).await;
+            let Some(interval) = oximesh_node::sensors::power_monitor_interval() else {
+                wait_for_next_reading(Reader::Power, OFF_SECS).await;
                 continue;
-            }
+            };
             match oximesh_i2c::ina::read(&mut device, kind, address) {
                 Ok(channels) => {
                     let pairs: heapless::Vec<(f32, f32), 3> = channels
@@ -106,7 +97,7 @@ async fn power_loop(bus: &'static SharedI2c) -> ! {
                 }
                 Err(error) => crate::logln!("sensors: power read failed: {error:?}"),
             }
-            oximesh_node::sensors::wait_for_next_reading(interval).await;
+            wait_for_next_reading(Reader::Power, interval).await;
         }
     }
 }

@@ -31,7 +31,7 @@ module-power-telemetry = ["oximesh-node/module-power-telemetry"]
 # (the X1's SPA06 is soldered on; its bus is not reachable for others):
 # SPA06, BME280/BMP280 (environment), INA219/INA226/INA3221 (power).
 sensor-spa06 = ["module-environment-telemetry"]
-sensor-bme280 = ["module-environment-telemetry", "dep:bme280"]
+sensor-bme280 = ["module-environment-telemetry"]
 sensor-ina = ["module-power-telemetry"]
 module-detection-sensor = ["oximesh-node/module-detection-sensor"]
 module-canned-message = ["oximesh-node/module-canned-message"]
@@ -80,6 +80,12 @@ no-cmd-watch = ["oximesh-node/no-cmd-watch"]
 no-cmd-noise = ["oximesh-node/no-cmd-noise"]
 no-cmd-presetscan = ["oximesh-node/no-cmd-presetscan"]
 no-cmd-lna = ["oximesh-node/no-cmd-lna"]
+no-cmd-bleota = ["oximesh-node/no-cmd-bleota"]
+no-cmd-fwstats = ["oximesh-node/no-cmd-fwstats"]
+no-cmd-ratelimit = ["oximesh-node/no-cmd-ratelimit"]
+no-cmd-fsig = ["oximesh-node/no-cmd-fsig"]
+no-cmd-hopscale = ["oximesh-node/no-cmd-hopscale"]
+no-cmd-sfrole = ["oximesh-node/no-cmd-sfrole"]
 thin-mobile = ["oximesh-node/thin-mobile"]
 # XModem file transfer with the phone app (C++ `xmodem.cpp`).
 xmodem = ["oximesh-node/xmodem"]
@@ -87,6 +93,9 @@ xmodem = ["oximesh-node/xmodem"]
 no-meshtastic = ["oximesh-node/no-meshtastic"]
 # Nexus `SETADSB`: ADS-B receive on an LR2021 (X1, NiceRF ProMicro).
 adsb = ["oximesh-node/adsb", "oximesh-radio-sx126x?/adsb"]
+# Nexus `SETFSK`: the mesh link on FSK (SX126x, LR2021).
+jenwan = ["oximesh-node/jenwan"]
+gfsk = ["oximesh-node/gfsk", "oximesh-radio-sx126x?/gfsk"]
 module-position-gps = []
 # Debug-only: omit the OLED/button tasks to isolate display bring-up.
 no-display = []
@@ -171,7 +180,6 @@ embedded-graphics = { workspace = true, optional = true }
 display-interface = { version = "0.5", optional = true }
 embedded-hal-async = { workspace = true, optional = true }
 embedded-hal = { workspace = true, optional = true }
-bme280 = { version = "0.5.1", default-features = false, features = ["sync"], optional = true }
 embedded-hal-bus = { version = "0.3", features = ["async"], optional = true }
 embedded-storage = { version = "0.3", optional = true }
 heapless = { workspace = true, optional = true }

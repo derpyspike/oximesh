@@ -174,6 +174,37 @@ pub struct CommandSpec {
 }
 
 impl CommandSpec {
+    /// Runs the command; it always leaves an answer.
+    pub fn answer(
+        &self,
+        invocation: &Invocation<'_>,
+        context: &mut dyn NexusContext,
+        response: &mut Response,
+    ) -> Result<(), CommandError> {
+        let result = (self.run)(invocation, context, response);
+        #[cfg(not(feature = "no-cmd-help"))]
+        if result == Err(CommandError::Usage) && response.is_empty() {
+            core::write!(response, "OM: Usage: {}", self.usage)
+                .map_err(|_| CommandError::Capacity)?;
+        }
+        // Every command answers (Jenny's rule): one that wrote nothing and
+        // left no job behind says so, error or not, unless it stays silent
+        // on purpose.
+        if response.is_empty()
+            && response.deferred().is_none()
+            && !response.answered_elsewhere()
+            && !response.is_silent()
+        {
+            let _ = match result {
+                Err(error) => core::write!(response, "OM {}: {}", self.name(), error.text()),
+                Ok(()) => core::write!(response, "OM {}: done", self.name()),
+            };
+        }
+        result
+    }
+}
+
+impl CommandSpec {
     /// True when `name` is the primary name or an alias.
     pub fn matches(&self, name: &str) -> bool {
         self.names
@@ -343,21 +374,7 @@ impl CommandTable {
 
         let mut invocation = *invocation;
         invocation.origin = origin;
-        let result = (spec.run)(&invocation, context, response);
-        // Every command answers (Jenny's rule): one that wrote nothing and
-        // left no job behind says so, error or not, unless it stays silent
-        // on purpose.
-        if response.is_empty()
-            && response.deferred().is_none()
-            && !response.answered_elsewhere()
-            && !response.is_silent()
-        {
-            let _ = match result {
-                Err(error) => core::write!(response, "OM {}: {}", spec.name(), error.text()),
-                Ok(()) => core::write!(response, "OM {}: done", spec.name()),
-            };
-        }
-        result
+        spec.answer(&invocation, context, response)
     }
 }
 

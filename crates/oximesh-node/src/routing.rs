@@ -227,8 +227,8 @@ pub fn relay_delay_ms(snr_q4: i16, sf: u8, key: Option<(u32, u32)>) -> u32 {
 pub fn local_delay_ms() -> u32 {
     let cw = relay::cw_for_utilisation(airtime::channel_utilization_percent());
     // FLRC: C++ adds a minimum gap to every own send.
-    let gap = if crate::flrc::active() {
-        crate::flrc::MIN_TX_GAP_MS
+    let gap = if crate::alt_modem::active() {
+        crate::alt_modem::MIN_TX_GAP_MS
     } else {
         0
     };

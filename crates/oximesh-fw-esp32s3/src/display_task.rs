@@ -117,6 +117,8 @@ pub async fn display_task(
 async fn run_panel<D: Panel>(mut display: D) -> ! {
     if let Err(error) = display.init() {
         crate::logln!("display: init failed: {error:?}");
+        #[cfg(feature = "ble")]
+        crate::ble_task::no_screen();
         loop {
             Timer::after(Duration::from_secs(60)).await;
         }
@@ -157,7 +159,7 @@ async fn run_panel<D: Panel>(mut display: D) -> ! {
         let mut activity = state::take_screen_wake_request();
 
         if state::take_previous_screen_request() {
-            tab = tab.previous();
+            tab = step(tab, Tab::previous);
             crate::logln!("display: tab {}", tab.title());
             last_rotate = now;
             dirty = true;
@@ -165,8 +167,16 @@ async fn run_panel<D: Panel>(mut display: D) -> ! {
         }
 
         if state::take_screen_request() {
-            tab = tab.next();
+            tab = step(tab, Tab::next);
             crate::logln!("display: tab {}", tab.title());
+            last_rotate = now;
+            dirty = true;
+            activity = true;
+        }
+
+        #[cfg(feature = "module-waypoint")]
+        if state::take_waypoint_screen_request() {
+            tab = Tab::Waypoints;
             last_rotate = now;
             dirty = true;
             activity = true;
@@ -209,11 +219,12 @@ async fn run_panel<D: Panel>(mut display: D) -> ! {
         }
 
         let interval = state::auto_screen_carousel_secs();
-        if !pairing
+        if !canned_holds(tab)
+            && !pairing
             && interval > 0
             && now.wrapping_sub(last_rotate) >= interval.saturating_mul(1000)
         {
-            tab = tab.next();
+            tab = step(tab, Tab::next);
             crate::logln!("display: tab {}", tab.title());
             last_rotate = now;
             dirty = true;
@@ -288,12 +299,18 @@ pub async fn eink_task(mut panel: EinkPanel) {
         let mut user = core::mem::take(&mut first);
         state::take_screen_wake_request();
         if state::take_previous_screen_request() {
-            tab = tab.previous();
+            tab = step(tab, Tab::previous);
             last_rotate = now;
             user = true;
         }
         if state::take_screen_request() {
-            tab = tab.next();
+            tab = step(tab, Tab::next);
+            last_rotate = now;
+            user = true;
+        }
+        #[cfg(feature = "module-waypoint")]
+        if state::take_waypoint_screen_request() {
+            tab = Tab::Waypoints;
             last_rotate = now;
             user = true;
         }
@@ -309,11 +326,12 @@ pub async fn eink_task(mut panel: EinkPanel) {
             user = true;
         }
         let interval = state::auto_screen_carousel_secs();
-        if !pairing
+        if !canned_holds(tab)
+            && !pairing
             && interval > 0
             && now.wrapping_sub(last_rotate) >= interval.saturating_mul(1000)
         {
-            tab = tab.next();
+            tab = step(tab, Tab::next);
             last_rotate = now;
             user = true;
         }
@@ -326,6 +344,51 @@ pub async fn eink_task(mut panel: EinkPanel) {
         };
         show(canvas, &mut policy, frame).await;
         state::wait_for_screen_event(1_000).await;
+    }
+}
+
+/// The tab one step on, past the ones with nothing to show.
+fn step(tab: Tab, step: fn(Tab) -> Tab) -> Tab {
+    let mut tab = step(tab);
+    while !has_page(tab) {
+        tab = step(tab);
+    }
+    tab
+}
+
+fn has_page(tab: Tab) -> bool {
+    match tab {
+        #[cfg(feature = "module-canned-message")]
+        Tab::Canned => oximesh_node::canned_message::any(),
+        #[cfg(feature = "module-waypoint")]
+        Tab::Waypoints => oximesh_node::waypoints::any(),
+        _ => true,
+    }
+}
+
+/// Tells the canned messages which tab is on the screen; true while their
+/// list keeps it there.
+fn canned_holds(tab: Tab) -> bool {
+    #[cfg(feature = "module-canned-message")]
+    {
+        oximesh_node::canned_message::set_shown(tab == Tab::Canned);
+        oximesh_node::canned_message::busy()
+    }
+    #[cfg(not(feature = "module-canned-message"))]
+    {
+        let _ = tab;
+        false
+    }
+}
+
+/// The canned messages take the button while their list is open.
+fn canned_press(long: bool) -> bool {
+    #[cfg(feature = "module-canned-message")]
+    return oximesh_node::canned_message::on_press(long);
+    #[cfg(not(feature = "module-canned-message"))]
+    {
+        let _ = long;
+        false
     }
 }
 
@@ -368,12 +431,14 @@ pub async fn button_task(mut button: Input<'static>) {
                 }
             }
             if held_ms >= 800 && !long_fired && !wake_only {
-                state::select_next_channel();
-                state::request_chat_screen();
+                if !canned_press(true) {
+                    state::select_next_channel();
+                    state::request_chat_screen();
+                }
                 long_fired = true;
             }
         } else if was_pressed {
-            if !long_fired && !wake_only {
+            if !long_fired && !wake_only && !canned_press(false) {
                 state::request_next_screen();
             }
             was_pressed = false;
@@ -423,6 +488,10 @@ struct ScreenData {
     nodes: Vec<NodeRow, 5>,
     channel_messages: Vec<ChatRow, 5>,
     direct_messages: Vec<ChatRow, 5>,
+    #[cfg(feature = "module-canned-message")]
+    canned: oximesh_node::canned_message::Lines,
+    #[cfg(feature = "module-waypoint")]
+    waypoints: Vec<String<40>, 5>,
     system: SystemView,
     gps: GpsView,
     clock: String<6>,
@@ -500,6 +569,10 @@ impl ScreenData {
             nodes: build_nodes(),
             channel_messages: build_chat(state::channel_messages_for(selected)),
             direct_messages: build_chat(state::direct_messages()),
+            #[cfg(feature = "module-canned-message")]
+            canned: oximesh_node::canned_message::lines(),
+            #[cfg(feature = "module-waypoint")]
+            waypoints: oximesh_node::waypoints::lines(),
             system,
             gps,
             clock,
@@ -551,6 +624,10 @@ impl ScreenData {
             nodes: &self.nodes,
             channel_messages: &self.channel_messages,
             direct_messages: &self.direct_messages,
+            #[cfg(feature = "module-canned-message")]
+            canned: &self.canned,
+            #[cfg(feature = "module-waypoint")]
+            waypoints: &self.waypoints,
             lora: LoRaView {
                 frequency_hz: self.frequency_hz,
                 bandwidth_hz: self.bandwidth_hz,

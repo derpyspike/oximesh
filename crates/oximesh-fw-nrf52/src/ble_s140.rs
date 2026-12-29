@@ -1510,6 +1510,16 @@ fn install_fixed_pin() {
     crate::state::set_ble_pin(Some(pin));
 }
 
+/// No screen answered at boot: a random PIN becomes the fixed one, as
+/// nobody could read it.
+pub fn no_screen() {
+    let was_random = random_pin();
+    oximesh_node::defaults::set_screen_found(false);
+    if was_random && crate::S140_ENABLED.load(Ordering::Relaxed) {
+        install_fixed_pin();
+    }
+}
+
 /// Enables the S140 SoftDevice with the board's LFXO.
 ///
 /// S140 reserves the RNG, TEMP, NVMC and POWER peripherals. The application

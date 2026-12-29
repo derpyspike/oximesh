@@ -928,6 +928,7 @@ async fn test_tx_power_stm32wl() {
                     use_high_power_pa: true,
                 },
                 tcxo_ctrl: None,
+                tcxo_optional: false,
                 use_dcdc: false,
                 rx_boost: true,
             },

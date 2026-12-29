@@ -34,7 +34,7 @@ pub fn find_channel_by_name_or_index<'a>(
             .any(|channel| channel.index == index && channel.role_id != 0)
     };
     if target.starts_with(|c: char| c.is_ascii_digit()) {
-        let index = crate::args::atoi(target);
+        let index = crate::args::int(target);
         if (0..i32::from(MAX_CHANNELS)).contains(&index) && enabled(index as u8) {
             return (Some(index as u8), next);
         }
@@ -110,13 +110,17 @@ mod tests {
         let invocation = parse("/nexus-local CHASH").unwrap();
         let mut context = TestContext::default();
         let mut response = Response::new();
-        (CHASH.run)(&invocation, &mut context, &mut response).unwrap();
+        CHASH
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         let text = response.reply();
         assert!(text.contains("0:NarrowPlus(0x0F/15) 1:Nexus(0x7A/122)"));
 
         let invocation = parse("/nexus-local CH").unwrap();
         let mut response = Response::new();
-        (CHASH.run)(&invocation, &mut context, &mut response).unwrap();
+        CHASH
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert!(response.reply().contains("0:NarrowPlus(1) 1:Nexus(2)"));
     }
 }

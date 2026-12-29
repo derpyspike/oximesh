@@ -12,6 +12,7 @@ use embassy_time::{Duration, Timer};
 use esp_hal::analog::adc::{Adc, AdcCalLine, AdcConfig, Attenuation};
 use esp_hal::gpio::{Flex, InputConfig, Level, OutputConfig};
 use esp_hal::peripherals::{ADC1, GPIO1, GPIO37};
+use oximesh_node::sensors;
 
 use crate::{board, state};
 
@@ -81,6 +82,6 @@ pub async fn run(adc: ADC1<'static>, pin: GPIO1<'static>, ctrl: GPIO37<'static>)
                 crate::logln!("battery: ADC read failed");
             }
         }
-        Timer::after(Duration::from_secs(60)).await;
+        sensors::wait(sensors::Reader::Battery, Duration::from_secs(60)).await;
     }
 }

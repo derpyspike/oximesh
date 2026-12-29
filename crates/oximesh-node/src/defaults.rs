@@ -86,6 +86,21 @@ pub fn board_has_screen() -> bool {
     BOARD_HAS_SCREEN.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+/// A screen can show a pairing PIN. Not the manifest's `HAS_SCREEN`: some
+/// boards have pads for a screen that may or may not be there.
+static SCREEN_FOUND: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Boot: whether the image drives a screen; the display task takes it back
+/// when none answers.
+pub fn set_screen_found(found: bool) {
+    SCREEN_FOUND.store(found, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether there is a screen, as far as known.
+pub fn screen_found() -> bool {
+    SCREEN_FOUND.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Default `config.proto` (C++ `installDefaultConfig`): region UNSET (the
 /// node neither sends nor listens until a region is set), LONG_FAST, hop
 /// limit 3, client.

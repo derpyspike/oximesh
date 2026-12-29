@@ -6,7 +6,6 @@ use core::sync::atomic::Ordering;
 
 use display_interface::DisplayError;
 use embassy_nrf::gpio::Input;
-use embassy_nrf::twim::Twim;
 use embassy_time::{Duration, Timer};
 use embedded_graphics::pixelcolor::BinaryColor;
 use embedded_graphics::prelude::DrawTarget;
@@ -82,9 +81,16 @@ impl<DI: WriteOnlyDataCommand> Panel for Sh1106<DI> {
     }
 }
 
+/// The screen's bus: shared in an image with a sensor driver.
+#[cfg(any(feature = "sensor-bme280", feature = "sensor-ina"))]
+pub type ScreenBus = crate::sensors::SensorBus;
+/// The screen's bus, its own.
+#[cfg(not(any(feature = "sensor-bme280", feature = "sensor-ina")))]
+pub type ScreenBus = embassy_nrf::twim::Twim<'static>;
+
 /// Drives the board OLED panel.
 #[embassy_executor::task]
-pub async fn run(i2c: Twim<'static>) {
+pub async fn run(i2c: ScreenBus) {
     // The panel kind and address come from the board manifest; the
     // `display-ssd1306-3d` feature swaps a Wio's SH1106 for an SSD1306.
     let interface = I2CDisplayInterface::new_custom_address(i2c, crate::board::DISPLAY_I2C_ADDRESS);
@@ -100,6 +106,8 @@ async fn run_panel<D: Panel>(mut display: D) -> ! {
     if let Err(error) = display.init() {
         crate::state::queue_log("display: init failed");
         crate::logln!("display: init failed: {error:?}");
+        #[cfg(feature = "ble-s140")]
+        crate::ble_s140::no_screen();
         loop {
             Timer::after(Duration::from_secs(60)).await;
         }

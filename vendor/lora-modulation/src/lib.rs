@@ -17,9 +17,12 @@ pub enum Bandwidth {
     _125KHz,
     _250KHz,
     _500KHz,
-    // OXIMESH-PATCH: the 2.4 GHz bandwidths of the LR2021 (406.25 and 812.5 kHz)
+    // OXIMESH-PATCH: the 2.4 GHz bandwidths of the LR2021 (203.125, 406.25 and 812.5 kHz)
+    _203KHz,
     _406KHz,
     _812KHz,
+    // OXIMESH-PATCH: the LR2021's widest
+    _1000KHz,
 }
 
 impl Bandwidth {
@@ -35,8 +38,10 @@ impl Bandwidth {
             Bandwidth::_125KHz => 125000u32,
             Bandwidth::_250KHz => 250000u32,
             Bandwidth::_500KHz => 500000u32,
+            Bandwidth::_203KHz => 203125u32,
             Bandwidth::_406KHz => 406250u32,
             Bandwidth::_812KHz => 812500u32,
+            Bandwidth::_1000KHz => 1000000u32,
         }
     }
 }
@@ -140,8 +145,11 @@ impl BaseBandModulationParams {
         match bw {
             // 2.4 GHz: every symbol is under 16 ms (SF12 at 406.25 kHz: 10 ms).
             // The LR2021 driver has its own rule on top.
-            Bandwidth::_500KHz | Bandwidth::_406KHz | Bandwidth::_812KHz => false,
-            Bandwidth::_250KHz => matches!(sf, SpreadingFactor::_12),
+            Bandwidth::_500KHz | Bandwidth::_406KHz | Bandwidth::_812KHz | Bandwidth::_1000KHz => {
+                false
+            }
+            // SF12 at 203.125 kHz: 20 ms.
+            Bandwidth::_250KHz | Bandwidth::_203KHz => matches!(sf, SpreadingFactor::_12),
             Bandwidth::_125KHz => matches!(sf, SpreadingFactor::_11 | SpreadingFactor::_12),
             Bandwidth::_62KHz => {
                 matches!(sf, SpreadingFactor::_10 | SpreadingFactor::_11 | SpreadingFactor::_12)

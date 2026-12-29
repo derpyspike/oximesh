@@ -71,6 +71,10 @@ pub mod hop_masks;
 pub mod hopscale;
 #[cfg(any(test, feature = "jencore"))]
 pub mod jencore;
+#[cfg(any(test, feature = "jentag"))]
+pub mod jentag;
+#[cfg(feature = "jenwan")]
+pub mod jenwan;
 pub mod limits;
 pub mod lists;
 pub mod messaging;
@@ -130,8 +134,13 @@ pub static COMMANDS: &[CommandSpec] = &[
     mqtt::MQTT,
     #[cfg(feature = "g3")]
     g3::G3,
+    #[cfg(not(feature = "app-slots"))]
+    ota::NO_SLOTS,
+    #[cfg(feature = "app-slots")]
     ota::WIFIOTA,
+    #[cfg(feature = "app-slots")]
     ota::OTAMODE,
+    #[cfg(feature = "app-slots")]
     ota::ROLLBACK,
     #[cfg(feature = "radio-ota")]
     ota::OXIOTA,
@@ -164,7 +173,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     scan::CLIENTSCAN,
     #[cfg(not(feature = "no-cmd-noise"))]
     scan::NOISE,
-    #[cfg(not(feature = "no-cmd-noise"))]
+    #[cfg(not(feature = "no-cmd-presetscan"))]
     scan::FREQSCAN,
     #[cfg(not(feature = "no-cmd-presetscan"))]
     scan::PRESETSCAN,
@@ -234,6 +243,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     search::SEARCHKEY,
     search::NODECRC,
     node_admin::REBOOT,
+    #[cfg(not(feature = "no-cmd-bleota"))]
+    node_admin::BLEOTA,
     node_admin::TX,
     node_admin::NAME,
     node_admin::OWNER,
@@ -244,6 +255,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     node_admin::BSAVE,
     node_admin::BLOAD,
     overview::CONFIG,
+    #[cfg(feature = "cmd-full-config-dump")]
+    overview::FULLCONFIGDUMP,
     overview::SETTINGS,
     overview::MODULES,
     overview::PSRAM,
@@ -251,9 +264,11 @@ pub static COMMANDS: &[CommandSpec] = &[
     overview::ADMINS,
     overview::NODES28,
     radio::setters::SETROLE,
+    #[cfg(not(feature = "no-cmd-sfrole"))]
     radio::SETROLESF,
     radio::CHUTIL,
     radio::MSF,
+    #[cfg(not(feature = "no-cmd-sfrole"))]
     radio::SETREBROADCASTSF,
     radio::setters::SETPOWER,
     radio::setters::GETTXPOWER,
@@ -309,6 +324,10 @@ pub static COMMANDS: &[CommandSpec] = &[
     hardware::ENV,
     hardware::POWER,
     hardware::PMGT,
+    #[cfg(any(test, feature = "jentag"))]
+    jentag::JENTAG,
+    #[cfg(feature = "jenwan")]
+    jenwan::JW,
     #[cfg(any(test, feature = "deep-sleep"))]
     sleep::SDS,
     #[cfg(any(test, feature = "deep-sleep"))]
@@ -323,6 +342,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     #[cfg(not(feature = "no-gpio"))]
     gpio::GPIO,
     ext::EXT,
+    #[cfg(not(feature = "no-cmd-hopscale"))]
     hopscale::HOPSCALE,
     #[cfg(any(test, feature = "jencore"))]
     jencore::JENCORE,
@@ -336,10 +356,14 @@ pub static COMMANDS: &[CommandSpec] = &[
     files::VAULT,
     files::VDF,
     storage::BD,
+    #[cfg(not(feature = "no-cmd-ratelimit"))]
     limits::RATELIMIT,
+    #[cfg(not(feature = "no-cmd-ratelimit"))]
     limits::RATELIMITSTAT,
     limits::INVALID,
+    #[cfg(not(feature = "no-cmd-fsig"))]
     signatures::FSIG,
+    #[cfg(not(feature = "no-cmd-fwstats"))]
     firewall_stats::FIREWALLSTATS,
     storage::SAVE,
     storage::FREEZE,
@@ -357,6 +381,25 @@ mod tests {
     use crate::context::TestContext;
     use crate::invocation::parse;
     use crate::response::Response;
+
+    /// A command that exists never says it does not; only those of hardware
+    /// the board lacks do.
+    #[test]
+    fn a_bare_command_is_never_unknown() {
+        for spec in super::COMMANDS {
+            if ["EXT", "TIER"].contains(&spec.name()) {
+                continue;
+            }
+            for name in spec.names {
+                let line = std::format!("/nexus-local {}", name.trim_end_matches('*'));
+                let invocation = crate::invocation::parse(&line).unwrap();
+                let mut response = crate::response::Response::new();
+                let mut context = crate::context::TestContext::default();
+                let _ = spec.answer(&invocation, &mut context, &mut response);
+                assert!(!response.reply().contains("Unknown command"), "{line}");
+            }
+        }
+    }
 
     #[test]
     fn names_and_aliases_are_unique() {
@@ -505,7 +548,7 @@ mod tests {
     /// mesh broadcast; any target suffix or a DM is fine, TX OFF stays open.
     #[test]
     fn reboot_sds_and_fsformat_need_a_target_from_the_mesh() {
-        for command in ["REBOOT", "SDS 60", "FSFORMAT CONFIRM"] {
+        for command in ["REBOOT", "BLEOTA", "SDS 60", "FSFORMAT CONFIRM"] {
             let refused = mesh(&std::format!("/nexus {command}"), false);
             assert!(
                 refused.contains("not as a broadcast"),

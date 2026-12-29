@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
-//! The sensor I2C bus of boards whose manifest has `[[i2c]] name =
-//! "sensors"` (the Mesh-Tracker X1): the DRV2605 vibration motor driver and
-//! the SPA06 temperature and barometric pressure sensor, as C++ Nexus runs
-//! them there (`HAS_DRV2605`, `HAS_SPA06`).
+//! The I2C bus with the sensors: a board's own sensor bus (`[[i2c]] name =
+//! "sensors"`), or the screen's bus in an image with a sensor driver. The
+//! Mesh-Tracker X1 has the DRV2605 vibration motor driver and the SPA06
+//! there, as C++ Nexus (`HAS_DRV2605`, `HAS_SPA06`); a ProMicro what its
+//! owner wired (BME280/BMP280, INA219/INA226/INA3221).
 //!
-//! The bus is shared by the notification module (radio task) and the
-//! SPA06 task, both on the one executor: a user takes it for one blocking
+//! The bus is shared by the screen, the notification module and the sensor
+//! tasks, all on the one executor: a user takes it for one blocking
 //! transfer and puts it back, never across an `await`.
 
 use core::cell::RefCell;
@@ -61,11 +62,13 @@ impl oximesh_module::NotificationOutput for Vibration {
     }
 }
 
-/// The SPA06 into environment telemetry: found once (both addresses),
-/// configured as C++, then read at the module's interval as the ESP32
-/// sensor task does. A missing sensor is looked for again every minute.
-/// The sensor bus for `embedded-hal` drivers: each transaction borrows the
-/// shared bus ([`with_bus`]).
+/// Longer than any transfer here, and than a flash page erase, which stops
+/// the CPU for 85 ms.
+const BUS_TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_millis(200);
+
+/// The shared bus for `embedded-hal` drivers: each transaction borrows it.
+/// A device that holds the lines must not stop the node: after
+/// [`BUS_TIMEOUT`] the bus is switched off until the next boot.
 pub struct SensorBus;
 
 impl embedded_hal::i2c::ErrorType for SensorBus {
@@ -78,9 +81,25 @@ impl embedded_hal::i2c::I2c for SensorBus {
         address: u8,
         operations: &mut [embedded_hal::i2c::Operation<'_>],
     ) -> Result<(), Self::Error> {
-        with_bus(|bus| embedded_hal::i2c::I2c::transaction(bus, address, operations))
-            .unwrap_or(Ok(()))
-            .map_err(|_| embedded_hal::i2c::ErrorKind::Other)
+        use embassy_nrf::twim::Error;
+        use embedded_hal::i2c::ErrorKind;
+        match with_bus(|bus| bus.blocking_transaction_timeout(address, operations, BUS_TIMEOUT)) {
+            Some(Ok(())) => Ok(()),
+            Some(Err(Error::Timeout)) => {
+                // Dropped, not only stopped: the peripheral may still hold
+                // a pointer to this transfer's buffer.
+                drop(critical_section::with(|cs| {
+                    BUS.borrow(cs).borrow_mut().take()
+                }));
+                oximesh_node::faults::report(
+                    oximesh_node::faults::Subsystem::Display,
+                    oximesh_node::faults::Health::Degraded,
+                    format_args!("I2C bus stuck, off until reboot"),
+                );
+                Err(ErrorKind::Bus)
+            }
+            _ => Err(ErrorKind::Other),
+        }
     }
 }
 
@@ -97,7 +116,7 @@ pub async fn environment_task() {
             spa06_loop(sensor).await;
         }
         #[cfg(feature = "sensor-bme280")]
-        if let Some(sensor) = find_bme280() {
+        if let Some(sensor) = oximesh_i2c::bmx280::Bmx280::find(&mut SensorBus) {
             crate::logln!("sensors: BME280/BMP280 started");
             bme280_loop(sensor).await;
         }
@@ -110,75 +129,55 @@ pub async fn environment_task() {
 #[cfg(feature = "sensor-spa06")]
 async fn spa06_loop(sensor: oximesh_i2c::spa06::Spa06) -> ! {
     use embassy_time::{Duration, Timer};
+    use oximesh_node::sensors::{wait_for_next_reading, Reader, OFF_SECS};
     crate::logln!("sensors: SPA06 started");
     // Two conversions at 1 Hz before the first reading: read at once, the
     // results are still 0 (Jenny's X1 sent 136.5 °C and 832 hPa, the
     // coefficients alone, and the next reading was 12 h later).
     Timer::after(Duration::from_secs(2)).await;
     loop {
-        let interval = crate::state::environment_interval_secs();
-        if interval == 0 || !crate::state::environment_measurement_enabled() {
-            Timer::after(Duration::from_secs(30)).await;
-            continue;
-        }
-        match with_bus(|bus| sensor.read(bus)) {
-            Some(Ok(Some((temperature, pressure)))) => {
-                crate::state::update_environment(|metrics| {
-                    metrics
-                        .set_temperature(temperature)
-                        .set_barometric_pressure(pressure);
-                });
-            }
-            Some(Ok(None)) => {
-                // No measurement yet: try again soon, not an interval later.
-                Timer::after(Duration::from_secs(2)).await;
-                continue;
-            }
-            _ => crate::logln!("sensors: SPA06 read failed"),
-        }
-        oximesh_node::sensors::wait_for_next_reading(interval).await;
-    }
-}
-
-#[cfg(feature = "sensor-bme280")]
-type Bme280 = bme280::i2c::BME280<SensorBus>;
-
-/// A BME280/BMP280 at 0x76, else 0x77 (C++ `BME280Sensor`, `BMP280Sensor`).
-#[cfg(feature = "sensor-bme280")]
-fn find_bme280() -> Option<Bme280> {
-    let mut delay = embassy_time::Delay;
-    let mut primary = bme280::i2c::BME280::new_primary(SensorBus);
-    if primary.init(&mut delay).is_ok() {
-        return Some(primary);
-    }
-    let mut secondary = bme280::i2c::BME280::new_secondary(SensorBus);
-    secondary.init(&mut delay).is_ok().then_some(secondary)
-}
-
-/// Reads the BME280/BMP280 on the telemetry interval (humidity only from a
-/// BME280), as the ESP32-S3 sensor task.
-#[cfg(feature = "sensor-bme280")]
-async fn bme280_loop(mut sensor: Bme280) -> ! {
-    use embassy_time::{Duration, Timer};
-    let mut delay = embassy_time::Delay;
-    loop {
-        let interval = crate::state::environment_interval_secs();
-        if interval == 0 || !crate::state::environment_measurement_enabled() {
-            Timer::after(Duration::from_secs(30)).await;
-            continue;
-        }
-        match sensor.measure(&mut delay) {
-            Ok(measurements) => crate::state::update_environment(|metrics| {
-                metrics
-                    .set_temperature(measurements.temperature)
-                    .set_barometric_pressure(measurements.pressure / 100.0);
-                if measurements.humidity > 0.0 {
-                    metrics.set_relative_humidity(measurements.humidity);
+        let mut pause = OFF_SECS;
+        if crate::state::environment_measurement_enabled() {
+            pause = crate::state::environment_interval_secs().max(30);
+            match with_bus(|bus| sensor.read(bus)) {
+                Some(Ok(Some((temperature, pressure)))) => {
+                    oximesh_node::sensors::store_climate(temperature, pressure, None);
                 }
-            }),
-            Err(_) => crate::logln!("sensors: BME280 read failed"),
+                // No measurement yet: try again soon, not an interval later.
+                Some(Ok(None)) => pause = 2,
+                _ => crate::logln!("sensors: SPA06 read failed"),
+            }
         }
-        oximesh_node::sensors::wait_for_next_reading(interval).await;
+        wait_for_next_reading(Reader::Climate, pause).await;
+    }
+}
+
+/// Reads the BME280/BMP280 (C++ `BME280Sensor`, `BMP280Sensor`) on the
+/// telemetry interval, as the ESP32-S3 sensor task.
+#[cfg(feature = "sensor-bme280")]
+async fn bme280_loop(sensor: oximesh_i2c::bmx280::Bmx280) -> ! {
+    use embassy_time::{Duration, Timer};
+    use oximesh_node::sensors::{wait_for_next_reading, Reader, OFF_SECS};
+    loop {
+        if !crate::state::environment_measurement_enabled() {
+            wait_for_next_reading(Reader::Climate, OFF_SECS).await;
+            continue;
+        }
+        let started = sensor.start(&mut SensorBus);
+        Timer::after(Duration::from_millis(oximesh_i2c::bmx280::MEASURE_MS)).await;
+        match started.and_then(|()| sensor.read(&mut SensorBus)) {
+            Ok(Some(reading)) => oximesh_node::sensors::store_climate(
+                reading.temperature,
+                reading.pressure,
+                reading.humidity,
+            ),
+            _ => crate::logln!("sensors: BME280 read failed"),
+        }
+        wait_for_next_reading(
+            Reader::Climate,
+            crate::state::environment_interval_secs().max(30),
+        )
+        .await;
     }
 }
 
@@ -189,6 +188,7 @@ async fn bme280_loop(mut sensor: Bme280) -> ! {
 pub async fn power_task() {
     use embassy_time::{Duration, Timer};
     use oximesh_i2c::ina;
+    use oximesh_node::sensors::{wait_for_next_reading, Reader, OFF_SECS};
     let mut bus = SensorBus;
     loop {
         let found = ina::ADDRESSES
@@ -201,11 +201,10 @@ pub async fn power_task() {
         };
         crate::logln!("sensors: {:?} at 0x{:02X}", kind, address);
         loop {
-            let interval = crate::state::power_interval_secs();
-            if interval == 0 || !crate::state::power_measurement_enabled() {
-                Timer::after(Duration::from_secs(30)).await;
+            let Some(interval) = oximesh_node::sensors::power_monitor_interval() else {
+                wait_for_next_reading(Reader::Power, OFF_SECS).await;
                 continue;
-            }
+            };
             match ina::read(&mut bus, kind, address) {
                 Ok(channels) => {
                     let pairs: heapless::Vec<(f32, f32), 3> = channels
@@ -216,7 +215,7 @@ pub async fn power_task() {
                 }
                 Err(_) => crate::logln!("sensors: power read failed"),
             }
-            oximesh_node::sensors::wait_for_next_reading(interval).await;
+            wait_for_next_reading(Reader::Power, interval).await;
         }
     }
 }

@@ -53,14 +53,30 @@ protocols at once, on one radio:
   (`rnsd`, Sideband, NomadNet).
 - **TIER.** Several spreading factors on one LR2021 radio at once, each
   protocol or protocols on its own tier.
+- **LoRaWAN (OxiWAN).** The node can send its telemetry and position to a
+  LoRaWAN gateway too. See [OxiWAN](docs/esp915.md).
 - **ADS-B.** On LR2021 boards the radio can be switched to 1090 MHz to
   receive aircraft position broadcasts (`/nexus-local SETADSB ON`); whole
   Mode S frames go to the phone over the raw tunnel. The mesh pauses while
   it is on. See the [quick start](docs/quick-start.md#8-ads-b).
 
+The mesh does not have to be LoRa either:
+
+- **FSK and FLRC** (`SETFSK`, `SETFLRC`): faster links between nodes that are
+  near each other. FSK works between SX1262 and LR2021 boards, FLRC is
+  LR2021 only. See [FSK and FLRC](docs/fsk-flrc.md).
+- **The Maxi presets**: 1000 kHz wide LoRa at 863.525 MHz, up to
+  104 kbit/s, LR2021 only. See [Maxi presets](docs/maxi-presets.md).
+- **IP modem**: IP packets between two computers over the radio, on ESP32-S3
+  images built with it. See [IP modem](docs/ip-modem.md).
+
 And around them the **Nexus console** (`/nexus …`): firewall, node lists,
-storage and vault, OTA, TIER, relay statistics and much more, with the same
-replies as C++.
+storage and vault, OTA, TIER, relay statistics, noise scans (`FREQSCAN`,
+`PRESETSCAN`) and much more, with the same replies as C++.
+
+Not every image carries everything: flash is tight on the nRF52840, and some
+modules (Store & Forward, waypoints, canned messages, JenTag) need an ESP32
+with PSRAM. [Feature support](docs/feature-support.md) has the full table.
 
 
 ## Start here
@@ -68,7 +84,7 @@ replies as C++.
 - **[Quick start](docs/quick-start.md)**: pick an image, flash it, and use
   the Nexus console, OxiCore, the MeshCore apps, OxiRNode, ADS-B and the
   Oxi Backup.
-- **[Hardware support](docs/hardware-support.md)**: 19 boards, ESP32-S3 and
+- **[Hardware support](docs/hardware-support.md)**: 21 boards, ESP32-S3 and
   nRF52840, and which ones have run on hardware.
 - **[Feature support](docs/feature-support.md)**: what each image carries,
   the `-oxicore…` image tiers, and the flash left on nRF52.
@@ -120,6 +136,8 @@ One board by hand: `cargo xtask build --board <board> --release --features
   `espflash write-bin --port /dev/ttyUSB0 --baud 921600 0x10000 firmware-app.bin`
 - **ESP32-S3 over Wi-Fi**, both ways between C++ and OxiMesh:
   `meshtastic --host <node IP> --ota-update firmware-app.bin`.
+- **nRF52 over Bluetooth:** `/nexus-local BLEOTA`, then nRF Connect with the
+  `.zip`. New and not tried on hardware yet: keep a USB cable near.
 
 More in the [quick start](docs/quick-start.md#2-back-up-flash-first-boot);
 first installs and bring-up details in
@@ -157,12 +175,15 @@ crates/
   oximesh-meshcore-companion/   the MeshCore companion (app) protocol
   oximesh-rnode/                RNode KISS framing
   oximesh-hybrid/               TIER: the multi-SF table and classifier
+  oximesh-lorawan/              LoRaWAN class A, for the node and oxilns
   oximesh-store/                LittleFS and the C++ files on flash
   oximesh-radio*/               radio traits, SX126x/LR11x0/LR2021 driver
   oximesh-ui*/                  status screens, SSD1306/SH1106
   oximesh-fw-esp32s3/           ESP32-S3 firmware
   oximesh-fw-nrf52/             nRF52840 firmware
 boards/                         board manifests
+tools/oxilns/                   the LoRaWAN server (Linux)
+tools/oxitun/                   the IP modem's client (Linux)
 xtask/                          build, image, flash, proto tasks
 docs/                           plans, architecture, ADRs, bring-up notes
 ```
@@ -196,6 +217,8 @@ docs/                           plans, architecture, ADRs, bring-up notes
 - [`docs/oxicore-repeater-admin.md`](docs/oxicore-repeater-admin.md): logging
   in to an OxiMesh node from the MeshCore app, as to a MeshCore repeater
   (optional feature).
+- [`docs/esp915.md`](docs/esp915.md) and [`docs/oxilns.md`](docs/oxilns.md):
+  LoRaWAN at 915 MHz in Spain, and the server for it.
 - [`docs/architecture/storage-migration.md`](docs/architecture/storage-migration.md):
   how existing nodes keep their config, keys and NodeDB.
 - [`docs/oracle.md`](docs/oracle.md): the pinned C++ reference.

@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 #![no_std]
 
+pub mod bmx280;
 pub mod drv2605;
 pub mod ina;
 pub mod scan;

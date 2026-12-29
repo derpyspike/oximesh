@@ -4,8 +4,8 @@
 //!
 //! C++ `Router::sendLocal` never transmits these. It hands them to its own
 //! modules, and any reply (addressed back to us) goes to the phone. We do the
-//! same for the requests a phone sends to its own node: device telemetry,
-//! LocalStats, position and NodeInfo. When nothing replies and the packet wants an ACK,
+//! same for the requests a phone sends to its own node: telemetry, position
+//! and NodeInfo. When nothing replies and the packet wants an ACK,
 //! the phone gets a Routing ACK, as C++ `ReliableRouter::sniffReceived` does.
 
 use oximesh_mesh::payload::{
@@ -61,18 +61,33 @@ fn reply_for(request: &Data) -> Option<Data> {
     let mut reply = Data::default();
     match request.portnum {
         PortNum::TelemetryApp => {
-            let telemetry = match decode_telemetry(request).ok()?.variant {
-                Some(Telemetry_::Variant::DeviceMetrics(_)) => device_telemetry(),
-                Some(Telemetry_::Variant::LocalStats(_)) => local_stats(),
-                _ => return None,
-            };
-            encode_telemetry(&telemetry, &mut reply).ok()?;
+            let asked = decode_telemetry(request).ok()?.variant?;
+            encode_telemetry(&telemetry_reply(&asked)?, &mut reply).ok()?;
         }
         PortNum::PositionApp => encode_position(&state::last_position()?, &mut reply).ok()?,
         PortNum::NodeinfoApp => encode_user(&state::our_user(), &mut reply).ok()?,
         _ => return None,
     }
     Some(reply)
+}
+
+/// The answer to a telemetry request, from the phone or from the mesh: each
+/// C++ telemetry module answers its own kind. `None` without a reading.
+pub fn telemetry_reply(asked: &Telemetry_::Variant) -> Option<Telemetry> {
+    let reading = match asked {
+        Telemetry_::Variant::DeviceMetrics(_) => return Some(device_telemetry()),
+        Telemetry_::Variant::LocalStats(_) => return Some(local_stats()),
+        Telemetry_::Variant::EnvironmentMetrics(_) => {
+            Telemetry_::Variant::EnvironmentMetrics(state::environment()?)
+        }
+        Telemetry_::Variant::PowerMetrics(_) => {
+            Telemetry_::Variant::PowerMetrics(state::power_metrics()?)
+        }
+    };
+    Some(Telemetry {
+        r#time: state::epoch_now().unwrap_or(0),
+        r#variant: Some(reading),
+    })
 }
 
 /// Our current device metrics, as broadcast by the telemetry task.
@@ -214,9 +229,36 @@ mod tests {
     }
 
     #[test]
+    fn sensor_requests_get_the_reading() {
+        use oximesh_proto::meshtastic::{EnvironmentMetrics, PowerMetrics};
+        let ask = |variant| reply_for(&telemetry_request(variant));
+        let environment = || Telemetry_::Variant::EnvironmentMetrics(Default::default());
+        let power = || Telemetry_::Variant::PowerMetrics(Default::default());
+        state::set_environment(None);
+        state::set_power_metrics(None);
+        assert!(ask(environment()).is_none());
+        assert!(ask(power()).is_none());
+
+        let mut air = EnvironmentMetrics::default();
+        air.set_temperature(21.5);
+        let mut volts = PowerMetrics::default();
+        volts.set_ch1_voltage(4.1);
+        state::set_environment(Some(air.clone()));
+        state::set_power_metrics(Some(volts));
+        let variant = |reply: Option<Data>| decode_telemetry(&reply.unwrap()).unwrap().variant;
+        let air = Telemetry_::Variant::EnvironmentMetrics(air);
+        assert_eq!(variant(ask(environment())), Some(air));
+        let volts = Telemetry_::Variant::PowerMetrics(volts);
+        assert_eq!(variant(ask(power())), Some(volts));
+        state::set_environment(None);
+        state::set_power_metrics(None);
+    }
+
+    #[test]
     fn other_telemetry_requests_get_no_reply() {
-        let request =
-            telemetry_request(Telemetry_::Variant::EnvironmentMetrics(Default::default()));
+        // Kinds we do not know decode as none.
+        let mut request = Data::default();
+        encode_telemetry(&Telemetry::default(), &mut request).unwrap();
         assert!(reply_for(&request).is_none());
     }
 

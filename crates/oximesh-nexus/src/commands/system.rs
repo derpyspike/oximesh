@@ -569,7 +569,7 @@ mod tests {
     ) -> String<1024> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         let mut text = String::new();
         text.push_str(response.reply()).unwrap();
         text
@@ -586,7 +586,7 @@ mod tests {
     fn run_result(line: &str, context: &mut TestContext) -> (bool, String<1024>) {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let ok = (CPU.run)(&invocation, context, &mut response).is_ok();
+        let ok = CPU.answer(&invocation, context, &mut response).is_ok();
         let mut text = String::new();
         text.push_str(response.reply()).unwrap();
         (ok, text)
@@ -793,7 +793,7 @@ mod tests {
     ) -> String<1024> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         let mut text = String::new();
         text.push_str(response.reply()).unwrap();
         text

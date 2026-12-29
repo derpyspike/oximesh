@@ -8,7 +8,7 @@ use core::fmt::Write as _;
 
 use oximesh_store::nexus_vault::{fields, Field};
 
-use crate::args::{atoi, skip_token};
+use crate::args::{int, skip_token};
 use crate::command::Origin;
 use crate::commands::automation::run_nested;
 use crate::commands::channels::find_channel_by_name_or_index;
@@ -69,11 +69,6 @@ command!(
 
 const BROADCAST: u32 = 0xFFFF_FFFF;
 
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
 fn starts(text: &str, prefix: &str) -> bool {
     text.get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
@@ -102,11 +97,11 @@ fn redirect(
         None
     };
     let Some((to, channel, command)) = target else {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     };
     let command = command.trim_start_matches(' ');
     if command.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     // The nested command sees the target as its requester (C++ mock).
     let requester = if to == BROADCAST {
@@ -152,7 +147,7 @@ fn alert_switch(
     let token_end = crate::response::floor_char_boundary(p, token_end);
     let (value, rest) = p.split_at(token_end);
     let rest = rest.trim_start_matches(' ');
-    let mode = (!rest.is_empty()).then(|| atoi(rest));
+    let mode = (!rest.is_empty()).then(|| int(rest));
     if mode.is_some_and(|mode| !(0..=2).contains(&mode)) {
         return None;
     }
@@ -229,7 +224,7 @@ fn bell(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     if context.notification_available() {
         context.ring_bell();
@@ -247,7 +242,7 @@ fn play(
 ) -> Result<(), CommandError> {
     // C++ matches "PLAY " only: a bare PLAY is unknown.
     if !invocation.line.contains(' ') {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     if context.notification_available() {
         context.play_rtttl(invocation.args.trim_start_matches(' '), false);
@@ -267,7 +262,7 @@ fn starwars(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     if context.notification_available() {
         context.play_rtttl(STAR_WARS, true);
@@ -319,11 +314,11 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus R CH 7 UPTIME").0,
-            "OM: Unknown command 'R CH 7 UPTIME'"
+            "OM: Usage: R CH <ch>|DM <node> <command>"
         );
         assert_eq!(
             run(&mut context, "/nexus R DM Uxie").0,
-            "OM: Unknown command 'R DM Uxie'"
+            "OM: Usage: R CH <ch>|DM <node> <command>"
         );
         assert_eq!(run(&mut context, "/nexus R UPTIME").1, None);
         // Nested: the innermost target gets the reply, as C++ (M-15).
@@ -385,7 +380,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus PLAY").0,
-            "OM: Unknown command 'PLAY'"
+            "OM: Usage: PLAY <rtttl>"
         );
         assert_eq!(
             run(&mut context, "/nexus STARWARS").0,

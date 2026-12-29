@@ -230,16 +230,18 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
 - OxiMesh only: `TIER PWR <MAIN|1-3|SF5-12> <-9..31|OFF>` gives a tier its own
   transmit power, within the region's limit; `OFF` (the default) is the LoRa
   config's. It uses the power bytes C++ already has in `multi_sf`.
-- OxiMesh only (2026-12-23): relays can cross between two tiers, for example
-  indoor nodes on a fast SF and the large mesh on a slow one. Set per protocol:
+- OxiMesh only (2026-12-23, KEEP 2026-12-27): relays can cross between two
+  tiers, for example indoor nodes on a fast SF and the large mesh on a slow
+  one, or stay on their own. Set per protocol:
 
   | Command | Heard on A | Heard on B |
   |---|---|---|
   | (none) | relayed on the TX tier | relayed on the TX tier |
   | `TIER SPLIT <MT\|MC> <A> <B>` | relayed on B only | relayed on A only |
   | `TIER BRIDGE <MT\|MC> <A> <B>` | relayed on A and B | relayed on A and B |
+  | `TIER KEEP <MT\|MC> <A> <B>` | relayed on A only | relayed on B only |
 
-  `TIER SPLIT <MT|MC> OFF` ends either one. Both tiers must carry the protocol.
+  `TIER SPLIT <MT|MC> OFF` ends any of them. Both tiers must carry the protocol.
   - The role still decides: a CLIENT_MUTE node relays nothing. Each packet is
     relayed once (BRIDGE: once per SF); a copy heard on the other SF is a
     duplicate, so two such nodes do not loop.
@@ -256,6 +258,9 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
     Meshtastic broadcast is retried and may show as not delivered, and the node
     no longer extends the mesh on either SF. BRIDGE does both, for more air
     time.
+  - With KEEP the node carries no packet from one SF to the other. A packet
+    heard on both is relayed once, on the SF it was heard on first. Our own
+    packets still go out on `TX` / `MCTX`.
   - MeshCore packets with a fixed path are treated the same: use BRIDGE when
     the next hop may be on either SF.
 - `TIER MADTEST1` to `4` are test presets, `MADRID` with relays crossing:
@@ -273,7 +278,7 @@ per-channel Meshtastic TX overrides. It is an LR2021 feature: C++ compiles
   is not used here: at SF5 an LR2021 listening on it heard 0 of 8 frames
   another LR2021 sent on 0x12 (2026-12-23).
 - Splits are the vault field `tier_split` (v78, 16 bytes at offset 2723):
-  Meshtastic mode (0 off, 1 SPLIT, 2 BRIDGE), Meshtastic SFs (the lower in the
+  Meshtastic mode (0 off, 1 SPLIT, 2 BRIDGE, 3 KEEP), Meshtastic SFs (the lower in the
   low 4 bits, the higher in the high 4), then the same two for MeshCore; 12
   bytes spare, zero. The vault is saved as v78 only while a split is set, else
   as v77. **Firmware that knows only v77 ignores a v78 vault completely**: end
@@ -431,7 +436,7 @@ address = 0x40
 8. RNode/Reticulum persona and KISS/NUS transports (KISS over TCP 7633 behind
    `persona-rnode`, unverified on hardware; NUS not started).
 9. LR2021 multi-SF/TRIPLESHARED scheduler capability.
-10. Meshtastic parity completion (routing, replies and MQTT done; HopScaling,
-    TrafficManagement and a few optional modules left).
+10. Meshtastic parity completion (routing, replies, MQTT, HopScaling
+    and TrafficManagement done; a few optional modules left).
 
 Each step must keep Meshtastic green and must not add a second radio owner.

@@ -19,6 +19,10 @@ const NOISE_INTERVAL_MS: u32 = 5_000;
 /// C++ `CHIP_STATE_SAMPLE_INTERVAL_MS`.
 const CHIP_INTERVAL_MS: u32 = 1_000;
 
+/// Samples in a row that find an armed receiver in standby before it counts
+/// as deaf.
+const DEAF_SAMPLES: u8 = 10;
+
 /// `LCS` buckets, in the C++ order: TX, RX, STBY, FS, SLP, BUSY, ERR, UNK.
 pub const CHIP_STATES: usize = 8;
 const TX: usize = 0;
@@ -35,6 +39,9 @@ struct Stats {
     last_noise_ms: Option<u32>,
     chip: [u32; CHIP_STATES],
     last_chip_ms: Option<u32>,
+    /// Samples in a row, up to [`DEAF_SAMPLES`], with the armed receiver in
+    /// standby.
+    standby_run: u8,
 }
 
 static STATS: Mutex<RefCell<Stats>> = Mutex::new(RefCell::new(Stats {
@@ -44,6 +51,7 @@ static STATS: Mutex<RefCell<Stats>> = Mutex::new(RefCell::new(Stats {
     last_noise_ms: None,
     chip: [0; CHIP_STATES],
     last_chip_ms: None,
+    standby_run: 0,
 }));
 
 fn with<R>(f: impl FnOnce(&mut Stats) -> R) -> R {
@@ -83,6 +91,17 @@ where
             stats.chip[state] = stats.chip[state].saturating_add(1);
             stats.last_chip_ms = Some(now_ms);
         });
+        if radio.receiving() {
+            match note_armed(state) {
+                Some(true) => crate::faults::report(
+                    crate::faults::Subsystem::Radio,
+                    crate::faults::Health::Failed,
+                    format_args!("stays in standby, hears nothing"),
+                ),
+                Some(false) => crate::faults::clear(crate::faults::Subsystem::Radio),
+                None => {}
+            }
+        }
     }
     // Away on a PRESETSCAN every reading is the scan's.
     let scanning = crate::preset_scan::listening();
@@ -105,6 +124,32 @@ where
             }
         });
     }
+}
+
+/// Counts one sample of the armed receiver. `Some(true)` when it turns out
+/// deaf, `Some(false)` when it receives again after that.
+fn note_armed(state: usize) -> Option<bool> {
+    with(|stats| {
+        let was_deaf = stats.standby_run == DEAF_SAMPLES;
+        match state {
+            STANDBY if !was_deaf => {
+                stats.standby_run += 1;
+                (stats.standby_run == DEAF_SAMPLES).then_some(true)
+            }
+            RX => {
+                stats.standby_run = 0;
+                was_deaf.then_some(false)
+            }
+            _ => None,
+        }
+    })
+}
+
+/// The driver armed the receiver, but the chip stays in standby (a clock
+/// that does not start). Only seeing it receive ends this. The LR2021 does
+/// not tell its state.
+pub fn deaf() -> bool {
+    with(|stats| stats.standby_run == DEAF_SAMPLES)
 }
 
 /// A transmit from `start_ms` to `end_ms`: the 1 s samples C++ would have
@@ -162,6 +207,26 @@ mod tests {
         // A short burst between samples counts nothing.
         transmitted(12_100, 12_400);
         assert_eq!(chip_counts()[TX], 2);
+    }
+
+    #[test]
+    fn a_receiver_that_stays_in_standby_is_deaf() {
+        for _ in 1..DEAF_SAMPLES {
+            assert_eq!(note_armed(STANDBY), None);
+        }
+        // One look at it receiving starts the count anew.
+        assert_eq!(note_armed(RX), None);
+        for _ in 1..DEAF_SAMPLES {
+            assert_eq!(note_armed(STANDBY), None);
+        }
+        assert!(!deaf());
+        assert_eq!(note_armed(STANDBY), Some(true));
+        // Said once, and an unknown state changes nothing.
+        assert_eq!(note_armed(STANDBY), None);
+        assert_eq!(note_armed(UNKNOWN), None);
+        assert!(deaf());
+        assert_eq!(note_armed(RX), Some(false));
+        assert!(!deaf());
     }
 
     #[test]

@@ -109,19 +109,19 @@ on nRF the conversion is one-way.
 |---|---|---|
 | Routing: C++ relay rules per role, relay cancelling, ROUTER_LATE window, CLIENT_BASE favourites, hop-limit keep, packet history, next hops from ACKs, retries with flood fallback, intermediate retries, ACK rules, NodeDB caps and C++ eviction | done | 2026-11-28, `oximesh_mesh::relay` + `radio_task`; HW with Phantump: CLIENT_MUTE silent, CLIENT cancels, ROUTER_LATE relays, DMs ACKed both ways. Not yet seen on air: a ROUTER_LATE late-window move and a better-copy replacement (unit-tested). |
 | Routing: multi-hop next-hop route tested end to end | S | Needs a 3-node setup. |
-| HopScaling, Zero-Hop auto masks, TrafficManagement | M | Zero-Hop is complete (manual and auto masks, 2026-11-28); HopScaling and TrafficManagement are not built. |
+| HopScaling, Zero-Hop auto masks, TrafficManagement | M | Zero-Hop is complete (manual and auto masks, 2026-11-28); HopScaling is always built (2026-11-28), TrafficManagement on ESP32 with PSRAM and in most nRF images (2026-12-26). |
 | Encrypted packet forwarding to the phone (`radio_task.rs:1736` "not implemented yet") | M | Also needed by Nexus FEATURES `FORWARD_OPAQUE_TO_PHONE`. |
 | Traceroute: append our hop when relaying PKI traceroutes; test a C++-started traceroute | S | |
 | Meshtastic remote admin: verify against a node that trusts our key; lockdown; admin-key rotation | M | Code exists with host tests only. |
 | Telemetry: environment and power on nRF; check BME280/INA219 values on V3 | M | Device telemetry broadcast is HW. Remote requests (device, LocalStats, environment, power) are answered since 2026-11-28, with the C++ multi-hop broadcast gate. |
 | Position: ESP32 GPS (V4, XIAO); smart-position movement thresholds | M | nRF GPS is HW. |
 | NeighborInfo: receive side, graph, phone exposure | M | TX is done. |
-| Text: DM echo, history persistence (upstream MessageStore) | M | |
-| KeyVerification: the full interactive flow | M | Only the NodeDB flag today. |
-| StoreForward, Waypoint, CannedMessage (input/UI), Serial module, DetectionSensor, RemoteHardware | M each | Decide per module later: implement or no-op (see below). |
-| MQTT (with Nexus override modes 0/1/2) | done | 2026-11-28: C++ `MQTT.cpp` behaviour (this fork has no JSON), direct client over ESP32 Wi-Fi and the phone client proxy on every board, map reports, plus the OxiMesh RAW gateway. HW: proxy end to end; direct connects to Pixie. Open: confirm direct uplink on Pixie, TLS, traceroute re-encrypt before uplink. The HTTP web server is out (no-op). |
+| Text: DM echo, history persistence (upstream MessageStore) | M | History: **done** on `feat/esp-modules` (2026-12-24), ESP32 with PSRAM only; received texts only. |
+| KeyVerification: the full interactive flow | M | **done** on `feat/esp-modules` (2026-12-24), ESP32 with PSRAM only. |
+| StoreForward, Waypoint, CannedMessage (input/UI), Serial module, DetectionSensor, RemoteHardware | M each | **done** on `feat/esp-modules` (2026-12-24), ESP32 with PSRAM only; see `esp-modules-todo.md`. |
+| MQTT (with Nexus override modes 0/1/2) | done | 2026-11-28: C++ `MQTT.cpp` behaviour (this fork has no JSON), direct client over ESP32 Wi-Fi and the phone client proxy on every board, map reports, plus the OxiMesh RAW gateway. HW: proxy end to end; direct connects to Pixie. The traceroute with our hop is behind `mqtt-traceroute-hop` (ESP32). Open: confirm direct uplink on Pixie; TLS stays refused. The HTTP web server is out (no-op). |
 | Sleep/power management on nRF; VOLT hibernate/wake | M | The screen timeout is on both platforms; VOLT belongs with Phase 3 automation. |
-| RX_ALL noise airtime (background RSSI, CAD busy time) | M | |
+| RX_ALL noise airtime (background RSSI, CAD busy time) | done | C++ counts only damaged and cut-off frames there, and damaged ones are counted here too (checked 2026-12-24). |
 
 ### Explicit no-ops
 
@@ -199,7 +199,7 @@ deferred.
 |---|---|---|
 | Heltec V4: PA front end, TFT, GPS | L | Builds today, never flashed. |
 | Seeed XIAO S3, nRF52 ProMicro DIY | M each | Build only. |
-| OTA: nRF UF2 drag-drop and DFU on hardware; BLE DFU from the app | M | ESP32 Wi-Fi OTA is done both ways with the stock CLI, and A/B mode exists (2026-11-28). |
+| OTA: nRF UF2 drag-drop and DFU on hardware; BLE DFU from the app | M | `BLEOTA` reboots into the bootloader's Bluetooth mode (2026-12-24, not on hardware yet); the C++ DFU service that nRF Connect starts itself is not ported. ESP32 Wi-Fi OTA is done both ways with the stock CLI, and A/B mode exists (2026-11-28). |
 | S140: store bond sys attrs (CCCD, Service Changed) like Bluefruit; exercise long writes | M | Today's workaround: BLE address tied to `GATT_LAYOUT_VERSION`. |
 | **Seeed Mesh-Tracker-X1** (C++ env `seeed_mesh_tracker_X1`, `-hybrid` adds OxiCore + RNode): nRF52840 + S140 like the Wio, LR2021 (TCXO 1.6 V on DIO3, BUSY on DIO2, `rfswitch.h`), QSPI external flash, Airoha GNSS, DRV2605 haptic, no screen | L | **In scope** as the LR2021/TIER board. Reuses the Wio's S140 and storage work. |
 | More Nexus targets (Station G2/G3, T1000-E, RAK3401 1W, WisMeshTag, XIAO nRF52840 kit, Vision Master E290) | per board | Out of scope for now (decided 2026-11-27). |

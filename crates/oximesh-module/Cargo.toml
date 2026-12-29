@@ -10,6 +10,10 @@ authors.workspace = true
 publish.workspace = true
 description = "Protocol-neutral module ingress and send contract"
 
+[features]
+# A new waypoint rings like a message.
+waypoint = []
+
 [dependencies]
 critical-section.workspace = true
 heapless.workspace = true

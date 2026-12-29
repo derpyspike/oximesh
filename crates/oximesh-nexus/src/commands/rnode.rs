@@ -146,7 +146,7 @@ fn run(
         );
         write!(out, "OM JRNODE: BLE NUS OFF")?;
     } else if let Some(value) = tier_value(sub) {
-        let sf = crate::args::atoi(value);
+        let sf = crate::args::int(value);
         if (5..=12).contains(&sf) {
             store(
                 context,
@@ -157,7 +157,7 @@ fn run(
             );
             write!(out, "OM JRNODE: Reticulum tier SF set to {sf}")?;
         } else {
-            write!(out, "OM JRNODE: Invalid SF {sf} (must be 5..12)")?;
+            write!(out, "OM JRNODE: Invalid SF '{value}' (must be 5..12)")?;
         }
     } else {
         write!(out, "{USAGE}")?;
@@ -236,7 +236,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, "/nexus-local JRNODE SF 13"),
-            "OM JRNODE: Invalid SF 13 (must be 5..12)"
+            "OM JRNODE: Invalid SF '13' (must be 5..12)"
         );
         assert_eq!(
             &context

@@ -173,7 +173,7 @@ mod tests {
     fn run(line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (G3.run)(&invocation, context, &mut response);
+        let _ = G3.answer(&invocation, context, &mut response);
         response
     }
 

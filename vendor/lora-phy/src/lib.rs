@@ -59,6 +59,8 @@ where
     sync_word: u16,
     cold_start: bool,
     calibrate_image: bool,
+    /// The frame arriving now has shown its header.
+    header_seen: bool,
 }
 
 impl<RK, DLY> LoRa<RK, DLY>
@@ -81,6 +83,7 @@ where
             sync_word,
             cold_start: true,
             calibrate_image: true,
+            header_seen: false,
         };
         lora.init().await?;
 
@@ -168,15 +171,21 @@ where
 
     /// Initialize the radio for LoRa physical layer communications
     pub async fn init(&mut self) -> Result<(), RadioError> {
-        self.cold_start = true;
-        self.radio_kind.reset(&mut self.delay).await?;
-        // A hardware reset leaves the chip in standby whatever mode it was
-        // in (a re-init of a wedged chip arrives here mid-operation).
-        self.radio_mode = RadioMode::Standby;
-        self.radio_kind.ensure_ready(self.radio_mode).await?;
-        self.radio_kind.set_standby().await?;
-        self.radio_mode = RadioMode::Standby;
-        self.do_cold_start().await
+        loop {
+            self.cold_start = true;
+            self.radio_kind.reset(&mut self.delay).await?;
+            // A hardware reset leaves the chip in standby whatever mode it was
+            // in (a re-init of a wedged chip arrives here mid-operation).
+            self.radio_mode = RadioMode::Standby;
+            self.radio_kind.ensure_ready(self.radio_mode).await?;
+            self.radio_kind.set_standby().await?;
+            self.radio_mode = RadioMode::Standby;
+            // At most once: an SX126x module without the TCXO.
+            match self.do_cold_start().await {
+                Err(RadioError::ResetNeeded) => {}
+                result => return result,
+            }
+        }
     }
 
     async fn do_cold_start(&mut self) -> Result<(), RadioError> {
@@ -225,6 +234,22 @@ where
     /// Whether the chip has FLRC.
     pub fn supports_flrc(&self) -> bool {
         self.radio_kind.supports_flrc()
+    }
+
+    /// Switch the chip to GFSK or back to LoRa, in standby. `Ok(false)`: the
+    /// driver has no GFSK. See [`RadioKind::set_gfsk`].
+    pub async fn set_gfsk(&mut self, params: Option<GfskParams>) -> Result<bool, RadioError> {
+        self.radio_kind.ensure_ready(self.radio_mode).await?;
+        if self.radio_mode != RadioMode::Standby {
+            self.radio_kind.set_standby().await?;
+            self.radio_mode = RadioMode::Standby;
+        }
+        self.radio_kind.set_gfsk(params).await
+    }
+
+    /// Whether the chip has GFSK.
+    pub fn supports_gfsk(&self) -> bool {
+        self.radio_kind.supports_gfsk()
     }
 
     /// LR20xx convolutional coding on every LoRa packet sent, from the next
@@ -311,7 +336,9 @@ where
             loop {
                 self.wait_for_irq().await?;
                 match self.radio_kind.process_irq_event(self.radio_mode, true).await {
-                    Ok(Some(IrqState::Done | IrqState::PreambleReceived | IrqState::CadDetected)) => {
+                    Ok(Some(
+                        IrqState::Done | IrqState::PreambleReceived | IrqState::HeaderReceived | IrqState::CadDetected,
+                    )) => {
                         self.radio_mode = RadioMode::Standby;
                         return Ok(());
                     }
@@ -390,7 +417,7 @@ where
             loop {
                 match self.radio_kind.process_irq_event(self.radio_mode, true).await {
                     Ok(Some(actual_state)) => match actual_state {
-                        IrqState::PreambleReceived | IrqState::CadDetected => (),
+                        IrqState::PreambleReceived | IrqState::HeaderReceived | IrqState::CadDetected => (),
                         IrqState::Done => {
                             let received_len = self.radio_kind.get_rx_payload(packet_params, receiving_buffer).await?;
                             let rx_pkt_status = self.radio_kind.get_rx_packet_status().await?;
@@ -547,7 +574,7 @@ where
                     // A wake-up without CadDone (a stale interrupt left over from
                     // an earlier operation, for instance) is not a result: keep
                     // waiting for the chip, as tx() and complete_rx() do.
-                    Ok(None | Some(IrqState::PreambleReceived)) => continue,
+                    Ok(None | Some(IrqState::PreambleReceived | IrqState::HeaderReceived)) => continue,
                     Err(err) => {
                         self.radio_kind.ensure_ready(self.radio_mode).await?;
                         self.radio_kind.set_standby().await?;
@@ -598,7 +625,7 @@ where
                     self.radio_mode = RadioMode::Standby;
                     return Ok(false);
                 }
-                Ok(None | Some(IrqState::PreambleReceived)) => continue,
+                Ok(None | Some(IrqState::PreambleReceived | IrqState::HeaderReceived)) => continue,
                 Err(err) => {
                     self.radio_kind.ensure_ready(self.radio_mode).await?;
                     self.radio_kind.set_standby().await?;
@@ -632,8 +659,15 @@ where
         mdltn_params: &ModulationParams,
         rx_pkt_params: &PacketParams,
     ) -> Result<(), RadioError> {
+        self.header_seen = false;
         self.prepare_for_rx(listen_mode, mdltn_params, rx_pkt_params).await?;
         self.start_rx().await
+    }
+
+    /// After [`LoRa::service_rx`]: a frame is arriving whose LoRa header was
+    /// read, so it ends in a frame or an error.
+    pub fn header_seen(&self) -> bool {
+        self.header_seen
     }
 
     /// Handle one interrupt of a receive: `Ok(Some(..))` a frame was read,
@@ -647,7 +681,14 @@ where
         let RadioMode::Receive(_) = self.radio_mode else {
             return Err(RadioError::InvalidRadioMode);
         };
-        match self.radio_kind.process_irq_event(self.radio_mode, true).await {
+        let event = self.radio_kind.process_irq_event(self.radio_mode, true).await;
+        self.header_seen = match event {
+            Ok(Some(IrqState::HeaderReceived)) => true,
+            Ok(Some(IrqState::Done)) | Err(_) => false,
+            // A late preamble flag says nothing about the frame.
+            Ok(_) => self.header_seen,
+        };
+        match event {
             Ok(Some(IrqState::Done)) => {
                 let received_len = self.radio_kind.get_rx_payload(packet_params, receiving_buffer).await?;
                 let rx_pkt_status = self.radio_kind.get_rx_packet_status().await?;
@@ -704,7 +745,9 @@ where
             return Err(RadioError::InvalidRadioMode);
         }
         match self.radio_kind.process_irq_event(self.radio_mode, true).await {
-            Ok(Some(IrqState::Done | IrqState::PreambleReceived | IrqState::CadDetected)) => {
+            Ok(Some(
+                IrqState::Done | IrqState::PreambleReceived | IrqState::HeaderReceived | IrqState::CadDetected,
+            )) => {
                 self.radio_mode = RadioMode::Standby;
                 Ok(true)
             }

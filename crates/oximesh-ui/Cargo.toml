@@ -10,6 +10,12 @@ authors.workspace = true
 publish.workspace = true
 description = "Status-screen model and display abstraction"
 
+[features]
+# The waypoints tab.
+waypoints = []
+# The page that sends canned messages.
+canned = []
+
 [dependencies]
 heapless.workspace = true
 

@@ -349,6 +349,14 @@ fn modulation_params() {
             2_450_000_000,
             [0xB6, 0x11],
         ),
+        // SETLORA 2482 200 7 8, which had no bandwidth code (Cherubi, 2026-12-28)
+        (
+            SpreadingFactor::_7,
+            Bandwidth::_203KHz,
+            CodingRate::_4_8,
+            2_482_000_000,
+            [0x7D, 0x40],
+        ),
         // The 2.4 GHz presets MADRID24, SF24 and LF24
         (
             SpreadingFactor::_9,
@@ -370,6 +378,14 @@ fn modulation_params() {
             CodingRate::_4_5,
             2_482_000_000,
             [0xBF, 0x11],
+        ),
+        // MAXISLOW: no LDRO below 1 GHz (2 ms symbols)
+        (
+            SpreadingFactor::_11,
+            Bandwidth::_1000KHz,
+            CodingRate::_4_5,
+            865_000_000,
+            [0xB7, 0x10],
         ),
     ];
     for (sf, bw, cr, hz, expected) in cases {
@@ -617,6 +633,7 @@ fn irq_masks() {
 #[derive(Debug, PartialEq)]
 enum St {
     PreambleReceived,
+    HeaderReceived,
     Done,
     CadDetected,
 }
@@ -625,6 +642,7 @@ fn st(result: Result<Option<IrqState>, RadioError>) -> Result<Option<St>, RadioE
     result.map(|state| {
         state.map(|s| match s {
             IrqState::PreambleReceived => St::PreambleReceived,
+            IrqState::HeaderReceived => St::HeaderReceived,
             IrqState::Done => St::Done,
             IrqState::CadDetected => St::CadDetected,
         })
@@ -654,6 +672,10 @@ fn irq_interpretation() {
     assert_eq!(irq_result(rx, irq::LORA_HDR_CRC_ERROR).0, Err(RadioError::HeaderError));
     assert_eq!(irq_result(rx, irq::TIMEOUT).0, Err(RadioError::ReceiveTimeout));
     assert_eq!(irq_result(rx, irq::PREAMBLE_DETECTED).0, Ok(Some(St::PreambleReceived)));
+    assert_eq!(
+        irq_result(rx, irq::PREAMBLE_DETECTED | irq::LORA_HEADER_VALID).0,
+        Ok(Some(St::HeaderReceived))
+    );
     assert_eq!(irq_result(rx, 0).0, Ok(None));
 
     let tx = RadioMode::Transmit;
@@ -1581,4 +1603,99 @@ fn a_long_frame_is_read_out_of_the_rx_fifo_as_it_arrives() {
     let mut r = radio(Config::default());
     run(r.drain_rx(&mut buf)).unwrap();
     assert!(r.spi.ops.is_empty());
+}
+
+#[cfg(feature = "gfsk")]
+#[test]
+fn gfsk_switch_programs_the_modem_then_leaves_lora_alone() {
+    let mut r = radio(Config::default());
+    run(r.set_lora_sync_word(0x24B4)).unwrap();
+    run(r.set_channel(869_525_000)).unwrap();
+    let gfsk = GfskParams {
+        bitrate_bps: 50_000,
+        deviation_hz: 25_000,
+        rx_bandwidth_hz: 117_300,
+        preamble_bits: 32,
+        sync_word: 0x2D4B_D493,
+    };
+
+    // settings the chip can't take change nothing
+    r.spi.ops.clear();
+    let bad = GfskParams {
+        bitrate_bps: 2_000_001,
+        ..gfsk
+    };
+    assert_eq!(run(r.set_gfsk(Some(bad))), Err(RadioError::InvalidConfiguration));
+    assert!(r.spi.ops.is_empty());
+
+    assert_eq!(run(r.set_gfsk(Some(gfsk))), Ok(true));
+    let mut expected = vec![w(&[0x02, 0x07, 0x02])];
+    expected.extend(dcdc_writes(DCDC_RESET, Some(869_525_000)));
+    // 50000 bit/s, no shaping, 119 kHz filter, 25000 Hz
+    expected.push(w(&[0x02, 0x40, 0x00, 0x00, 0xC3, 0x50, 0x00, 83, 0x00, 0x61, 0xA8]));
+    expected.extend(dcdc(Some(869_525_000)));
+    expected.extend([
+        w(&[0x02, 0x41, 0x00, 0x20, 0x10, 0x01, 0x00, 0xFF, 0xA0]),
+        w(&[0x02, 0x43, 0x00, 0x00, 0x10, 0x21, 0x00, 0x00, 0x1D, 0x0F]),
+        w(&[0x02, 0x44, 0x00, 0x00, 0x00, 0x00, 0x2D, 0x4B, 0xD4, 0x93, 0xA0]),
+    ]);
+    assert_eq!(r.spi.ops, expected);
+
+    // LoRa parameters now only set the TX length
+    let m = mod_params(
+        &r,
+        SpreadingFactor::_7,
+        Bandwidth::_125KHz,
+        CodingRate::_4_5,
+        869_525_000,
+    );
+    let p = r.create_packet_params(16, false, 42, true, false, &m).unwrap();
+    r.spi.ops.clear();
+    run(r.set_modulation_params(&m)).unwrap();
+    run(r.set_packet_params(&p)).unwrap();
+    assert_eq!(r.spi.ops, [w(&[0x02, 0x41, 0x00, 0x20, 0x10, 0x01, 0x00, 0x2A, 0xA0])]);
+
+    // whole frames only wake the host; no LoRa commands meanwhile
+    r.spi.ops.clear();
+    run(r.set_irq_params(Some(RadioMode::Receive(RxMode::Continuous)))).unwrap();
+    assert_eq!(r.spi.ops, [w(&[0x01, 0x15, 0x05, 0x00, 0x64, 0x00, 0x00])]);
+    assert_eq!(run(r.set_lora_sync_word(0x1424)), Err(RadioError::InvalidRadioMode));
+    assert_eq!(run(r.do_cad(&m)), Err(RadioError::InvalidRadioMode));
+
+    // the packet status is GFSK's: the average RSSI only
+    r.spi.ops.clear();
+    r.spi.respond(&[0x04, 0x00, 0x00, 0x0A, 0x50, 0x50, 0x04, 0x00]);
+    let status = run(r.get_rx_packet_status()).unwrap();
+    assert_eq!(r.spi.ops[0], w(&[0x02, 0x47]));
+    assert_eq!(status.rssi.quarter_dbm(), -322);
+
+    // back to LoRa: packet type, then the main sync word again
+    r.spi.ops.clear();
+    assert_eq!(run(r.set_gfsk(None)), Ok(true));
+    assert_eq!(r.spi.ops[0], w(&[0x02, 0x07, 0x00]));
+    assert_eq!(r.spi.ops.last(), Some(&w(&[0x02, 0x23, 0x2B])));
+}
+
+#[test]
+fn gfsk_bit_rates_are_the_ones_an_sx126x_sends() {
+    let bitrate = |bitrate_bps| {
+        let params = gfsk_modulation_params(&GfskParams {
+            bitrate_bps,
+            deviation_hz: 25_000,
+            rx_bandwidth_hz: 117_300,
+            preamble_bits: 32,
+            sync_word: 0,
+        })
+        .unwrap();
+        u32::from_be_bytes([params[0], params[1], params[2], params[3]])
+    };
+    assert_eq!(bitrate(300_000), 300_029);
+    assert_eq!(bitrate(260_000), 260_030);
+    // these divide evenly
+    assert_eq!(bitrate(250_000), 250_000);
+    assert_eq!(bitrate(50_000), 50_000);
+    assert_eq!(bitrate(4_800), 4_800);
+    // past the SX126x's range as given
+    assert_eq!(bitrate(300_001), 300_001);
+    assert_eq!(bitrate(2_000_000), 2_000_000);
 }

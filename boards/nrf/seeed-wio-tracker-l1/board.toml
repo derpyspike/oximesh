@@ -90,7 +90,7 @@ digital_map = [
 # image's features and its subvariants.
 [release]
 # OxiCore contacts also on the QSPI flash.
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "ext-contacts", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
+features = ["ble-s140", "module-traffic-management", "gfsk", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "ext-contacts", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info"]
 
 # The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
 # the full app (repeater and room-server management) and repeater admin of
@@ -107,7 +107,14 @@ features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "no-cmd-help
 [[release.variant]]
 suffix = "oxicore-rnode-all"
 features = ["meshcore-app", "mcapp-full", "oxicore-repeater-admin", "persona-rnode", "no-cmd-help"]
-without = ["module-mesh-beacon"]
+without = ["module-traffic-management", "gfsk", "module-mesh-beacon"]
+
+# With JenWAN (LoRaWAN), for a node somebody carries: without repeater admin
+# and the commands only a fixed node needs.
+[[release.variant]]
+suffix = "oxicore-rnode-jenwan"
+features = ["meshcore-app", "mcapp-full", "persona-rnode", "jenwan", "no-cmd-help", "no-cmd-lna", "no-cmd-zerohop", "no-cmd-watch", "no-cmd-relaystats", "no-cmd-clientscan"]
+without = ["module-traffic-management", "gfsk", "module-mesh-beacon"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

@@ -44,8 +44,7 @@ fn chutil_command(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.trim().is_empty() {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Err(CommandError::UnknownCommand);
+        return Err(CommandError::Usage);
     }
     chutil(context, out)
 }
@@ -56,8 +55,7 @@ fn msf(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.trim().eq_ignore_ascii_case("CHUTIL") {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Err(CommandError::UnknownCommand);
+        return Err(CommandError::Usage);
     }
     chutil(context, out)
 }
@@ -141,7 +139,7 @@ mod tests {
         assert_eq!(run(&mut context, "/nexus-local MSF CHUTIL"), text);
         assert_eq!(
             run(&mut context, "/nexus-local MSF 7"),
-            "OM: Unknown command 'MSF 7'"
+            "OM: Usage: MSF CHUTIL"
         );
     }
 

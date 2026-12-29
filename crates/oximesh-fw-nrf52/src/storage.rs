@@ -1069,6 +1069,8 @@ where
 pub async fn storage_task(mut storage: Storage) {
     oximesh_node::hop_scaling::load(&mut storage.files());
     oximesh_node::jencore::load(&mut storage.files());
+    #[cfg(feature = "jenwan")]
+    oximesh_node::jenwan::load(&mut storage.files());
     oximesh_node::jc_companion::load(&mut storage.files());
     oximesh_node::mc_companion::load(&mut storage.files());
     state::note_storage_usage(&mut storage.files());
@@ -1123,6 +1125,13 @@ pub async fn storage_task(mut storage: Storage) {
             SaveRequest::HopScaling => {
                 if !oximesh_node::hop_scaling::save(&mut storage.files()) {
                     logln!("storage: HopScaling state save failed");
+                }
+                Ok(())
+            }
+            #[cfg(feature = "jenwan")]
+            SaveRequest::JenWan => {
+                if !oximesh_node::jenwan::save(&mut storage.files()) {
+                    crate::logln!("storage: /jenwan.bin save failed");
                 }
                 Ok(())
             }

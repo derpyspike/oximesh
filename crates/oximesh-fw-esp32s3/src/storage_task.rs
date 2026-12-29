@@ -11,7 +11,13 @@ use crate::storage::{Storage, StorageError};
 #[embassy_executor::task]
 pub async fn run(mut storage: Storage) {
     oximesh_node::hop_scaling::load(&mut storage.files());
+    #[cfg(feature = "module-waypoint")]
+    oximesh_node::waypoints::load(&mut storage.files());
+    #[cfg(feature = "module-message-history")]
+    oximesh_node::message_history::load(&mut storage.files());
     oximesh_node::jencore::load(&mut storage.files());
+    #[cfg(feature = "jenwan")]
+    oximesh_node::jenwan::load(&mut storage.files());
     oximesh_node::jc_companion::load(&mut storage.files());
     oximesh_node::mc_companion::load(&mut storage.files());
     state::note_storage_usage(&mut storage.files());
@@ -79,6 +85,27 @@ pub async fn run(mut storage: Storage) {
             SaveRequest::HopScaling => {
                 if !oximesh_node::hop_scaling::save(&mut storage.files()) {
                     crate::logln!("storage: HopScaling state save failed");
+                }
+                Ok(())
+            }
+            #[cfg(feature = "module-waypoint")]
+            SaveRequest::Waypoints => {
+                if !oximesh_node::waypoints::save(&mut storage.files()) {
+                    crate::logln!("storage: waypoints save failed");
+                }
+                Ok(())
+            }
+            #[cfg(feature = "jenwan")]
+            SaveRequest::JenWan => {
+                if !oximesh_node::jenwan::save(&mut storage.files()) {
+                    crate::logln!("storage: /jenwan.bin save failed");
+                }
+                Ok(())
+            }
+            #[cfg(feature = "module-message-history")]
+            SaveRequest::Messages => {
+                if !oximesh_node::message_history::save(&mut storage.files()) {
+                    crate::logln!("storage: messages save failed");
                 }
                 Ok(())
             }

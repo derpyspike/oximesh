@@ -144,6 +144,7 @@ pub fn get_sx126x() -> Sx126x<TestFixture, DummyVariant, Sx1261> {
         Config {
             chip: Sx1261,
             tcxo_ctrl: None,
+            tcxo_optional: false,
             use_dcdc: false,
             rx_boost: true,
         },
@@ -157,6 +158,7 @@ pub fn get_sx1262() -> Sx126x<TestFixture, DummyVariant, Sx1262> {
         Config {
             chip: Sx1262,
             tcxo_ctrl: None,
+            tcxo_optional: false,
             use_dcdc: false,
             rx_boost: true,
         },

@@ -41,6 +41,9 @@ fn firewall_stats(
         .fold(0u32, |total, counters| total.wrapping_add(counters.dropped));
 
     let idr = stats.idr;
+    #[cfg(feature = "opaque-to-phone")]
+    let (forwarded_opaque, forwarded_foreign_pki) = context.forwarded_to_phone();
+    #[cfg(not(feature = "opaque-to-phone"))]
     let (forwarded_opaque, forwarded_foreign_pki) = (0u32, 0u32);
     let drops = stats.drops().wrapping_add(idr).wrapping_add(rate_limited);
     let bypasses = stats.nexus_bypass.wrapping_add(stats.favorite_bypass);
@@ -187,7 +190,9 @@ mod tests {
         context.stats.count_out(out_bit::NODEINFO);
         let invocation = parse("/nexus-local FWS").unwrap();
         let mut response = Response::new();
-        (FIREWALLSTATS.run)(&invocation, &mut context, &mut response).unwrap();
+        FIREWALLSTATS
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.reply(), "OM: Paging firewall stats...");
         let report = response.report_text();
         assert!(report.starts_with(

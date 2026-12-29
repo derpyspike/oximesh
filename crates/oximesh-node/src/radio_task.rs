@@ -31,13 +31,18 @@ use oximesh_persona::{ActionQueue, OxiCorePersona, PersonaAction, PersonaId, Per
 use oximesh_policy::Protocol;
 use oximesh_proto::meshtastic::Config_::DeviceConfig_::RebroadcastMode;
 use oximesh_proto::meshtastic::Config_::DeviceConfig_::Role;
+#[cfg(all(
+    feature = "module-neighbor-info",
+    not(feature = "module-neighbor-info-rx")
+))]
+use oximesh_proto::meshtastic::Neighbor;
+#[cfg(feature = "module-neighbor-info")]
+use oximesh_proto::meshtastic::NeighborInfo;
 #[cfg(feature = "module-status-message")]
 use oximesh_proto::meshtastic::StatusMessage;
 use oximesh_proto::meshtastic::{
     Data, MeshPacket, MeshPacket_, PortNum, Position, PositionLite, Routing_, Telemetry_,
 };
-#[cfg(feature = "module-neighbor-info")]
-use oximesh_proto::meshtastic::{Neighbor, NeighborInfo};
 use oximesh_radio::{LinkConfig, Radio, RadioError, TxRequest};
 
 use crate::state::{self, RadioCommand, PACKETS_RX, PACKETS_TX, RADIO_COMMANDS};
@@ -578,14 +583,19 @@ impl TxQueue {
 ///
 /// A CAD hit can be a frame whose header we cannot read yet. Hold the TX path
 /// for one worst-case frame so we do not key up over it. Once the header grace
-/// has passed, let the next CAD settle a bare preamble/noise case.
+/// has passed, let the next CAD settle a bare preamble/noise case. With the
+/// header read it is a real frame: hold until it ends (a CAD would cut it off).
 struct PreambleHold {
     start: Option<oximesh_time::Millis>,
+    header_seen: bool,
 }
 
 impl PreambleHold {
     const fn new() -> Self {
-        Self { start: None }
+        Self {
+            start: None,
+            header_seen: false,
+        }
     }
 
     fn active(&mut self, now: oximesh_time::Millis, link: &oximesh_radio::LinkConfig) -> bool {
@@ -603,7 +613,14 @@ impl PreambleHold {
     fn hold(&mut self, now: oximesh_time::Millis, link: &oximesh_radio::LinkConfig) {
         if !self.active(now, link) {
             self.start = Some(now);
+            self.header_seen = false;
         }
+    }
+
+    /// The frame's header was read: it ends within one worst-case frame.
+    fn header(&mut self, now: oximesh_time::Millis) {
+        self.start = Some(now);
+        self.header_seen = true;
     }
 
     fn clear(&mut self) {
@@ -614,7 +631,9 @@ impl PreambleHold {
         let Some(start) = self.start else {
             return false;
         };
-        self.active(now, link) && now.has_elapsed(start, airtime::preamble_header_grace_ms(link))
+        self.active(now, link)
+            && !self.header_seen
+            && now.has_elapsed(start, airtime::preamble_header_grace_ms(link))
     }
 
     fn delay_to_peekable_ms(
@@ -636,21 +655,21 @@ fn retry_interval_ms(frame_len: usize) -> u32 {
     let airtime = airtime::packet_time_ms(frame_len, &link);
     let cw = relay::cw_for_utilisation(airtime::channel_utilization_percent());
     let slots = (1u32 << cw) + 2 * u32::from(relay::CW_MAX) + (1u32 << 5);
-    let processing = if crate::flrc::is_flrc(&link) {
-        crate::flrc::PROCESSING_TIME_MS
+    let processing = if crate::alt_modem::is_alt(&link) {
+        crate::alt_modem::PROCESSING_TIME_MS
     } else {
         airtime::PROCESSING_TIME_MSEC
     };
     2 * airtime + slots * airtime::slot_time_ms(&link) + processing
 }
 
-/// How long the FLRC receiver listens before each of our sends: two frames
+/// How long the FSK or FLRC receiver listens before each of our sends: two frames
 /// of the largest size; before an IP frame one frame of its own size (Jenny,
 /// 2026-12-20), so a burst of IP frames leaves the channel to others less.
-fn flrc_listen_ms(front: Option<&QueuedFrame>, link: &LinkConfig) -> u32 {
+fn alt_listen_ms(front: Option<&QueuedFrame>, link: &LinkConfig) -> u32 {
     match front.filter(|front| is_ip(front)) {
-        Some(front) => crate::flrc::packet_time_ms(front.frame.len(), link),
-        None => 2 * crate::flrc::packet_time_ms(crate::flrc::MAX_FRAME - 1, link),
+        Some(front) => crate::alt_modem::packet_time_ms(front.frame.len(), link),
+        None => 2 * crate::alt_modem::packet_time_ms(crate::alt_modem::max_packet(link), link),
     }
 }
 
@@ -677,7 +696,7 @@ fn arm_front_due(queue: &mut TxQueue, now: oximesh_time::Millis) {
             // IP frames on FLRC go out without the contention window and
             // C++'s 10 ms gap (Jenny, 2026-12-20): the listen before each
             // send still lets others in.
-            let delay = if is_ip(front) && crate::flrc::active() {
+            let delay = if is_ip(front) && crate::alt_modem::active() {
                 0
             } else {
                 channel_access_delay_ms(front.source, front.key)
@@ -909,9 +928,9 @@ fn chip_lost(error: RadioError) -> bool {
 }
 
 /// The look before a send: LoRa CAD, which hands over to RX when it finds a
-/// frame; on FLRC, which has no CAD, the instant RSSI against C++'s busy
+/// frame; on FSK and FLRC, which have no CAD, the instant RSSI against C++'s busy
 /// threshold, read while still receiving (standby would read the floor).
-/// A busy FLRC channel is `Err(Timeout)`, as a CAD whose frame never came.
+/// A busy one is `Err(Timeout)`, as a CAD whose frame never came.
 async fn channel_check<R>(
     radio: &mut R,
     frame: &mut [u8],
@@ -921,7 +940,7 @@ where
     R: Radio<Error = RadioError>,
 {
     let link = state::link_config();
-    let setting = crate::flrc::setting().filter(|_| crate::flrc::is_flrc(&link));
+    let setting = crate::alt_modem::setting().filter(|_| crate::alt_modem::is_alt(&link));
     let Some(setting) = setting else {
         return radio.receive_after_cad(frame, window_ms).await;
     };
@@ -930,8 +949,13 @@ where
         radio.start_receive().await?;
     }
     let rssi = radio.instant_rssi().await?.unwrap_or(i16::MIN);
-    if crate::flrc::busy(&setting, i32::from(rssi), crate::radio_stats::noise_floor()) {
-        logln!("tx: FLRC channel busy ({rssi} dBm)");
+    if crate::alt_modem::busy(
+        &setting,
+        link.frequency_hz,
+        i32::from(rssi),
+        crate::radio_stats::noise_floor(),
+    ) {
+        logln!("tx: channel busy ({rssi} dBm)");
         return Err(RadioError::Timeout);
     }
     Ok(None)
@@ -1007,11 +1031,13 @@ where
     }
     LAST_RECOVERY_MS.store(now, Ordering::Relaxed);
     let reinits = RADIO_REINITS.fetch_add(1, Ordering::Relaxed) + 1;
-    crate::faults::report(
-        crate::faults::Subsystem::Radio,
-        crate::faults::Health::Degraded,
-        format_args!("{stage} {error:?}; re-init #{reinits}"),
-    );
+    if !crate::radio_stats::deaf() {
+        crate::faults::report(
+            crate::faults::Subsystem::Radio,
+            crate::faults::Health::Degraded,
+            format_args!("{stage} {error:?}; re-init #{reinits}"),
+        );
+    }
     logln!("radio: chip state lost, hardware reset and re-init #{reinits}");
     let result = match radio.recover().await {
         Ok(()) => radio.set_link(link).await,
@@ -1067,13 +1093,29 @@ where
     match radio.start_receive().await {
         Ok(()) => {
             if RECOVERY_FAILURES.swap(0, Ordering::Relaxed) > 0 {
-                logln!("radio: receiving again");
-                crate::faults::clear(crate::faults::Subsystem::Radio);
+                // A deaf chip arms too; `radio_stats` clears that one.
+                if !crate::radio_stats::deaf() {
+                    logln!("radio: receiving again");
+                    crate::faults::clear(crate::faults::Subsystem::Radio);
+                }
             }
             true
         }
         Err(error) => {
             crate::mc_companion::note_error(crate::mc_companion::ERR_EVENT_STARTRX_TIMEOUT);
+            if error == RadioError::InvalidConfiguration {
+                // The driver refused the settings and the chip is fine: no
+                // reset or reboot helps, other settings do. Tried again
+                // every second, so said once.
+                if RECOVERY_FAILURES.fetch_max(1, Ordering::Relaxed) == 0 {
+                    crate::faults::report(
+                        crate::faults::Subsystem::Radio,
+                        crate::faults::Health::Degraded,
+                        format_args!("cannot run these LoRa settings; change them"),
+                    );
+                }
+                return false;
+            }
             logln!("radio: RX arm failed: {error:?}");
             recover_radio(radio, link, "RX arm", error).await;
             false
@@ -1081,38 +1123,14 @@ where
     }
 }
 
-/// C++ `NOISE`/`FREQSCAN`: 100 instant-RSSI readings 10 ms apart while the
-/// receiver idles (15 s or 300 bad readings at most). `FREQSCAN` first
-/// moves to its frequency at SF7 for 5 s, deaf and silent, then back.
+/// C++ `NOISE`: 100 instant-RSSI readings 10 ms apart while the receiver
+/// idles (15 s or 300 bad readings at most).
 async fn run_noise_job<R>(radio: &mut R, job: crate::nexus::scan::NoiseJob)
 where
     R: Radio<Error = RadioError>,
 {
-    let home = crate::tier_radio::rx_link(state::link_config());
-    let mut link = home;
-    if let Some((mhz, khz)) = job.scan {
-        let bandwidth_hz = match khz {
-            31 => 31_250,
-            62 => 62_500,
-            other => u32::from(other) * 1000,
-        };
-        if let oximesh_radio::Modulation::Lora(params) = &mut link.modulation {
-            params.bandwidth_hz = bandwidth_hz;
-            params.spreading_factor = 7;
-        }
-        link.frequency_hz = (mhz * 1_000_000.0) as u32;
-        if radio.set_link(&link).await.is_err() {
-            let _ = radio.set_link(&home).await;
-            crate::nexus::scan::finish_noise(job, None, 0, mhz, u32::from(khz));
-            return;
-        }
-        // Arm the receiver there and let the synthesiser settle; whatever
-        // it hears meanwhile is not ours and is never read.
-        if let Err(error) = radio.start_receive().await {
-            logln!("radio: FREQSCAN could not listen there: {error:?}");
-        }
-        Timer::after(Duration::from_secs(5)).await;
-    } else if !radio.receiving() {
+    let link = crate::tier_radio::rx_link(state::link_config());
+    if !radio.receiving() {
         // NOISE samples the listening receiver (a fresh re-arm reads -128
         // for its first milliseconds, hence the settle).
         if let Err(error) = radio.start_receive().await {
@@ -1131,11 +1149,6 @@ where
             _ => retries += 1,
         }
         Timer::after(Duration::from_millis(10)).await;
-    }
-    if job.scan.is_some() {
-        if let Err(error) = radio.set_link(&home).await {
-            logln!("radio: FREQSCAN could not return home: {error:?}");
-        }
     }
     let mhz = link.frequency_hz as f32 / 1_000_000.0;
     let khz = link.bandwidth_hz().unwrap_or(0) / 1000;
@@ -1305,7 +1318,7 @@ where
     static QUEUE: static_cell::ConstStaticCell<TxQueue> =
         static_cell::ConstStaticCell::new(TxQueue::new());
     let frame = FRAME.take();
-    crate::flrc::set_supported(radio.capabilities().flrc);
+    crate::alt_modem::set_supported(radio.capabilities());
     crate::adsb::set_supported(radio.capabilities().adsb);
     crate::convolutional::set_supported(radio.capabilities().convolutional);
     let link = state::link_config();
@@ -1529,9 +1542,13 @@ where
                 // path until it ends (C++ isActivelyReceiving).
                 Ok(None) => {
                     RX_WAKES.fetch_add(1, Ordering::Relaxed);
-                    let heard_on = crate::preset_scan::link().unwrap_or_else(state::link_config);
+                    let heard_on = crate::tier_radio::slowest_rx_link(state::link_config());
                     crate::preset_scan::frame_arriving();
-                    preamble_hold.hold(now_millis(), &heard_on);
+                    if radio.header_seen() {
+                        preamble_hold.header(now_millis());
+                    } else {
+                        preamble_hold.hold(now_millis(), &heard_on);
+                    }
                     // A line that stays high with nothing to clear would wake
                     // us forever: that many wakes inside a second is a chip in
                     // trouble (stray preambles spread over hours are not).
@@ -1697,7 +1714,7 @@ where
                     crate::mqtt::tick_map_report(state::now_ms());
                 }
                 state::apply_staged_lora(state::now_ms());
-                crate::flrc::apply_staged(state::now_ms());
+                crate::alt_modem::apply_staged(state::now_ms());
                 crate::adsb::apply_staged(state::now_ms());
                 crate::adsb::tick(state::now_ms());
                 crate::nexus::paging::tick(state::now_ms());
@@ -1717,9 +1734,18 @@ where
                 crate::preset_scan::tick(state::now_ms());
                 let tick_now = now_millis();
                 let link = state::link_config();
+                let heard_on = crate::tier_radio::slowest_rx_link(link);
+                #[cfg(feature = "jenwan")]
+                if !idle
+                    && !crate::adsb::active()
+                    && !crate::preset_scan::listening()
+                    && !preamble_hold.active(tick_now, &heard_on)
+                {
+                    let home = crate::tier_radio::rx_link(link);
+                    crate::jenwan::run_due(&mut radio, &home).await;
+                }
                 // Not on 1090 MHz: the mesh's noise floor stays the mesh's.
                 if !crate::adsb::active() {
-                    let heard_on = crate::preset_scan::link().unwrap_or(link);
                     crate::radio_stats::sample(
                         &mut radio,
                         state::now_ms(),
@@ -1793,12 +1819,12 @@ where
                 }
                 // Meshtastic frames go out on our word; we listen on `rx`.
                 let rx = crate::tier_radio::rx_link(link);
-                // FLRC has no CAD that hands a send over to RX: the receiver
+                // FSK and FLRC have no CAD that hands a send over to RX: the receiver
                 // listens for two whole frames before our next one, or a
                 // node sending back to back hears nothing (0 of 12 frames
                 // while bursting, 2026-12-19).
-                if crate::flrc::is_flrc(&link) {
-                    let listen = flrc_listen_ms(queue.front(), &link);
+                if crate::alt_modem::is_alt(&link) {
+                    let listen = alt_listen_ms(queue.front(), &link);
                     if !now.has_elapsed(rx_armed_at, listen) {
                         if let Some(front) = queue.front_mut() {
                             front.due = Some(rx_armed_at.wrapping_add(listen));
@@ -1806,10 +1832,12 @@ where
                         continue;
                     }
                 }
-                if preamble_hold.active(now, &link) && !preamble_hold.peekable(now, &link) {
-                    let wait = preamble_hold.delay_to_peekable_ms(now, &link).max(1);
+                if preamble_hold.active(now, &heard_on) && !preamble_hold.peekable(now, &heard_on) {
+                    let wait = preamble_hold.delay_to_peekable_ms(now, &heard_on).max(1);
                     if let Some(front) = queue.front_mut() {
-                        front.due = Some(now.wrapping_add(wait));
+                        // A frame we can read is coming in: a new contention
+                        // window (C++ setTransmitDelay).
+                        front.due = (!preamble_hold.header_seen).then(|| now.wrapping_add(wait));
                     }
                     continue;
                 }
@@ -1879,8 +1907,8 @@ where
                 }
 
                 logln!("tx: CAD arm");
-                preamble_hold.hold(now, &link);
-                let rx_window_ms = airtime::max_rx_frame_ms(&link);
+                preamble_hold.hold(now, &heard_on);
+                let rx_window_ms = airtime::max_rx_frame_ms(&heard_on);
                 crate::breadcrumb::mark(crate::breadcrumb::Spot::RadioCad);
                 let cad = channel_check(&mut radio, &mut frame[..], rx_window_ms).await;
                 if let Err(error) = cad {
@@ -2000,8 +2028,8 @@ fn send_rnode(packet: &[u8], from_host: bool, queue: &mut TxQueue) {
         let link = crate::tier_radio::raw_link(link, oximesh_hybrid::multi_sf::protocol::RNODE)
             .unwrap_or_else(|| {
                 let mut link = link;
-                // FLRC keeps its own word.
-                if !crate::flrc::is_flrc(&link) {
+                // FSK and FLRC keep their own word.
+                if !crate::alt_modem::is_alt(&link) {
                     link.sync_word = oximesh_radio::SyncWord::Lora(oximesh_rnode::ota::SYNC_WORD);
                 }
                 link
@@ -2021,14 +2049,14 @@ fn send_rnode(packet: &[u8], from_host: bool, queue: &mut TxQueue) {
 
 /// The link IP modem frames go out on: OxiRNode's (the RNode tier with
 /// TIER on, else sync word 0x12), where Meshtastic nodes do not hear them;
-/// FLRC keeps its own word.
+/// FSK and FLRC keep their own word.
 #[cfg(feature = "ip-modem")]
 fn ip_link() -> LinkConfig {
     let link = state::link_config();
     crate::tier_radio::raw_link(link, oximesh_hybrid::multi_sf::protocol::RNODE).unwrap_or_else(
         || {
             let mut link = link;
-            if !crate::flrc::is_flrc(&link) {
+            if !crate::alt_modem::is_alt(&link) {
                 link.sync_word = oximesh_radio::SyncWord::Lora(oximesh_rnode::ota::SYNC_WORD);
             }
             link
@@ -2052,19 +2080,18 @@ fn dispatch_persona(
     queue: &mut TxQueue,
     modules: &mut ModuleBus<MODULE_SLOTS>,
 ) -> bool {
-    // FLRC has no SNR: relays weigh their delay by one taken from the RSSI,
+    // FSK and FLRC have no SNR: relays weigh their delay by one taken from the RSSI,
     // as C++ does.
     let filled;
-    let info =
-        if info.snr_q4.is_none() && matches!(info.sync_word, oximesh_radio::SyncWord::Flrc(_)) {
-            filled = oximesh_radio::RxInfo {
-                snr_q4: Some(crate::flrc::pseudo_snr_q4(info.rssi_dbm)),
-                ..*info
-            };
-            &filled
-        } else {
-            info
+    let info = if info.snr_q4.is_none() && crate::alt_modem::is_alt_word(info.sync_word) {
+        filled = oximesh_radio::RxInfo {
+            snr_q4: Some(crate::alt_modem::pseudo_snr_q4(info.rssi_dbm)),
+            ..*info
         };
+        &filled
+    } else {
+        info
+    };
     // OxiRNode STANDALONE: everything heard is the host's.
     if crate::rnode::standalone() {
         state::note_persona_rx(PersonaId::OxiRNode, frame.len());
@@ -2105,9 +2132,9 @@ fn dispatch_persona(
             handle_received(info, frame, info.rssi_dbm, snr_q4, pending, queue, modules).is_ok()
         };
     // TIER on (C++ multi-SF branch of `handleReceiveInterrupt`): the
-    // detector says which protocol the frame carries. FLRC carries all
-    // three, sorted by content as on a TRIPLESHARED detector.
-    let tier = if matches!(info.sync_word, oximesh_radio::SyncWord::Flrc(_)) {
+    // detector says which protocol the frame carries. FSK and FLRC carry
+    // all three, sorted by content as on a TRIPLESHARED detector.
+    let tier = if crate::alt_modem::is_alt_word(info.sync_word) {
         Some(oximesh_hybrid::multi_sf::protocol::TRIPLESHARED)
     } else {
         crate::tier_radio::protocol_for_detector(info.detector)
@@ -2161,11 +2188,17 @@ fn dispatch_persona(
     let hybrid = info.sync_word == oximesh_radio::SyncWord::Lora(classifier.hybrid_sync);
     let plain = !crate::MESHTASTIC
         && info.sync_word == oximesh_radio::SyncWord::Lora(classifier.meshcore_sync);
+    let mut rnode_only = false;
     if (hybrid || plain) && rnode.claims(frame) {
+        rnode_only = is_only_rnodes(rnode, frame);
         state::note_persona_rx(PersonaId::OxiRNode, frame.len());
         rnode.on_air(frame, info.rssi_dbm, info.snr_q4.unwrap_or(0));
     }
     if crate::jencore::handle_frame(frame, &heard, airtime_ms, || decodes_on_our_channels(frame)) {
+        return true;
+    }
+    // Certainly RNode's: Meshtastic must not repeat it (Jenny, 2026-12-25).
+    if rnode_only {
         return true;
     }
     state::MESHTASTIC_RX_AIRTIME_MS.fetch_add(airtime_ms, Ordering::Relaxed);
@@ -2184,6 +2217,16 @@ fn is_our_mesh_packet(frame: &[u8]) -> bool {
         header.to.as_u32() == our_num || header.from.as_u32() == our_num
     });
     ours || decodes_on_our_channels(frame)
+}
+
+/// A frame Reticulum's header rules, our node number, our channels and the
+/// NodeDB all agree on: RNode's, and nothing for Meshtastic.
+fn is_only_rnodes(rnode: &crate::rnode::Engine, frame: &[u8]) -> bool {
+    let from_known = || {
+        oximesh_mesh::PacketHeader::decode(frame)
+            .is_ok_and(|header| state::is_known_node(header.from.as_u32()))
+    };
+    rnode.is_certain(frame) && !is_our_mesh_packet(frame) && !from_known()
 }
 
 /// C++ `maybeSendJenCoreFrame`: the relay's due frame, after the same
@@ -2207,8 +2250,9 @@ where
     let now = now_millis();
     let link = state::link_config();
     let rx = crate::tier_radio::rx_link(link);
+    let heard_on = crate::tier_radio::slowest_rx_link(link);
     let slot = airtime::slot_time_ms(&link);
-    if preamble_hold.active(now, &link) {
+    if preamble_hold.active(now, &heard_on) {
         return Some(crate::jencore::deferred(false, slot));
     }
     // Duty cycle used up: the frame stays queued until the TX window moves
@@ -2223,8 +2267,8 @@ where
         crate::jencore::refused();
         return None;
     }
-    preamble_hold.hold(now, &link);
-    let rx_window_ms = airtime::max_rx_frame_ms(&link);
+    preamble_hold.hold(now, &heard_on);
+    let rx_window_ms = airtime::max_rx_frame_ms(&heard_on);
     crate::breadcrumb::mark(crate::breadcrumb::Spot::JenCoreTx);
     let cad = channel_check(radio, frame, rx_window_ms).await;
     preamble_hold.clear();
@@ -2383,6 +2427,14 @@ pub async fn power_task() {
             if state::flush_nodes_if_dirty() {
                 logln!("power: saving the NodeDB first");
             }
+            #[cfg(feature = "module-waypoint")]
+            if crate::waypoints::flush_if_dirty() {
+                logln!("power: saving the waypoints first");
+            }
+            #[cfg(feature = "module-message-history")]
+            if crate::message_history::flush_if_dirty() {
+                logln!("power: saving the messages first");
+            }
             if crate::hop_scaling::flush_if_dirty() {
                 logln!("power: saving HopScaling first");
             }
@@ -2407,6 +2459,7 @@ pub async fn power_task() {
                 state::PowerAction::Reset => state::platform_reset(),
                 state::PowerAction::Shutdown => state::platform_shutdown(),
                 state::PowerAction::Dfu => state::platform_dfu(),
+                state::PowerAction::BleDfu => state::platform_ble_dfu(),
             }
         }
         Timer::after(Duration::from_millis(200)).await;
@@ -2551,7 +2604,10 @@ pub async fn power_telemetry_task() {
     loop {
         Timer::after(Duration::from_secs(TICK_SECS)).await;
         let interval = state::power_interval_secs();
-        let reading = (interval != 0 && state::power_measurement_enabled())
+        if state::power_measurement_enabled() {
+            schedule.prepare(interval).await;
+        }
+        let reading = state::power_measurement_enabled()
             .then(state::power_metrics)
             .flatten();
         sensor_tick(
@@ -2572,7 +2628,10 @@ pub async fn environment_telemetry_task() {
     loop {
         Timer::after(Duration::from_secs(TICK_SECS)).await;
         let interval = state::environment_interval_secs();
-        let reading = (interval != 0 && state::environment_measurement_enabled())
+        if state::environment_measurement_enabled() {
+            schedule.prepare(interval).await;
+        }
+        let reading = state::environment_measurement_enabled()
             .then(state::environment)
             .flatten();
         sensor_tick(
@@ -2583,8 +2642,18 @@ pub async fn environment_telemetry_task() {
     }
 }
 
-/// Builds our current direct-neighbour snapshot.
-#[cfg(feature = "module-neighbor-info")]
+/// Our neighbours, from the packets heard.
+#[cfg(feature = "module-neighbor-info-rx")]
+fn build_neighbor_info() -> NeighborInfo {
+    let interval = state::neighbor_info_settings().map_or(0, |(interval, _)| interval);
+    crate::neighbor_info::build(interval)
+}
+
+/// Builds our current direct-neighbour snapshot from the NodeDB.
+#[cfg(all(
+    feature = "module-neighbor-info",
+    not(feature = "module-neighbor-info-rx")
+))]
 fn build_neighbor_info() -> NeighborInfo {
     let interval = state::neighbor_info_settings()
         .map(|(interval, _)| interval)
@@ -2625,6 +2694,14 @@ pub async fn neighbor_info_task() {
             continue;
         };
         Timer::after(Duration::from_secs(u64::from(interval))).await;
+        // C++: never on the default channel in its default slot, and not on
+        // a busy channel; the phone gets the list all the same.
+        #[cfg(feature = "module-neighbor-info-rx")]
+        let transmit = transmit
+            && !state::on_default_channel_and_slot()
+            && airtime::channel_util_allows(true)
+            && airtime::tx_allowed();
+        #[cfg(not(feature = "module-neighbor-info-rx"))]
         if !transmit {
             continue;
         }
@@ -2635,7 +2712,11 @@ pub async fn neighbor_info_task() {
         }
         let mut data = Data::default();
         if encode_neighbor_info(&info, &mut data).is_ok() {
-            let _ = RADIO_COMMANDS.try_send(RadioCommand::SendBroadcast(data));
+            #[cfg(feature = "module-neighbor-info-rx")]
+            crate::telemetry_schedule::queue_for_phone(data.clone());
+            if transmit {
+                let _ = RADIO_COMMANDS.try_send(RadioCommand::SendBroadcast(data));
+            }
         }
     }
 }
@@ -2711,14 +2792,14 @@ fn handle_mqtt_frame(
 
 #[allow(clippy::too_many_arguments)]
 /// Which protocol a frame handed to [`handle_received`] carries. One from
-/// MQTT is Meshtastic; so is one on FLRC, which `dispatch_persona` hands on
-/// only after JenCore and OxiRNode passed it up (FLRC has one sync word for
-/// all three, so the LoRa sync word check would drop every FLRC frame).
+/// MQTT is Meshtastic; so is one on FSK or FLRC, which `dispatch_persona` hands on
+/// only after JenCore and OxiRNode passed it up (those have one sync word for
+/// all three, so the LoRa sync word check would drop every frame there).
 /// With TIER on the detector's tier already said so, whatever its sync word:
 /// TRIPLESHARED on 0x12 carries Meshtastic too, as in C++.
 fn received_protocol(info: &oximesh_radio::RxInfo, frame: &[u8]) -> Protocol {
     if rx_from_mqtt()
-        || matches!(info.sync_word, oximesh_radio::SyncWord::Flrc(_))
+        || crate::alt_modem::is_alt_word(info.sync_word)
         || crate::tier_radio::protocol_for_detector(info.detector).is_some()
     {
         Protocol::Meshtastic
@@ -2813,7 +2894,7 @@ fn handle_received(
     if crate::routing::relay_mode(&header) == RebroadcastMode::KnownOnly
         && !state::is_known_node(header.from.as_u32())
     {
-        return handle_opaque(&header, frame, snr_q4, info.coding_rate, queue);
+        return handle_opaque(&header, frame, info, snr_q4, queue);
     }
 
     let pki_candidate = header.channel.as_u8() == 0
@@ -2823,10 +2904,7 @@ fn handle_received(
     // PKI first for a hash-0 DM to us; when that fails, C++ falls through to
     // the channels (`Router.cpp` perhapsDecode).
     let pki = if pki_candidate {
-        match (
-            state::pki_identity(),
-            state::peer_public_key(header.from.as_u32()),
-        ) {
+        match (state::pki_identity(), pki_sender_key(header.from.as_u32())) {
             (None, _) => {
                 logln!("rx: PKI packet but no local identity");
                 None
@@ -2835,13 +2913,19 @@ fn handle_received(
                 logln!("rx: PKI packet from unknown 0x{:08X}", header.from.as_u32());
                 None
             }
-            (Some(identity), Some(peer)) => match decode_frame_pki(frame, &identity, &peer) {
-                Ok(decoded) => Some(decoded),
-                Err(error) => {
-                    logln!("rx: PKI decrypt failed: {error:?}");
-                    None
+            (Some(identity), Some((peer, proven))) => {
+                match decode_frame_pki(frame, &identity, &peer) {
+                    Ok((_, data)) if !proven && data.portnum != PortNum::KeyVerificationApp => {
+                        logln!("rx: unproven key, only for key verification");
+                        None
+                    }
+                    Ok(decoded) => Some(decoded),
+                    Err(error) => {
+                        logln!("rx: PKI decrypt failed: {error:?}");
+                        None
+                    }
                 }
-            },
+            }
         }
     } else {
         None
@@ -2857,7 +2941,7 @@ fn handle_received(
                 header.channel.as_u8(),
                 header.from.as_u32()
             );
-            return handle_opaque(&header, frame, snr_q4, info.coding_rate, queue);
+            return handle_opaque(&header, frame, info, snr_q4, queue);
         }
         // A wrong key decodes to garbage: C++ takes the first channel whose
         // decode gives a protobuf with a non-zero portnum.
@@ -2873,7 +2957,7 @@ fn handle_received(
             }
         }
         let Some((header, data, entry)) = decoded else {
-            return handle_opaque(&header, frame, snr_q4, info.coding_rate, queue);
+            return handle_opaque(&header, frame, info, snr_q4, queue);
         };
         channel = Some(entry);
         // C++ "Rejecting legacy DM": a text DM to us must be PKI encrypted,
@@ -2884,7 +2968,7 @@ fn handle_received(
             && !state::owner_is_licensed()
         {
             logln!("rx: legacy DM from 0x{:08X} rejected", header.from.as_u32());
-            return handle_opaque(&header, frame, snr_q4, info.coding_rate, queue);
+            return handle_opaque(&header, frame, info, snr_q4, queue);
         }
         (header, data, false)
     };
@@ -3000,6 +3084,34 @@ fn handle_received(
         queue.cancel(from, id);
         return Ok(());
     }
+    // C++ `TrafficManagementModule`, before any other module: the brokers
+    // still get the packet, the phone and the mesh do not.
+    #[cfg(feature = "module-traffic-management")]
+    if header.to != NodeNum::from_u32(state::our_num()) {
+        if let Some(reason) = crate::traffic_management::check(&header, &data, channel_index) {
+            note_rf_hear(&header);
+            queue.cancel(from, id);
+            uplink(
+                frame,
+                &data,
+                channel_index,
+                pki_used,
+                rx_meta(snr_q4, rssi_dbm),
+            );
+            logln!("traffic: {reason:?} dropped id=0x{id:08X} from 0x{from:08X}");
+            return Ok(());
+        }
+    }
+
+    #[cfg(feature = "module-neighbor-info-rx")]
+    if !rx_from_mqtt() && !header.via_mqtt {
+        crate::neighbor_info::on_packet(&header, &data, snr_q4);
+    }
+
+    // Store & Forward keeps the texts of others too. A request with PKI has
+    // no channel, which counts as the primary one.
+    #[cfg(feature = "module-store-forward")]
+    let stored = crate::store_forward::on_packet(&header, &data, channel_index.unwrap_or(0));
 
     // C++ `wantPacket` -> `noteTierRequest`, before anything answers.
     crate::tier_radio::note_request(&header, &data, rx_sf_tier());
@@ -3040,18 +3152,30 @@ fn handle_received(
         nexus_text(&rx, queue)?;
         routing_feedback(&rx, queue, pending);
         let replied = answer_requests(&rx, queue, pending)?;
+        #[cfg(feature = "module-store-forward")]
+        let replied = replied || stored;
         ack_unless_replied(&rx, replied, queue, pending)?;
     }
 
-    let covered = crate::mqtt::uplink(&crate::mqtt::Uplink {
-        frame,
-        data: Some(&data),
-        channel_index,
-        pki: pki_used,
-        rx: rx_meta(snr_q4, rssi_dbm),
-    });
-    if !rx_from_mqtt() {
-        crate::mqtt::uplink_raw(frame, rx_meta(snr_q4, rssi_dbm), covered);
+    let traceroute = data.portnum == PortNum::TracerouteApp && !pki_used;
+    let with_our_hop = cfg!(feature = "mqtt-traceroute-hop")
+        && traceroute
+        && uplink_traceroute(
+            frame,
+            &header,
+            &data,
+            channel_index,
+            &reply_key,
+            rx_meta(snr_q4, rssi_dbm),
+        );
+    if !with_our_hop {
+        uplink(
+            frame,
+            &data,
+            channel_index,
+            pki_used,
+            rx_meta(snr_q4, rssi_dbm),
+        );
     }
     sniff_reply(&header, &data, queue, pending);
     if relay::may_relay(&header, state::our_num(), crate::routing::relays(&header)) {
@@ -3067,6 +3191,73 @@ fn handle_received(
         )?;
     }
     Ok(())
+}
+
+/// Hands a decoded packet to the brokers.
+fn uplink(
+    frame: &[u8],
+    data: &Data,
+    channel_index: Option<usize>,
+    pki: bool,
+    rx: crate::rx_meta::RxMeta,
+) {
+    let covered = crate::mqtt::uplink(&crate::mqtt::Uplink {
+        frame,
+        data: Some(data),
+        channel_index,
+        pki,
+        rx,
+    });
+    if !rx_from_mqtt() {
+        crate::mqtt::uplink_raw(frame, rx, covered);
+    }
+}
+
+/// The brokers get a traceroute with our hop in it, as the mesh does (C++
+/// `Router::handleReceived`); the raw uplink stays as heard. False when it
+/// could not be made: the original goes out then.
+#[inline(never)]
+fn uplink_traceroute(
+    frame: &[u8],
+    header: &PacketHeader,
+    data: &Data,
+    channel_index: Option<usize>,
+    key: &oximesh_crypto::ChannelKey,
+    rx: crate::rx_meta::RxMeta,
+) -> bool {
+    if !crate::mqtt::enabled() {
+        return false;
+    }
+    let Ok(mut route) = decode_route_discovery(data) else {
+        return false;
+    };
+    let our_num = state::our_num();
+    add_trace_hop(
+        &mut route,
+        data.request_id == 0,
+        hops_taken(header),
+        (header.to.as_u32() != our_num).then_some(our_num),
+        rx.snr_q4,
+    );
+    let mut updated = data.clone();
+    let mut sealed = [0u8; 255];
+    if encode_route_discovery(&route, &mut updated).is_err() {
+        return false;
+    }
+    let Ok(len) = encode_frame(header, &updated, key, &mut sealed) else {
+        return false;
+    };
+    let covered = crate::mqtt::uplink(&crate::mqtt::Uplink {
+        frame: &sealed[..len],
+        data: Some(&updated),
+        channel_index,
+        pki: false,
+        rx,
+    });
+    if !rx_from_mqtt() {
+        crate::mqtt::uplink_raw(frame, rx, covered);
+    }
+    true
 }
 
 /// What the receive path knows about a decoded packet for us (to us or
@@ -3146,6 +3337,11 @@ fn observe(
         },
     );
     crate::nexus::trace::on_packet(header, data, snr_q4, rssi_dbm, info.frequency_error_hz);
+
+    #[cfg(feature = "module-waypoint")]
+    crate::waypoints::on_packet(header.from.as_u32(), data);
+    #[cfg(feature = "module-serial")]
+    crate::serial_module::on_packet(header.from.as_u32(), data, rx.channel_index);
 
     let to_us = header.to == NodeNum::from_u32(state::our_num());
     let ingress = Ingress {
@@ -3342,7 +3538,7 @@ fn answer_requests(
                 let mut reply = Data::default();
                 if encode_neighbor_info(&info, &mut reply).is_ok() {
                     reply.set_request_id(header.id.as_u32());
-                    if send_data(queue, &reply_key, &reply_header(&header), &reply, false).is_ok() {
+                    if send_data(queue, reply_key, &reply_header(header), &reply, false).is_ok() {
                         NEIGHBOR_INFO_LAST_REPLY_MS.store(now, Ordering::Relaxed);
                         replied = true;
                     }
@@ -3369,6 +3565,23 @@ fn answer_requests(
             .is_ok();
         } else {
             ignored = true;
+        }
+    }
+
+    #[cfg(feature = "module-key-verification")]
+    if header.to.as_u32() == state::our_num() {
+        let channel = rx.channel_index.unwrap_or(0);
+        replied |= crate::key_verification::on_packet(header, data, channel, pki_used);
+    }
+
+    #[cfg(feature = "module-remote-hardware")]
+    if !pki_used {
+        let answer = rx
+            .channel_index
+            .and_then(|channel| crate::remote_hardware::on_packet(data, channel));
+        if let Some(mut reply) = answer {
+            reply.set_request_id(header.id.as_u32());
+            replied |= send_data(queue, reply_key, &reply_header(header), &reply, false).is_ok();
         }
     }
 
@@ -3706,8 +3919,6 @@ enum TelemetryAnswer {
 /// `allocReply`: each answers its own variant. A multi-hop broadcast
 /// request is only answered by SENSOR, ROUTER and ROUTER_LATE.
 fn telemetry_answer(request: &PacketHeader, data: &Data) -> TelemetryAnswer {
-    use oximesh_proto::meshtastic::Telemetry_::Variant;
-
     let multi_hop_broadcast =
         request.to.is_broadcast() && request.hop_limit.as_u8() < request.hop_start.as_u8();
     let answers_far = matches!(
@@ -3720,28 +3931,11 @@ fn telemetry_answer(request: &PacketHeader, data: &Data) -> TelemetryAnswer {
     let Ok(asked) = decode_telemetry(data) else {
         return TelemetryAnswer::Nothing;
     };
-    let time = state::epoch_now().unwrap_or(0);
-    let reply = |variant| oximesh_proto::meshtastic::Telemetry {
-        time,
-        r#variant: Some(variant),
-    };
-    match asked.variant {
-        Some(Variant::DeviceMetrics(_)) => {
-            TelemetryAnswer::Reply(crate::local_delivery::device_telemetry())
-        }
-        Some(Variant::LocalStats(_)) => {
-            TelemetryAnswer::Reply(crate::local_delivery::local_stats())
-        }
-        Some(Variant::EnvironmentMetrics(_)) => state::environment()
-            .map_or(TelemetryAnswer::Nothing, |metrics| {
-                TelemetryAnswer::Reply(reply(Variant::EnvironmentMetrics(metrics)))
-            }),
-        Some(Variant::PowerMetrics(_)) => state::power_metrics()
-            .map_or(TelemetryAnswer::Nothing, |metrics| {
-                TelemetryAnswer::Reply(reply(Variant::PowerMetrics(metrics)))
-            }),
-        _ => TelemetryAnswer::Nothing,
-    }
+    asked
+        .variant
+        .as_ref()
+        .and_then(crate::local_delivery::telemetry_reply)
+        .map_or(TelemetryAnswer::Nothing, TelemetryAnswer::Reply)
 }
 
 /// When we last sent our NodeInfo, for the reply throttle.
@@ -4079,20 +4273,23 @@ fn record_traffic(
                 traceroute_reply,
             );
         }
-        let seen = oximesh_nexus::commands::watch::Seen {
-            from: sample.from,
-            bytes: sample
-                .decoded
-                .map_or(sample.encrypted_len, |decoded| decoded.payload_len),
-            hops: sample.hop_start.saturating_sub(sample.hop_limit),
-            rssi_dbm: i32::from(rssi_dbm),
-            snr: f32::from(snr_q4) / 4.0,
-            frequency_error: frequency_error.unwrap_or(0) as f32,
-            relay: sample.relay_node,
-            port: sample.decoded.map(|decoded| decoded.port),
-            now_ms: state::now_ms(),
-        };
-        state::with_watchlist(|list| list.record(&seen));
+        #[cfg(not(feature = "no-cmd-watch"))]
+        {
+            let seen = oximesh_nexus::commands::watch::Seen {
+                from: sample.from,
+                bytes: sample
+                    .decoded
+                    .map_or(sample.encrypted_len, |decoded| decoded.payload_len),
+                hops: sample.hop_start.saturating_sub(sample.hop_limit),
+                rssi_dbm: i32::from(rssi_dbm),
+                snr: f32::from(snr_q4) / 4.0,
+                frequency_error: frequency_error.unwrap_or(0) as f32,
+                relay: sample.relay_node,
+                port: sample.decoded.map(|decoded| decoded.port),
+                now_ms: state::now_ms(),
+            };
+            state::with_watchlist(|list| list.record(&seen));
+        }
     }
 }
 
@@ -4101,15 +4298,15 @@ fn record_traffic(
 fn handle_opaque(
     header: &PacketHeader,
     frame: &[u8],
+    info: &oximesh_radio::RxInfo,
     snr_q4: i16,
-    coding_rate: Option<u8>,
     queue: &mut TxQueue,
 ) -> Result<(), oximesh_radio::RadioError> {
     record_traffic(
         header,
         None,
         header.channel.as_u8(),
-        coding_rate,
+        info.coding_rate,
         frame.len().saturating_sub(oximesh_mesh::packet::HEADER_LEN),
     );
     // C++ 2.8 never NAKs here: the routing auth gate rejects an unreadable
@@ -4123,11 +4320,23 @@ fn handle_opaque(
         );
         return Ok(());
     }
+    #[cfg(feature = "opaque-to-phone")]
+    if crate::opaque_phone::wanted(header) {
+        opaque_to_phone(header, frame, info.rssi_dbm, snr_q4);
+    }
     let covered = crate::mqtt::uplink_opaque(frame, rx_meta(snr_q4, 0));
     if !rx_from_mqtt() {
         crate::mqtt::uplink_raw(frame, rx_meta(snr_q4, 0), covered);
     }
     if !crate::opaque_relay::should_relay(header) {
+        return Ok(());
+    }
+    #[cfg(feature = "module-traffic-management")]
+    if crate::traffic_management::drop_unknown(header) {
+        logln!(
+            "traffic: too many unknown packets from 0x{:08X}",
+            header.from.as_u32()
+        );
         return Ok(());
     }
     // Nexus 2.8.301: a packet we already received intact that comes back
@@ -4248,6 +4457,26 @@ fn phone_packet(
     packet
 }
 
+/// The phone gets a packet we cannot decrypt as it is.
+#[cfg(feature = "opaque-to-phone")]
+#[inline(never)]
+fn opaque_to_phone(header: &PacketHeader, frame: &[u8], rssi_dbm: i16, snr_q4: i16) {
+    let mut packet = phone_packet(
+        header,
+        &Data::default(),
+        rssi_dbm,
+        snr_q4,
+        header.channel.as_u8(),
+        MeshPacket_::AckProofStatus::default(),
+        None,
+    );
+    let payload = &frame[oximesh_mesh::packet::HEADER_LEN..];
+    packet.payload_variant = Some(MeshPacket_::PayloadVariant::Encrypted(
+        heapless::Vec::from_slice(payload).unwrap_or_default(),
+    ));
+    state::queue_phone_packet(packet);
+}
+
 /// The packet is dropped here, but its sender was heard over our radio.
 fn note_rf_hear(header: &PacketHeader) {
     if !rx_from_mqtt() && !header.via_mqtt {
@@ -4277,6 +4506,8 @@ fn record_node(
     critical_section::with(|cs| {
         let mut nodes = state::NODES.borrow(cs).borrow_mut();
         let (mut position, mut device_metrics, mut environment) = (None, None, None);
+        #[cfg(feature = "module-status-message-rx")]
+        let mut status = None;
         let record = nodes.touch(header.from, now, snr_q4, hops, channel, header.via_mqtt);
         record.set_last_heard_epoch(epoch);
         record.heard_slot = heard_slot.or(record.heard_slot);
@@ -4354,6 +4585,10 @@ fn record_node(
                     }
                 }
             }
+            #[cfg(feature = "module-status-message-rx")]
+            PortNum::NodeStatusApp => {
+                status = oximesh_mesh::payload::decode_status_message(data).ok();
+            }
             _ => {}
         }
         // The satellite lists (C++ `nodePositions` and friends); a board
@@ -4367,6 +4602,10 @@ fn record_node(
         if let Some(metrics) = environment {
             nodes.set_environment(header.from, metrics, now);
         }
+        #[cfg(feature = "module-status-message-rx")]
+        if let Some(status) = status {
+            nodes.set_status(header.from, status, now);
+        }
     });
     state::mark_nodes_dirty();
 
@@ -4378,6 +4617,14 @@ fn record_node(
             } else {
                 state::push_direct_message(header.from.as_u32(), text);
             }
+            #[cfg(feature = "module-message-history")]
+            crate::message_history::on_text(
+                header.from.as_u32(),
+                header.to.as_u32(),
+                channel,
+                signed,
+                text,
+            );
             logln!(
                 "rx text: from=0x{:08X} len={} snr_q4={} {:?}",
                 header.from.as_u32(),
@@ -4522,7 +4769,18 @@ fn send_local_packet(
             crate::position::precision_for_channel(&state::channels().channels, channel_index);
         crate::position::cut_data(&mut data, precision);
     }
-    let peer = pki_allowed(data.portnum).then(|| pki_peer(to)).flatten();
+    let pki_wanted = pki_allowed(data.portnum)
+        && (packet.pki_encrypted
+            || !(state::is_plain_channel(channel_index)
+                // It says itself which of its packets go PKI encrypted.
+                || data.portnum == PortNum::KeyVerificationApp));
+    let peer = pki_wanted.then(|| pki_peer(to)).flatten();
+    #[cfg(feature = "module-key-verification")]
+    let peer = peer.or_else(|| {
+        let key = (data.portnum == PortNum::KeyVerificationApp)
+            .then(|| crate::key_verification::proof_key(to.as_u32()))??;
+        Some((state::pki_identity()?, key))
+    });
     // C++ `wouldEncryptWithPKC` + "refuse legacy DM": our own unicast that
     // should be PKI encrypted is not sent with the channel key when the
     // peer's key is unknown (receivers drop it as a legacy DM); the phone
@@ -4530,7 +4788,7 @@ fn send_local_packet(
     if !injected
         && peer.is_none()
         && !to.is_broadcast()
-        && pki_allowed(data.portnum)
+        && pki_wanted
         // Key verification exists to exchange keys: its first packet goes
         // out on the channel, as in C++.
         && data.portnum != PortNum::KeyVerificationApp
@@ -4915,6 +5173,16 @@ fn pki_peer(to: NodeNum) -> Option<(oximesh_crypto::PkiIdentity, [u8; 32])> {
     state::pki_identity().zip(state::peer_public_key(to.as_u32()))
 }
 
+/// The key to read a PKI packet from `from` with, and whether it is proven:
+/// that of a running key verification is not yet.
+fn pki_sender_key(from: u32) -> Option<([u8; 32], bool)> {
+    let known = state::peer_public_key(from).map(|key| (key, true));
+    #[cfg(feature = "module-key-verification")]
+    let known =
+        known.or_else(|| crate::key_verification::pending_key(from).map(|key| (key, false)));
+    known
+}
+
 /// Signs and encrypts one of our packets into `frame`: PKI to `peer`
 /// (channel byte 0), else with the channel `key`. With `sign`, a signable
 /// port is signed first, unless it goes PKI (C++ signs only its own
@@ -5096,10 +5364,7 @@ fn send_mesh_beacon(queue: &mut TxQueue) {
             )
             .unwrap_or(entry.hash);
             let link = state::lora_link(&target.lora, &target.channel_name);
-            (
-                hash,
-                Some((link, state::tx_power_dbm_in(target.lora.region))),
-            )
+            (hash, Some((link, state::tx_power_dbm_on(&target.lora))))
         } else {
             (entry.hash, None)
         };
@@ -5782,6 +6047,24 @@ mod tests {
         )
     }
 
+    /// Reticulum's packet ends at the RNode; the same bytes naming us as a
+    /// Meshtastic node, or a packet with an access code, go on.
+    #[cfg(feature = "persona-rnode")]
+    #[test]
+    fn only_a_certain_rnode_frame_skips_meshtastic() {
+        let _lock = crate::state::node_test_lock();
+        let rnode = crate::rnode::Engine::new();
+        let mut frame = [0u8; 60];
+        frame[0] = 0xB0;
+        frame[4..8].copy_from_slice(&0x0BAD_CAFEu32.to_le_bytes());
+        assert!(super::is_only_rnodes(&rnode, &frame));
+        frame[1] = 0x80;
+        assert!(!super::is_only_rnodes(&rnode, &frame));
+        frame[1] = 0;
+        frame[4..8].copy_from_slice(&crate::state::our_num().to_le_bytes());
+        assert!(!super::is_only_rnodes(&rnode, &frame));
+    }
+
     #[test]
     fn a_received_packet_reaches_the_phone_with_relay_and_signal() {
         use oximesh_mesh::{ChannelHash, HopLimit, HopStart, NodeNum, PacketHeader, PacketId};
@@ -6167,14 +6450,14 @@ mod tests {
     #[test]
     fn long_ip_frames_go_on_flrc_only() {
         let lora = crate::state::link_config();
-        let flrc = crate::flrc::link(
+        let flrc = crate::alt_modem::link(
             &lora,
-            &crate::flrc::Setting {
+            &crate::alt_modem::Setting::Flrc(crate::alt_modem::FlrcSetting {
                 bitrate_kbps: 1300,
                 cr: 2,
                 bt: 2,
                 preamble_bits: 32,
-            },
+            }),
         );
         let mut queue = TxQueue::new();
         assert!(!queue.push_ip(&[0x40; 300], lora));
@@ -6191,23 +6474,23 @@ mod tests {
     #[test]
     fn ip_frames_listen_one_frame_of_their_size() {
         use oximesh_mesh::relay;
-        let flrc = crate::flrc::link(
+        let flrc = crate::alt_modem::link(
             &crate::state::link_config(),
-            &crate::flrc::Setting {
+            &crate::alt_modem::Setting::Flrc(crate::alt_modem::FlrcSetting {
                 bitrate_kbps: 1300,
                 cr: 2,
                 bt: 2,
                 preamble_bits: 32,
-            },
+            }),
         );
         let mut queue = TxQueue::new();
         assert!(queue.push_ip(&[0x40; 510], flrc));
-        let largest = crate::flrc::packet_time_ms(510, &flrc);
-        assert_eq!(super::flrc_listen_ms(queue.front(), &flrc), largest);
+        let largest = crate::alt_modem::packet_time_ms(510, &flrc);
+        assert_eq!(super::alt_listen_ms(queue.front(), &flrc), largest);
         let mut other = TxQueue::new();
         other.push(&[1, 2, 3], TxSource::Local, relay::priority::DEFAULT);
-        assert_eq!(super::flrc_listen_ms(other.front(), &flrc), 2 * largest);
-        assert_eq!(super::flrc_listen_ms(None, &flrc), 2 * largest);
+        assert_eq!(super::alt_listen_ms(other.front(), &flrc), 2 * largest);
+        assert_eq!(super::alt_listen_ms(None, &flrc), 2 * largest);
     }
 
     #[test]
@@ -6273,6 +6556,10 @@ mod tests {
         // Not one of the two: the TX tier, as without a split.
         queue.push(&relay_frame(1, 12, 2), heard(8), priority::DEFAULT);
         assert_eq!(sfs(&queue), [6, 7, 7]);
+        // A send waits as long as the slowest detector's frames take.
+        let main = crate::tier_radio::at_sf(crate::state::link_config(), 5);
+        let slowest = crate::tier_radio::slowest_rx_link(main);
+        assert_eq!(slowest.spreading_factor(), Some(8));
         // Another relay on SF7 does not reach SF6, one on SF6 does.
         assert!(!queue.note_dupe(1, 10, 7, 1));
         queue.move_to_late_window(1, 10, 7, |_| 5_000);
@@ -6323,6 +6610,20 @@ mod tests {
         );
         queue.push(&relay_frame(1, 23, 2), TxSource::Local, 1);
         assert_eq!(sfs(&queue), [6, 7]);
+
+        // KEEP: out on the SF it was heard on, and only a relay there covers it.
+        let mut keep = oximesh_hybrid::multi_sf::madtest(3).unwrap().splits;
+        keep.meshtastic.mode = oximesh_hybrid::multi_sf::split_mode::KEEP;
+        crate::state::with_nexus_vault(|vault| {
+            vault.set_bytes(fields::TIER_SPLIT, &keep.encode());
+        });
+        let mut queue = TxQueue::new();
+        queue.push(&relay_frame(1, 30, 2), heard(6), priority::DEFAULT);
+        queue.push(&relay_frame(1, 31, 2), heard(7), priority::DEFAULT);
+        assert_eq!(sfs(&queue), [6, 7]);
+        assert!(!queue.note_dupe(1, 30, 7, 1));
+        assert!(queue.note_dupe(1, 30, 6, 1));
+        assert_eq!(sfs(&queue), [7]);
 
         // MeshCore, and power per tier.
         use oximesh_hybrid::multi_sf::protocol::MESHCORE;
@@ -6464,5 +6765,26 @@ mod tests {
 
         let expired = start.wrapping_add(airtime::max_rx_frame_ms(&link));
         assert!(!hold.active(expired, &link));
+    }
+
+    #[test]
+    fn a_frame_whose_header_was_read_is_never_cut_off() {
+        let link = link();
+        let mut hold = PreambleHold::new();
+        hold.hold(Millis::from_millis(100), &link);
+        let header = Millis::from_millis(130);
+        hold.header(header);
+
+        let max = airtime::max_rx_frame_ms(&link);
+        let last = header.wrapping_add(max - 1);
+        assert!(hold.active(last, &link));
+        assert!(!hold.peekable(last, &link));
+        assert!(!hold.active(header.wrapping_add(max), &link));
+
+        // The next preamble starts over.
+        let next = header.wrapping_add(max + 1);
+        hold.hold(next, &link);
+        let grace = next.wrapping_add(airtime::preamble_header_grace_ms(&link));
+        assert!(hold.peekable(grace, &link));
     }
 }

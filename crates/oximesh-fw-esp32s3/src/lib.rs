@@ -72,6 +72,8 @@ pub use oximesh_node::radio_task;
 pub use oximesh_node::state;
 #[cfg(feature = "storage")]
 pub mod oxi_backup;
+#[cfg(feature = "module-serial")]
+pub mod serial_task;
 #[cfg(feature = "storage")]
 pub mod storage;
 #[cfg(feature = "storage")]
@@ -281,6 +283,9 @@ fn board_info() -> oximesh_node::state::BoardInfo {
             (cfg!(feature = "module-hop-scaling"), "HOPSCALE"),
             (cfg!(feature = "persona-oxicore"), "OXICORE"),
             (cfg!(feature = "persona-rnode"), "RNODE"),
+            (cfg!(feature = "jenwan"), "JENWAN"),
+            (cfg!(feature = "jentag"), "JENTAG"),
+            (cfg!(feature = "ip-modem"), "IPMODEM"),
         ],
     }
 }

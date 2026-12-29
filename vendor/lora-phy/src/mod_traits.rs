@@ -32,6 +32,8 @@ pub trait InterfaceVariant {
 pub enum IrqState {
     /// Runs the loop until after the preamble has been received
     PreambleReceived,
+    /// A LoRa header was read: a frame we can decode is arriving
+    HeaderReceived,
     /// Runs the loop until the operation is fully complete
     Done,
     /// The channel activity detection finished and found activity
@@ -204,6 +206,15 @@ pub trait RadioKind {
     }
     /// Whether [`set_flrc`](Self::set_flrc) can switch this chip to FLRC.
     fn supports_flrc(&self) -> bool {
+        false
+    }
+    /// Switch the chip to GFSK (`Some`) or back to LoRa (`None`), as
+    /// [`set_flrc`](Self::set_flrc). `Ok(false)`: the driver has no GFSK.
+    async fn set_gfsk(&mut self, params: Option<GfskParams>) -> Result<bool, RadioError> {
+        Ok(params.is_none())
+    }
+    /// Whether [`set_gfsk`](Self::set_gfsk) can switch this chip to GFSK.
+    fn supports_gfsk(&self) -> bool {
         false
     }
     /// LR20xx only: send every LoRa packet with a raw coding rate the

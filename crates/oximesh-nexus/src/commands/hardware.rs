@@ -7,11 +7,13 @@ use core::fmt::Write as _;
 
 use oximesh_store::nexus_vault::fields;
 
-use crate::args::{atof, atoi};
+use crate::args::skip_token;
+#[cfg(any(test, feature = "traffic-management"))]
+use crate::context::TrafficSetting;
 use crate::context::{NexusContext, PowerChange};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
-use crate::response::Response;
+use crate::response::{Deferred, Response};
 
 command!(
     BRIGHTNESS,
@@ -71,11 +73,6 @@ command!(
 );
 command!(ACC, ["ACC"], Telemetry, "ACC", "Accelerometer sample", acc);
 
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
 /// `BRIGHTNESS [1-255]` (OxiMesh only; C++ changes it from its on-device
 /// menu): the screen's `DeviceUIConfig.screen_brightness`, saved and applied
 /// at once.
@@ -103,14 +100,60 @@ fn brightness(
     Ok(())
 }
 
+/// The commands that show what the sensors say, and so read them first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// `TELEMETRY`.
+    Telemetry,
+    /// `ENV`.
+    Env,
+    /// `POWER`.
+    Power,
+    /// `SENSORS`.
+    Sensors,
+}
+
+impl Reading {
+    /// Answers now, or once the sensors have been read.
+    pub(super) fn answer(
+        self,
+        context: &mut dyn NexusContext,
+        out: &mut Response,
+    ) -> Result<(), CommandError> {
+        if context.wait_for_readings() {
+            out.defer(Deferred::Reading(self));
+            return Ok(());
+        }
+        self.show(context, out)
+    }
+
+    /// Writes the answer from the latest readings.
+    pub fn show(
+        self,
+        context: &mut dyn NexusContext,
+        out: &mut Response,
+    ) -> Result<(), CommandError> {
+        match self {
+            Reading::Telemetry => super::telemetry::show(context, out),
+            Reading::Env => show_env(context, out),
+            Reading::Power => show_power(context, out),
+            Reading::Sensors => show_sensors(context, out),
+        }
+    }
+}
+
 fn env(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
+    Reading::Env.answer(context, out)
+}
+
+fn show_env(context: &mut dyn NexusContext, out: &mut Response) -> Result<(), CommandError> {
     let Some(reading) = context.environment() else {
         write!(out, "OM ENV: No sensor data available")?;
         return Ok(());
@@ -148,8 +191,12 @@ fn power(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
+    Reading::Power.answer(context, out)
+}
+
+fn show_power(context: &mut dyn NexusContext, out: &mut Response) -> Result<(), CommandError> {
     let channels = context
         .power_reading()
         .map(|reading| reading.channels)
@@ -213,25 +260,40 @@ fn pmgt(
         )?;
         return Ok(());
     }
-    let seconds = |offset: usize| atoi(&p[offset..]) as u32;
-    let change = if starts(p, "SAVING ") {
-        Some(PowerChange::Saving(p[7..].eq_ignore_ascii_case("ON")))
-    } else if starts(p, "SHUTDOWN ") {
-        Some(PowerChange::Shutdown(seconds(9)))
-    } else if starts(p, "BT_WAIT ") {
-        Some(PowerChange::BluetoothWait(seconds(8)))
-    } else if starts(p, "SDS ") {
-        Some(PowerChange::Sds(seconds(4)))
-    } else if starts(p, "LS ") {
-        Some(PowerChange::Ls(seconds(3)))
-    } else if starts(p, "MIN_WAKE ") {
-        Some(PowerChange::MinWake(seconds(9)))
+    let value = skip_token(p);
+    let on = value.eq_ignore_ascii_case("ON") || value == "1";
+    let number = crate::args::whole_number(value, 10).and_then(|secs| u32::try_from(secs).ok());
+    let ratio = crate::args::parse_decimal(value).filter(|ratio| *ratio >= 0.0);
+    let valid = if starts(p, "SAVING ") {
+        on || value.eq_ignore_ascii_case("OFF") || value == "0"
     } else if starts(p, "ADC ") {
-        Some(PowerChange::AdcMultiplier(atof(&p[4..])))
+        ratio.is_some()
+    } else {
+        number.is_some()
+    };
+    let seconds = number.unwrap_or(0);
+    let change = if starts(p, "SAVING ") {
+        Some(PowerChange::Saving(on))
+    } else if starts(p, "SHUTDOWN ") {
+        Some(PowerChange::Shutdown(seconds))
+    } else if starts(p, "BT_WAIT ") {
+        Some(PowerChange::BluetoothWait(seconds))
+    } else if starts(p, "SDS ") {
+        Some(PowerChange::Sds(seconds))
+    } else if starts(p, "LS ") {
+        Some(PowerChange::Ls(seconds))
+    } else if starts(p, "MIN_WAKE ") {
+        Some(PowerChange::MinWake(seconds))
+    } else if starts(p, "ADC ") {
+        Some(PowerChange::AdcMultiplier(ratio.unwrap_or(0.0) as f32))
     } else {
         None
     };
     match change {
+        Some(_) if !valid => {
+            let value = crate::args::capped(value, 20);
+            write!(out, "OM PMGT: Invalid value '{value}'. Not set.")?;
+        }
         Some(change) => {
             context.set_power_config(change);
             write!(out, "OM: Power Config Updated.")?;
@@ -253,7 +315,9 @@ fn inalm(
         write!(out, "OM INA Legacy Math: {}", if on { "ON" } else { "OFF" })?;
         return Ok(());
     }
-    let on = p.eq_ignore_ascii_case("ON") || p == "1";
+    let Some(on) = crate::args::on_off(out, p) else {
+        return Ok(());
+    };
     context.with_vault(&mut |vault| vault.set_u8(fields::INA_LEGACY_MATH, u8::from(on)));
     write!(
         out,
@@ -282,8 +346,12 @@ fn sensors(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
+    Reading::Sensors.answer(context, out)
+}
+
+fn show_sensors(context: &mut dyn NexusContext, out: &mut Response) -> Result<(), CommandError> {
     let devices = context.i2c_devices();
     let power = context.power_reading();
     let environment = context.environment();
@@ -377,14 +445,77 @@ fn sensors(
     Ok(())
 }
 
+#[cfg(not(any(test, feature = "traffic-management")))]
 fn tm(
     _invocation: &Invocation<'_>,
     _context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    // OxiMesh has no traffic management module yet: the C++ text of a
-    // build without it, for every form.
     write!(out, "OM TM: Module NOT compiled in.")?;
+    Ok(())
+}
+
+#[cfg(any(test, feature = "traffic-management"))]
+fn tm(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let Some(module) = context.traffic_management() else {
+        write!(out, "OM TM: Module NOT compiled in.")?;
+        return Ok(());
+    };
+    let args = invocation.args.trim();
+    let (name, value) = args.split_once(' ').unwrap_or((args, ""));
+    let is = |word: &str| name.eq_ignore_ascii_case(word);
+    if name.is_empty() {
+        // C++ also shows CH and RP, counters nothing raises any more; the
+        // undecodable packets are ours.
+        write!(
+            out,
+            "OM TM Stats:\nDP:{} RL:{} UK:{}",
+            module.positions, module.rate_limited, module.unknown
+        )?;
+        return Ok(());
+    }
+    if value.is_empty() && is("RESET") {
+        context.reset_traffic_management();
+        write!(out, "OM TM: Stats reset.")?;
+        return Ok(());
+    }
+    if value.is_empty() && is("CONFIG") {
+        write!(
+            out,
+            "OM TM Config:\nIN:{} RLW:{} RLM:{}\nUK:{}",
+            module.position_interval, module.rate_window, module.rate_max, module.unknown_max
+        )?;
+        return Ok(());
+    }
+    let setting = if is("DEDUP_INT") {
+        TrafficSetting::PositionInterval
+    } else if is("RATELIMIT_WIN") {
+        TrafficSetting::RateWindow
+    } else if is("RATELIMIT_MAX") {
+        TrafficSetting::RateMax
+    } else if is("UNKNOWN_TH") {
+        TrafficSetting::UnknownMax
+    } else if is("CACHE_HOPS") {
+        write!(
+            out,
+            "OM TM: CACHE_HOPS is not supported on this build. Not set."
+        )?;
+        return Ok(());
+    } else {
+        write!(out, "OM TM: Unknown sub-command.")?;
+        return Ok(());
+    };
+    match value.trim().parse::<u32>() {
+        Ok(value) if value <= i32::MAX as u32 => {
+            context.set_traffic_management(setting, value);
+            write!(out, "OM: TM Config Updated.")?;
+        }
+        _ => write!(out, "OM TM: Invalid value '{:.20}'. Not set.", value.trim())?,
+    }
     Ok(())
 }
 
@@ -394,7 +525,7 @@ fn acc(
     out: &mut Response,
 ) -> Result<(), CommandError> {
     if !invocation.args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     // No accelerometer driver yet: the C++ text of a build without one.
     write!(out, "OM Motion: Feature excluded.")?;

@@ -12,7 +12,7 @@ use core::fmt::Write as _;
 
 use oximesh_store::nexus_vault::fields;
 
-use crate::args::{atoi, skip_token, strtol};
+use crate::args::{int, skip_token};
 use crate::context::{GpioError, GpioMode, NexusContext};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -71,7 +71,7 @@ fn gpio(
             return Ok(());
         }
         // Not a number is no pin, not pin 0 as C++ `atoi` (review M-15).
-        let pin = number(sub);
+        let pin = int(sub);
         if !(0..=63).contains(&pin) {
             write!(out, "OM: Invalid Pin (0-63)")?;
             return Ok(());
@@ -101,7 +101,7 @@ fn gpio(
         write!(out, "OM: GPIO <W|R|M|WATCH> <pin>")?;
         return Ok(());
     }
-    let pin = number(p);
+    let pin = int(p);
     if !(0..=128).contains(&pin) {
         write!(out, "OM: Invalid Pin (0-128)")?;
         return Ok(());
@@ -113,9 +113,12 @@ fn gpio(
                 write!(out, "OM: Usage: GPIO W <pin> <H|L>")?;
                 return Ok(());
             }
-            let high = value.eq_ignore_ascii_case("H")
-                || value.eq_ignore_ascii_case("HIGH")
-                || atoi(value) > 0;
+            let is = |names: &[&str]| names.iter().any(|name| value.eq_ignore_ascii_case(name));
+            let high = is(&["H", "HIGH", "ON", "1"]);
+            if !high && !is(&["L", "LOW", "OFF", "0"]) {
+                write!(out, "OM: Usage: GPIO W <pin> <H|L>")?;
+                return Ok(());
+            }
             match context.gpio_write(pin as u8, high) {
                 Ok(()) => write!(
                     out,
@@ -157,13 +160,6 @@ fn gpio(
         _ => write!(out, "OM: GPIO [W|R|M|WATCH]")?,
     }
     Ok(())
-}
-
-/// The leading number, or -1 when there is none.
-fn number(text: &str) -> i32 {
-    strtol(text)
-        .0
-        .map_or(-1, |value| value.clamp(-1, 1_000) as i32)
 }
 
 #[cfg(test)]

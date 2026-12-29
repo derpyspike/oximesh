@@ -1,4 +1,4 @@
-//! Semtech LR2021 transceiver driver (LoRa, FLRC and ADS-B receive).
+//! Semtech LR2021 transceiver driver (LoRa, GFSK, FLRC and ADS-B receive).
 //!
 //! Ported from RadioLib 7.7.1 (`src/modules/LR2021/`), with the board-level
 //! behaviour Meshtastic/Nexus uses on real boards (`src/mesh/LR20x0Interface.cpp`
@@ -160,6 +160,8 @@ pub struct Lr2021<SPI, IV> {
     rx_freq_offset_hz: i32,
     /// FLRC while set: modulation and packet parameters program FLRC
     flrc: Option<FlrcParams>,
+    /// GFSK while set, read through [`Self::gfsk`]
+    gfsk: Option<GfskParams>,
     /// ADS-B receive: the OOK modem on 1090 MHz, no transmitting
     adsb: bool,
     /// Raw convolutional coding rate in every SetLoraModulationParams (C++
@@ -227,15 +229,22 @@ where
             rx_no_crc: false,
             rx_freq_offset_hz: 0,
             flrc: None,
+            gfsk: None,
             adsb: false,
             convolutional: 0,
             tcxo_ready: false,
         }
     }
 
-    /// The chip runs LoRa (neither FLRC nor ADS-B)
+    /// The chip runs LoRa (not FLRC, GFSK or ADS-B)
     fn lora(&self) -> bool {
-        self.flrc.is_none() && !self.adsb
+        self.flrc.is_none() && self.gfsk().is_none() && !self.adsb
+    }
+
+    /// The GFSK settings while the chip runs GFSK. Always `None` without the
+    /// `gfsk` feature, which leaves all GFSK code out.
+    fn gfsk(&self) -> Option<GfskParams> {
+        if cfg!(feature = "gfsk") { self.gfsk } else { None }
     }
 
     /// The side-detector table to the chip, unless empty or parked (a TX
@@ -577,7 +586,10 @@ where
                 if set(irq::TIMEOUT) {
                     return Err(RadioError::ReceiveTimeout);
                 }
-                if set(irq::PREAMBLE_DETECTED) || set(irq::LORA_HEADER_VALID) {
+                if set(irq::LORA_HEADER_VALID) {
+                    return Ok(Some(IrqState::HeaderReceived));
+                }
+                if set(irq::PREAMBLE_DETECTED) {
                     return Ok(Some(IrqState::PreambleReceived));
                 }
             }
@@ -636,6 +648,7 @@ where
         self.check_last_command().await?;
         self.set_packet_type(PACKET_TYPE_LORA).await?;
         self.flrc = None;
+        self.gfsk = None;
         self.adsb = false;
 
         // RadioLib setRfSwitchTable (LR2021_config.cpp:200-225)
@@ -815,6 +828,10 @@ where
                 .await?;
             return self.dcdc_workaround().await;
         }
+        if self.gfsk().is_some() {
+            // `set_gfsk` wrote them, and they keep until the next switch
+            return Ok(());
+        }
         if let Some(flrc) = self.flrc {
             return self
                 .write_modulation(OpCode::SetFlrcModulationParams, flrc_modulation_params(&flrc)?)
@@ -840,6 +857,10 @@ where
     async fn set_packet_params(&mut self, pkt_params: &PacketParams) -> Result<(), RadioError> {
         if self.adsb {
             return self.command(OpCode::SetOokPacketParams, &ADSB_OOK_PACKET).await;
+        }
+        if let Some(gfsk) = self.gfsk() {
+            let params = gfsk_packet_params(gfsk.preamble_bits, pkt_params.short_payload_length()?)?;
+            return self.command(OpCode::SetGfskPacketParams, &params).await;
         }
         if let Some(flrc) = self.flrc {
             let params = flrc_packet_params(flrc.preamble_bits, pkt_params.payload_length)?;
@@ -1034,6 +1055,39 @@ where
         Ok(true)
     }
 
+    fn supports_gfsk(&self) -> bool {
+        cfg!(feature = "gfsk")
+    }
+
+    async fn set_gfsk(&mut self, params: Option<GfskParams>) -> Result<bool, RadioError> {
+        if !cfg!(feature = "gfsk") {
+            return Ok(params.is_none());
+        }
+        let Some(params) = params else {
+            if self.gfsk.take().is_some() {
+                self.set_packet_type(PACKET_TYPE_LORA).await?;
+                if self.main_sync != 0 {
+                    self.command(OpCode::SetLoraSyncword, &[self.main_sync]).await?;
+                }
+            }
+            return Ok(true);
+        };
+        // Checked before the chip changes modem
+        let modulation = gfsk_modulation_params(&params)?;
+        let packet = gfsk_packet_params(params.preamble_bits, u8::MAX)?;
+        // RadioLib beginGFSK (LR2021.cpp:69-109), with the settings Nexus
+        // writes after it (LR20x0Interface.cpp `programAltModemFSK`)
+        self.set_packet_type(PACKET_TYPE_GFSK).await?;
+        self.command(OpCode::SetGfskModulationParams, &modulation).await?;
+        self.dcdc_workaround().await?;
+        self.command(OpCode::SetGfskPacketParams, &packet).await?;
+        self.command(OpCode::SetGfskCrcParams, &gfsk_crc_params()).await?;
+        self.command(OpCode::SetGfskSyncword, &gfsk_sync_word_params(params.sync_word))
+            .await?;
+        self.gfsk = Some(params);
+        Ok(true)
+    }
+
     fn set_convolutional(&mut self, raw: u8) -> bool {
         // C++ setConvolutionalCodingRate's check
         if !matches!(raw, 0 | CR_LI_CONVOLUTIONAL_4_6 | CR_LI_CONVOLUTIONAL_4_8) {
@@ -1166,6 +1220,16 @@ where
                 snr: Snr::from_quarter_db(0),
             });
         }
+        if self.gfsk().is_some() {
+            // GetGfskPacketStatus: RSSI only, as for FLRC
+            let mut buf = [0u8; 6];
+            self.read(&OpCode::GetGfskPacketStatus.bytes(), &mut buf).await?;
+            self.rx_detector = 0;
+            return Ok(PacketStatus {
+                rssi: Rssi::from_quarter_dbm(-2 * gfsk_rssi_raw(&buf)),
+                snr: Snr::from_quarter_db(0),
+            });
+        }
         if self.flrc.is_some() {
             // GetFlrcPacketStatus: FLRC has no SNR, coding rate or
             // frequency error
@@ -1245,6 +1309,7 @@ where
         let mask = match radio_mode {
             Some(RadioMode::Transmit) => irq::TX,
             Some(RadioMode::Receive(_)) if self.adsb => irq::ADSB_RX,
+            Some(RadioMode::Receive(_)) if self.gfsk().is_some() => irq::GFSK_RX,
             Some(RadioMode::Receive(_)) if self.flrc.is_some() => irq::FLRC_RX,
             Some(RadioMode::Receive(_)) => irq::RX,
             Some(RadioMode::ChannelActivityDetection) => irq::CAD,

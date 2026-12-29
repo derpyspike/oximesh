@@ -116,7 +116,8 @@ mod tests {
         let mut context = TestContext::default();
         let mut response = Response::new();
 
-        (HELP.run)(&invocation, &mut context, &mut response).unwrap();
+        HELP.answer(&invocation, &mut context, &mut response)
+            .unwrap();
 
         assert_eq!(response.reply(), "OM: Paging FIREWALL help...\n");
         let report = response.report_text();

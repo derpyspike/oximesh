@@ -12,7 +12,8 @@
 use heapless::String;
 
 /// Number of tabs in the carousel.
-pub const TAB_COUNT: usize = 12;
+pub const TAB_COUNT: usize =
+    12 + cfg!(feature = "canned") as usize + cfg!(feature = "waypoints") as usize;
 
 /// One screen in the status carousel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,12 @@ pub enum Tab {
     ChannelMessages,
     /// Received direct messages.
     DirectMessages,
+    /// The canned messages, to send one.
+    #[cfg(feature = "canned")]
+    Canned,
+    /// Waypoints of the mesh.
+    #[cfg(feature = "waypoints")]
+    Waypoints,
     /// LoRa modem configuration.
     LoRa,
     /// GNSS fix and per-constellation satellite counts.
@@ -50,6 +57,10 @@ impl Tab {
         Self::NodeDb,
         Self::ChannelMessages,
         Self::DirectMessages,
+        #[cfg(feature = "canned")]
+        Self::Canned,
+        #[cfg(feature = "waypoints")]
+        Self::Waypoints,
         Self::LoRa,
         Self::Gps,
         Self::Radio,
@@ -62,20 +73,7 @@ impl Tab {
 
     /// Zero-based position in the carousel.
     pub const fn index(self) -> usize {
-        match self {
-            Self::NodeInfo => 0,
-            Self::NodeDb => 1,
-            Self::ChannelMessages => 2,
-            Self::DirectMessages => 3,
-            Self::LoRa => 4,
-            Self::Gps => 5,
-            Self::Radio => 6,
-            Self::OxiCore => 7,
-            Self::OxiRNode => 8,
-            Self::System => 9,
-            Self::Ram => 10,
-            Self::About => 11,
-        }
+        self as usize
     }
 
     /// One-based number shown in the header bar.
@@ -85,38 +83,12 @@ impl Tab {
 
     /// The tab before this one.
     pub const fn previous(self) -> Self {
-        match self {
-            Self::NodeInfo => Self::About,
-            Self::NodeDb => Self::NodeInfo,
-            Self::ChannelMessages => Self::NodeDb,
-            Self::DirectMessages => Self::ChannelMessages,
-            Self::LoRa => Self::DirectMessages,
-            Self::Gps => Self::LoRa,
-            Self::Radio => Self::Gps,
-            Self::OxiCore => Self::Radio,
-            Self::OxiRNode => Self::OxiCore,
-            Self::System => Self::OxiRNode,
-            Self::Ram => Self::System,
-            Self::About => Self::Ram,
-        }
+        Self::ALL[(self.index() + TAB_COUNT - 1) % TAB_COUNT]
     }
 
     /// The tab after this one.
     pub const fn next(self) -> Self {
-        match self {
-            Self::NodeInfo => Self::NodeDb,
-            Self::NodeDb => Self::ChannelMessages,
-            Self::ChannelMessages => Self::DirectMessages,
-            Self::DirectMessages => Self::LoRa,
-            Self::LoRa => Self::Gps,
-            Self::Gps => Self::Radio,
-            Self::Radio => Self::OxiCore,
-            Self::OxiCore => Self::OxiRNode,
-            Self::OxiRNode => Self::System,
-            Self::System => Self::Ram,
-            Self::Ram => Self::About,
-            Self::About => Self::NodeInfo,
-        }
+        Self::ALL[(self.index() + 1) % TAB_COUNT]
     }
 
     /// Short title shown in the inverted header bar.
@@ -126,6 +98,10 @@ impl Tab {
             Self::NodeDb => "NODES",
             Self::ChannelMessages => "CHAN",
             Self::DirectMessages => "DMS",
+            #[cfg(feature = "canned")]
+            Self::Canned => "SEND",
+            #[cfg(feature = "waypoints")]
+            Self::Waypoints => "WAYPT",
             Self::LoRa => "LORA",
             Self::Gps => "GPS",
             Self::Radio => "RADIO",
@@ -351,6 +327,12 @@ pub struct UiView<'a> {
     pub channel_messages: &'a [ChatRow],
     /// Received direct messages, newest first.
     pub direct_messages: &'a [ChatRow],
+    /// The rows of the canned messages.
+    #[cfg(feature = "canned")]
+    pub canned: &'a [String<40>],
+    /// One line per waypoint, newest first.
+    #[cfg(feature = "waypoints")]
+    pub waypoints: &'a [String<40>],
     /// LoRa screen.
     pub lora: LoRaView,
     /// GNSS screen.
@@ -382,15 +364,6 @@ mod tests {
     #[test]
     fn tabs_rotate_in_order() {
         assert_eq!(Tab::NodeInfo.next(), Tab::NodeDb);
-        assert_eq!(Tab::NodeDb.next(), Tab::ChannelMessages);
-        assert_eq!(Tab::ChannelMessages.next(), Tab::DirectMessages);
-        assert_eq!(Tab::DirectMessages.next(), Tab::LoRa);
-        assert_eq!(Tab::LoRa.next(), Tab::Gps);
-        assert_eq!(Tab::Gps.next(), Tab::Radio);
-        assert_eq!(Tab::Radio.next(), Tab::OxiCore);
-        assert_eq!(Tab::OxiCore.next(), Tab::OxiRNode);
-        assert_eq!(Tab::OxiRNode.next(), Tab::System);
-        assert_eq!(Tab::System.next(), Tab::Ram);
         assert_eq!(Tab::Ram.next(), Tab::About);
         assert_eq!(Tab::About.next(), Tab::NodeInfo);
         assert_eq!(Tab::NodeInfo.previous(), Tab::About);
@@ -422,6 +395,6 @@ mod tests {
             assert_eq!(tab.number(), index + 1);
         }
         assert_eq!(Tab::About.number(), super::TAB_COUNT);
-        assert_eq!(Tab::Ram.number(), 11);
+        assert_eq!(Tab::Ram.number(), super::TAB_COUNT - 1);
     }
 }

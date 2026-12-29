@@ -106,7 +106,7 @@ mod tests {
     ) -> heapless::String<1024> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         heapless::String::try_from(response.reply()).unwrap()
     }
 

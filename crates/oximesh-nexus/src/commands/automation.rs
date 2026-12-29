@@ -389,8 +389,10 @@ fn group(
         let name = p[4..]
             .trim_start_matches(' ')
             .trim_end_matches([' ', '\t', '\r', '\n']);
-        if name.is_empty() {
-            write!(out, "OM: Usage GROUP ADD <name>")?;
+        // /nexus-group takes one word: a name with a space could never be
+        // called.
+        if name.is_empty() || name.contains(' ') {
+            write!(out, "OM: Usage GROUP ADD <name> (one word, max 8)")?;
             return Ok(());
         }
         // Compared as stored (8 bytes), so a longer name is not added twice
@@ -613,14 +615,20 @@ fn cron(
         }
     } else if starts("REM ") {
         // A missing or garbage id was C++ atoi's 0: job 0 (review NX-10).
-        let id = crate::args::number_in(&p[4..], 0..=7).map_or(-1, |id| id as i32);
+        let id = crate::args::int(&p[4..]);
         if (0..8).contains(&id) {
+            let mut was = false;
             context.with_vault(&mut |vault| {
                 let mut job = cron_job(vault, id as usize);
+                was = job.active;
                 job.active = false;
                 set_cron_job(vault, id as usize, &job);
             });
-            write!(out, "OM: CRON Job {id} REMOVED.")?;
+            if was {
+                write!(out, "OM: CRON Job {id} REMOVED.")?;
+            } else {
+                write!(out, "OM: No CRON Job {id}.")?;
+            }
         } else {
             write!(out, "OM: Invalid CRON ID")?;
         }

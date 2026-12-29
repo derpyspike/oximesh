@@ -98,7 +98,13 @@ fn trace_sf(
             }
         }
         TraceStart::Busy => write!(out, "OM: Trace busy. Try again.")?,
-        TraceStart::Failed => write!(out, "OM: Trace failed to start")?,
+        TraceStart::Failed => write!(
+            out,
+            "OM: Trace failed to start: {}",
+            context
+                .tx_blocked()
+                .unwrap_or("our own node, or less than 15 s since the last trace")
+        )?,
     }
     Ok(())
 }
@@ -111,8 +117,7 @@ fn trace(
     let target = invocation.args.trim_start_matches(' ');
     if target.is_empty() && !invocation.line.contains(' ') {
         // C++ only knows "TRACE <...>".
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Err(CommandError::UnknownCommand);
+        return Err(CommandError::Usage);
     }
     let node = find_node(context, target);
     if node == 0 {
@@ -122,7 +127,13 @@ fn trace(
     match context.start_trace(node) {
         TraceStart::Started => write!(out, "OM: Starting trace to !{node:08x}...")?,
         TraceStart::Busy => write!(out, "OM: Trace busy. Try again.")?,
-        TraceStart::Failed => write!(out, "OM: Trace failed to start")?,
+        TraceStart::Failed => write!(
+            out,
+            "OM: Trace failed to start: {}",
+            context
+                .tx_blocked()
+                .unwrap_or("our own node, or less than 15 s since the last trace")
+        )?,
     }
     Ok(())
 }
@@ -150,7 +161,7 @@ mod tests {
         let mut context = TestContext::default();
         assert_eq!(
             run(&mut context, "/nexus-local TRACE"),
-            "OM: Unknown command 'TRACE'"
+            "OM: Usage: TRACE <!id|name>"
         );
         assert_eq!(
             run(&mut context, "/nexus-local TR nobody"),
@@ -166,7 +177,10 @@ mod tests {
         );
         context.tracing = false;
         let own = std::format!("/nexus-local TRACE !{:08x}", context.system.node_num);
-        assert_eq!(run(&mut context, &own), "OM: Trace failed to start");
+        assert_eq!(
+            run(&mut context, &own),
+            "OM: Trace failed to start: our own node, or less than 15 s since the last trace"
+        );
     }
 
     #[test]

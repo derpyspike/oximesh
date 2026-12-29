@@ -44,7 +44,7 @@ impl Family {
 }
 
 /// `[radio]` keys that are settings, not pins.
-const RADIO_SETTINGS: [&str; 12] = [
+const RADIO_SETTINGS: [&str; 13] = [
     "kind",
     "rf_switch",
     "irq_dio",
@@ -53,6 +53,7 @@ const RADIO_SETTINGS: [&str; 12] = [
     "lr2021_gpio_high",
     "dio2_rf_switch",
     "tcxo_voltage_mv",
+    "tcxo_optional",
     "dcdc",
     "rx_boost",
     "tx_gain",
@@ -241,6 +242,9 @@ pub fn generate(boards_dir: &Path, family: Family, board: &str, out: &Path) {
          /// Radio TCXO supply in millivolts; 0 when the radio uses a crystal.\n\
          #[allow(dead_code)]\n\
          pub const RADIO_TCXO_MV: u16 = {};\n\
+         /// The radio may have a crystal instead of the TCXO (SX126x).\n\
+         #[allow(dead_code)]\n\
+         pub const RADIO_TCXO_OPTIONAL: bool = {};\n\
          /// The radio drives its RF switch from DIO2.\n\
          #[allow(dead_code)]\n\
          pub const RADIO_DIO2_RF_SWITCH: bool = {};\n\
@@ -256,6 +260,7 @@ pub fn generate(boards_dir: &Path, family: Family, board: &str, out: &Path) {
         setting("tcxo_voltage_mv")
             .and_then(Value::as_integer)
             .unwrap_or(0),
+        flag("tcxo_optional"),
         flag("dio2_rf_switch"),
         flag("dcdc"),
         flag("rx_boost"),

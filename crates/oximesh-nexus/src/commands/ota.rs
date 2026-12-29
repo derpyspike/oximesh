@@ -9,12 +9,37 @@
 use core::fmt::Write as _;
 
 use crate::command::{Category, CommandSpec, Scope};
-use crate::context::{AppSlot, NexusContext, OtaMode};
+use crate::context::NexusContext;
+#[cfg(any(test, feature = "app-slots"))]
+use crate::context::{AppSlot, OtaMode};
 use crate::error::CommandError;
 use crate::invocation::Invocation;
 use crate::response::Response;
 
+/// The three commands on a board without app slots (nRF52): one answer, and
+/// none of their report in the image.
+#[cfg(not(feature = "app-slots"))]
+pub const NO_SLOTS: CommandSpec = CommandSpec {
+    names: &["WIFIOTA", "OTA", "OTAINFO", "OTAMODE", "ROLLBACK"],
+    usage: help_text!("WIFIOTA"),
+    summary: help_text!("ESP32 only"),
+    category: Category::System,
+    scope: Scope::Any,
+    run: no_slots,
+};
+
+#[cfg(not(feature = "app-slots"))]
+fn no_slots(
+    _invocation: &Invocation<'_>,
+    _context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    write!(out, "OM WIFIOTA:\nOnly available on ESP32")?;
+    Ok(())
+}
+
 /// `WIFIOTA` / `OTA` / `OTAINFO`.
+#[cfg(any(test, feature = "app-slots"))]
 pub const WIFIOTA: CommandSpec = CommandSpec {
     names: &["WIFIOTA", "OTA", "OTAINFO"],
     usage: help_text!("WIFIOTA"),
@@ -25,6 +50,7 @@ pub const WIFIOTA: CommandSpec = CommandSpec {
 };
 
 /// `OTAMODE`.
+#[cfg(any(test, feature = "app-slots"))]
 pub const OTAMODE: CommandSpec = CommandSpec {
     names: &["OTAMODE"],
     usage: help_text!("OTAMODE [MT|AB]"),
@@ -35,6 +61,7 @@ pub const OTAMODE: CommandSpec = CommandSpec {
 };
 
 /// `ROLLBACK`.
+#[cfg(any(test, feature = "app-slots"))]
 pub const ROLLBACK: CommandSpec = CommandSpec {
     names: &["ROLLBACK"],
     usage: help_text!("ROLLBACK"),
@@ -70,6 +97,7 @@ fn ota(
     Ok(())
 }
 
+#[cfg(any(test, feature = "app-slots"))]
 fn wifiota(
     _invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -116,6 +144,7 @@ fn wifiota(
     Ok(())
 }
 
+#[cfg(any(test, feature = "app-slots"))]
 fn otamode(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -134,8 +163,7 @@ fn otamode(
         }
         return Ok(());
     } else {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Ok(());
+        return Err(CommandError::Usage);
     };
     match context.set_ota_mode(mode) {
         Ok(()) if mode == OtaMode::AB => {
@@ -147,6 +175,7 @@ fn otamode(
     Ok(())
 }
 
+#[cfg(any(test, feature = "app-slots"))]
 fn rollback(
     _invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -184,7 +213,7 @@ mod tests {
     fn run(spec: CommandSpec, line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response
     }
 
@@ -252,7 +281,7 @@ mod tests {
         );
         assert_eq!(
             run(OTAMODE, "/nexus-local OTAMODE x", &mut context).reply(),
-            "OM: Unknown command 'OTAMODE x'"
+            "OM: Usage: OTAMODE [MT|AB]"
         );
     }
 

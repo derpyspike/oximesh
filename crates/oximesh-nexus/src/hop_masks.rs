@@ -118,16 +118,12 @@ pub fn outgoing(vault: &NexusVault, channel: u8, port: Option<u32>) -> Option<(u
     result
 }
 
-/// C++ `loadVault`: starts above 7 become 0, limits above 7 or below the
-/// start become 7.
+/// C++ `loadVault`: starts above 7 become 0, limits above 7 become 7. A
+/// limit below the start is how a mask looks normally (3 hops used of 7).
 pub fn on_vault_loaded(vault: &mut NexusVault) {
     let fix = |mask: HopMask| {
         let start = if mask.start <= 7 { mask.start } else { 0 };
-        let limit = if mask.limit <= 7 && mask.limit >= mask.start {
-            mask.limit
-        } else {
-            7
-        };
+        let limit = if mask.limit <= 7 { mask.limit } else { 7 };
         HopMask {
             active: mask.active,
             start,
@@ -221,11 +217,10 @@ mod tests {
             HopMask {
                 active: true,
                 start: 0,
-                // C++ compares the limit with the raw start (9).
-                limit: 7
+                limit: 3
             }
         );
-        assert_eq!(channel(&vault, 0).limit, 7);
+        assert_eq!(channel(&vault, 0).limit, 2);
         assert_eq!(port(&vault, 4).limit, 7);
         assert_eq!(port(&vault, 4).start, 2);
     }

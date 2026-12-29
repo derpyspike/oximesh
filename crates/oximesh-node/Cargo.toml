@@ -38,6 +38,8 @@ no-cad = []
 # and its parity tests land. Core modules (Admin, NodeInfo, Text, Routing,
 # Traceroute, Position, DeviceTelemetry) are always compiled.
 module-neighbor-info = []
+# Neighbours learned from the packets heard, not from the NodeDB.
+module-neighbor-info-rx = ["module-neighbor-info"]
 module-environment-telemetry = []
 module-power-telemetry = []
 module-detection-sensor = []
@@ -45,15 +47,30 @@ module-canned-message = []
 module-external-notification = []
 module-serial = []
 module-remote-hardware = []
+# Packets we cannot decrypt go to the phone (Nexus FEATURES OPAQUE and PKI).
+opaque-to-phone = ["oximesh-nexus/opaque-to-phone"]
+# A traceroute reaches the MQTT brokers with our own hop in it.
+mqtt-traceroute-hop = []
+# `/nexus FULLCONFIGDUMP`: every config field (~16 KB of flash).
+cmd-full-config-dump = ["oximesh-nexus/cmd-full-config-dump"]
+# The node as a LoRaWAN end device (`/nexus JW`).
+jenwan = ["dep:oximesh-lorawan", "oximesh-nexus/jenwan"]
+# A tag of the owner's OpenHaystack app, next to our own Bluetooth advertising.
+jentag = ["oximesh-nexus/jentag"]
+module-waypoint = ["oximesh-module/waypoint"]
+# The received texts survive a reboot (C++ `MessageStore`, its file); wants PSRAM.
+module-message-history = []
 module-status-message = []
+# Keeps the status each node sends and shows it to a phone that connects.
+module-status-message-rx = ["module-status-message"]
 module-mesh-beacon = []
 # Updates in checked blocks over the radio and the phone API
 # (`docs/ota-plan.md`). Needs A/B app slots: ESP32-S3 only.
 radio-ota = ["dep:oximesh-ota", "oximesh-nexus/radio-ota"]
-module-key-verification = []
+module-key-verification = ["oximesh-phone/key-verification"]
 module-tak = []
 module-store-forward = []
-module-traffic-management = []
+module-traffic-management = ["oximesh-nexus/traffic-management"]
 module-hop-scaling = []
 # No Meshtastic on the air: its config, storage, identity and phone API
 # stay (the app still configures the node), but nothing Meshtastic is sent
@@ -98,10 +115,18 @@ no-cmd-watch = ["oximesh-nexus/no-cmd-watch"]
 no-cmd-noise = ["oximesh-nexus/no-cmd-noise"]
 no-cmd-presetscan = ["oximesh-nexus/no-cmd-presetscan"]
 no-cmd-lna = ["oximesh-nexus/no-cmd-lna"]
+no-cmd-bleota = ["oximesh-nexus/no-cmd-bleota"]
+no-cmd-fwstats = ["oximesh-nexus/no-cmd-fwstats"]
+no-cmd-ratelimit = ["oximesh-nexus/no-cmd-ratelimit"]
+no-cmd-fsig = ["oximesh-nexus/no-cmd-fsig"]
+no-cmd-hopscale = ["oximesh-nexus/no-cmd-hopscale"]
+no-cmd-sfrole = ["oximesh-nexus/no-cmd-sfrole"]
 thin-mobile = ["oximesh-nexus/thin-mobile"]
 # XModem file transfer with the phone app and the file list in the
 # handshake (C++ `xmodem.cpp`, `STATE_SEND_FILEMANIFEST`).
 xmodem = ["oximesh-store/xmodem", "oximesh-phone/xmodem"]
+# The commands of the two app slots (ESP32).
+app-slots = ["oximesh-nexus/app-slots"]
 # Super deep sleep commands and winter mode (ESP32).
 deep-sleep = ["oximesh-nexus/deep-sleep"]
 no-gpio = ["oximesh-nexus/no-gpio"]
@@ -109,6 +134,9 @@ no-gpio = ["oximesh-nexus/no-gpio"]
 # JRAW (boards that always have an LR2021). The firmware also turns on the
 # radio driver's `adsb`.
 adsb = []
+# Nexus `SETFSK`: the mesh link on FSK (SX126x, LR2021). The firmware also
+# turns on the radio driver's `gfsk`.
+gfsk = ["oximesh-nexus/gfsk"]
 # IP modem: IPv4/IPv6 between a TCP client and the radio (`ip_modem`).
 ip-modem = []
 # Frames up to 511 bytes on an LR2021's FLRC (IP frames): builds that can
@@ -127,6 +155,7 @@ oximesh-meshcore.workspace = true
 oximesh-meshcore-companion.workspace = true
 oximesh-firewall.workspace = true
 oximesh-hybrid.workspace = true
+oximesh-lorawan = { workspace = true, optional = true }
 oximesh-mesh.workspace = true
 micropb.workspace = true
 oximesh-module.workspace = true

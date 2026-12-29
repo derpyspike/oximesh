@@ -57,8 +57,7 @@ fn set_rebroadcast(
     let args = invocation.args.trim_start_matches(' ');
     let set = invocation.command.eq_ignore_ascii_case("SETREBROADCAST");
     if set == args.is_empty() {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Err(CommandError::UnknownCommand);
+        return Err(CommandError::Usage);
     }
     if !set {
         let mode = context.lora().rebroadcast_mode;
@@ -83,11 +82,14 @@ fn set_rebroadcast(
     } else if is(&["CORE", "CORE_ONLY"]) {
         5
     } else if args.starts_with(|c: char| c.is_ascii_digit()) {
-        crate::args::atoi(args)
+        crate::args::int(args)
     } else {
         -1
     };
-    if (0..=5).contains(&mode) {
+    // The admin path turns it into ALL for a router (C++ too).
+    if mode == 4 && matches!(context.config_view().role, 2 | 11) {
+        write!(out, "OM: Not set: a router can't use NONE")?;
+    } else if (0..=5).contains(&mode) {
         context.set_rebroadcast_mode(mode as u32);
         write!(
             out,
@@ -139,7 +141,9 @@ fn switch(
         write!(out, "OM: {name} is {state}")?;
         return Ok(());
     }
-    on = argument.eq_ignore_ascii_case("ON") || argument == "1";
+    let Some(on) = crate::args::on_off(out, argument) else {
+        return Ok(());
+    };
     context.with_vault(&mut |vault| vault.set_u8(field, u8::from(on)));
     let state = if on { "ON" } else { "OFF" };
     write!(out, "OM: {name} set to {state}")?;
@@ -155,7 +159,7 @@ mod tests {
     fn run(spec: CommandSpec, line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response
     }
 
@@ -184,7 +188,7 @@ mod tests {
                 "/nexus-local CLIENTALWAYS maybe",
                 &mut context
             ),
-            "OM: Client Always set to OFF"
+            "OM: 'maybe' is not ON or OFF. Not set."
         );
         assert_eq!(
             reply(BASETEXTS, "/nexus-local BASETEXTS 1", &mut context),
@@ -213,7 +217,7 @@ mod tests {
         assert_eq!(
             run(
                 SETREBROADCAST,
-                "/nexus-local SETREBROADCAST 5x",
+                "/nexus-local SETREBROADCAST 5",
                 &mut context
             )
             .reply(),
@@ -230,11 +234,11 @@ mod tests {
         );
         assert_eq!(
             run(SETREBROADCAST, "/nexus-local SETREBROADCAST", &mut context).reply(),
-            "OM: Unknown command 'SETREBROADCAST'"
+            "OM: Usage: SETREBROADCAST <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|0-5>"
         );
         assert_eq!(
             run(SETREBROADCAST, "/nexus-local REBROADCAST ALL", &mut context).reply(),
-            "OM: Unknown command 'REBROADCAST ALL'"
+            "OM: Usage: SETREBROADCAST <ALL|ALL_SKIP|LOCAL|KNOWN|NONE|CORE|0-5>"
         );
     }
 }

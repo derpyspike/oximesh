@@ -87,8 +87,8 @@ node's radio with Meshtastic (and OxiRNode) in one of these ways:
   heard at once: `TIER MADRID` puts MeshCore on SF8. Adverts, replies and
   relays go out on the tier that carries MeshCore. See `TIER` in
   [`nexus-coverage.md`](nexus-coverage.md).
-- **FLRC (LR2021, `SETFLRC`).** All three protocols share the FLRC link;
-  only FLRC peers hear them.
+- **FSK and FLRC (`SETFSK`, `SETFLRC`).** All three protocols share that
+  link; only peers on the same modem and settings hear them.
 
 OxiCore uses the node's Meshtastic frequency, bandwidth and SF (or its
 TIER). There is no separate OxiCore radio setting; changing the radio in

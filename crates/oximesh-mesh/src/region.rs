@@ -687,6 +687,31 @@ impl RadioPlan {
     }
 }
 
+/// The TX power limit of a wide channel in dBm, where it is below the
+/// region's (OxiMesh; C++ knows only the region's). EU_866's 500 mW are for
+/// channels up to 200 kHz; a wider one there, and the 1000 kHz of the Maxi
+/// presets anywhere from 863 to 868 MHz, may use 25 mW (Decision (EU)
+/// 2025/105; in Spain CNAF 2026, UN-111).
+pub fn wide_channel_limit_dbm(region: RegionCode, mhz: f32, bandwidth_khz: f32) -> Option<i8> {
+    let wide = (region == RegionCode::Eu866 && bandwidth_khz > 200.0)
+        || ((863.0..868.0).contains(&mhz) && bandwidth_khz > 500.0);
+    wide.then_some(14)
+}
+
+/// The TX power limit of `lora` in dBm: the region's, less on a wide channel
+/// ([`wide_channel_limit_dbm`]).
+pub fn power_limit_dbm(lora: &LoRaConfig) -> i8 {
+    let limit = region_info(lora.region).power_limit_dbm as i8;
+    if lora.use_preset {
+        return limit;
+    }
+    let bandwidth_khz = bw_code_to_khz(lora.bandwidth);
+    match wide_channel_limit_dbm(lora.region, lora.override_frequency, bandwidth_khz) {
+        Some(wide) => limit.min(wide),
+        None => limit,
+    }
+}
+
 /// Mirrors `RadioInterface::applyModemConfig()` for the radio parameters.
 ///
 /// `stored_channel_name` is the primary channel's stored name; empty means
@@ -730,7 +755,7 @@ pub fn plan(lora: &LoRaConfig, stored_channel_name: &str) -> RadioPlan {
             .unwrap_or_else(|| mhz_to_hz(bandwidth_khz / 1000.0)),
         spreading_factor,
         coding_rate,
-        power_limit_dbm: region.power_limit_dbm as i8,
+        power_limit_dbm: power_limit_dbm(&lora),
     }
 }
 
@@ -1274,5 +1299,31 @@ mod tests {
         let int = hz / SCALED;
         let frac = hz - int * SCALED;
         (int << 14) + (((frac << 14) + (SCALED >> 1)) / SCALED)
+    }
+
+    /// EU_866's 500 mW are for channels up to 200 kHz.
+    #[test]
+    fn a_wide_channel_has_less_power() {
+        let mut lora = lora(RegionCode::Eu866, ModemPreset::LiteFast);
+        assert_eq!(power_limit_dbm(&lora), 27);
+        lora.use_preset = false;
+        lora.override_frequency = 863.5;
+        for (code, limit) in [(62, 27), (125, 27), (250, 14), (500, 14), (1000, 14)] {
+            lora.bandwidth = code;
+            assert_eq!(power_limit_dbm(&lora), limit, "{code} kHz");
+            assert_eq!(plan(&lora, "").power_limit_dbm, limit);
+        }
+        // NAP-5 stays as it is, and so does EU_868's own band.
+        lora.bandwidth = 125;
+        lora.override_frequency = 871.0;
+        assert_eq!(power_limit_dbm(&lora), 27);
+        lora.region = RegionCode::Eu868;
+        lora.bandwidth = 250;
+        lora.override_frequency = 869.525;
+        assert_eq!(power_limit_dbm(&lora), 27);
+        // 1000 kHz at 863.5 MHz under another region of the band.
+        lora.bandwidth = 1000;
+        lora.override_frequency = 863.5;
+        assert_eq!(power_limit_dbm(&lora), 14);
     }
 }

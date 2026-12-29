@@ -7,16 +7,16 @@
 
 use core::fmt::Write as _;
 
-use embassy_futures::select::{select, Either};
+use embassy_futures::select::{select3, Either3};
 use embassy_nrf::bind_interrupts;
 use embassy_nrf::peripherals;
 use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
 use embassy_nrf::usb::{Driver, InterruptHandler};
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::{Builder, Config, UsbDevice};
 use oximesh_node::phone_service::PhoneSession;
-use oximesh_phone::Decoder;
+use oximesh_phone::{Decoder, FRAME_STALLED_MS};
 use static_cell::StaticCell;
 
 use crate::state::{self, PhoneEvent, PHONE_EVENTS};
@@ -91,11 +91,24 @@ pub async fn phone_task(mut class: PhoneCdc) {
     let mut session = PhoneSession::new();
     let mut decoder = Decoder::new();
     let mut buffer = [0u8; 64];
+    let mut stalled_at = Instant::MAX;
 
     loop {
-        match select(class.read_packet(&mut buffer), PHONE_EVENTS.receive()).await {
-            Either::First(Ok(0)) => {}
-            Either::First(Ok(count)) => {
+        // Polled in this order: bytes that wait come before the time limit.
+        match select3(
+            class.read_packet(&mut buffer),
+            PHONE_EVENTS.receive(),
+            Timer::at(stalled_at),
+        )
+        .await
+        {
+            Either3::Third(()) => {
+                crate::logln!("usb: frame stopped halfway");
+                decoder.reset();
+                stalled_at = Instant::MAX;
+            }
+            Either3::First(Ok(0)) => {}
+            Either3::First(Ok(count)) => {
                 for &byte in &buffer[..count] {
                     match decoder.push(byte) {
                         Ok(Some(payload)) => session.handle_frame(payload),
@@ -107,29 +120,34 @@ pub async fn phone_task(mut class: PhoneCdc) {
                     }
                 }
                 drain(&mut class, &mut session).await;
+                stalled_at = if decoder.mid_frame() {
+                    Instant::now() + Duration::from_millis(FRAME_STALLED_MS)
+                } else {
+                    Instant::MAX
+                };
             }
-            Either::First(Err(error)) => {
+            Either3::First(Err(error)) => {
                 crate::logln!("usb: read error: {error:?}");
                 Timer::after(Duration::from_millis(100)).await;
             }
-            Either::Second(PhoneEvent::Packet(packet)) => {
+            Either3::Second(PhoneEvent::Packet(packet)) => {
                 if session.is_active() && !session.push_packet(packet) {
                     crate::logln!("usb: packet queue full");
                 }
                 drain(&mut class, &mut session).await;
             }
-            Either::Second(PhoneEvent::Log(text)) => {
+            Either3::Second(PhoneEvent::Log(text)) => {
                 if session.push_log(text.as_str()) {
                     drain(&mut class, &mut session).await;
                 }
             }
-            Either::Second(PhoneEvent::Notice(notice)) => {
+            Either3::Second(PhoneEvent::Notice(notice)) => {
                 if session.push_notification(notice) {
                     drain(&mut class, &mut session).await;
                 }
             }
             #[cfg(feature = "xmodem")]
-            Either::Second(PhoneEvent::Xmodem(packet)) => {
+            Either3::Second(PhoneEvent::Xmodem(packet)) => {
                 if session.push_xmodem(packet) {
                     drain(&mut class, &mut session).await;
                 }

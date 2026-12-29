@@ -14,6 +14,16 @@ use crate::error::CommandError;
 use crate::invocation::Invocation;
 use crate::response::{floor_char_boundary, Response};
 
+#[cfg(feature = "cmd-full-config-dump")]
+command!(
+    FULLCONFIGDUMP,
+    ["FULLCONFIGDUMP", "FCD"],
+    System,
+    "FULLCONFIGDUMP",
+    "Every config field, section by section",
+    full_config_dump,
+    Targeted
+);
 command!(
     CONFIG,
     ["CONFIG"],
@@ -64,17 +74,12 @@ command!(
     nodes28
 );
 
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
 /// `strcasecmp` commands: anything after the name is an unknown command.
-fn exact(invocation: &Invocation<'_>, out: &mut Response) -> Result<bool, CommandError> {
+fn exact(invocation: &Invocation<'_>) -> Result<(), CommandError> {
     if invocation.args.trim_start_matches(' ').is_empty() {
-        Ok(true)
+        Ok(())
     } else {
-        unknown(invocation, out).map(|_| false)
+        Err(CommandError::Usage)
     }
 }
 
@@ -94,9 +99,7 @@ fn config(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if !exact(invocation, out)? {
-        return Ok(());
-    }
+    exact(invocation)?;
     let view = context.config_view();
     let mut hop_mask = 0;
     context.with_vault(&mut |vault| hop_mask = u8::from(vault.u8(fields::HOP_MASK_ACTIVE) != 0));
@@ -137,14 +140,29 @@ fn config(
     Ok(())
 }
 
+/// `FCD <anything>` works in C++; `FULLCONFIGDUMP` takes nothing.
+#[cfg(feature = "cmd-full-config-dump")]
+fn full_config_dump(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    let long_form = invocation.command.eq_ignore_ascii_case("FULLCONFIGDUMP");
+    if long_form {
+        exact(invocation)?;
+    }
+    out.start_report("Full Config Dump");
+    context.write_config_dump(out.report());
+    write!(out, "OM: Paging full config dump...")?;
+    Ok(())
+}
+
 fn settings(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if !exact(invocation, out)? {
-        return Ok(());
-    }
+    exact(invocation)?;
     let role = context.system().role_id;
     let mut values = (
         crate::hop_masks::HopMask::default(),
@@ -195,9 +213,7 @@ fn modules(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if !exact(invocation, out)? {
-        return Ok(());
-    }
+    exact(invocation)?;
     let modules = context.loaded_modules();
     if modules.is_empty() {
         write!(out, "OM MODULES: none loaded")?;
@@ -221,9 +237,7 @@ fn psram(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if !exact(invocation, out)? {
-        return Ok(());
-    }
+    exact(invocation)?;
     match context.psram() {
         None | Some((0, _)) => write!(out, "OM: No PSRAM detected")?,
         Some((total, free)) => {
@@ -241,22 +255,6 @@ fn psram(
     Ok(())
 }
 
-/// C `strtoul(text, NULL, 16)`, truncated to 32 bits.
-fn strtoul_hex(text: &str) -> u32 {
-    let text = text.trim_start_matches([' ', '\t']);
-    let text = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit()))
-        .unwrap_or(text);
-    let mut value: u64 = 0;
-    for digit in text.chars().map_while(|c| c.to_digit(16)) {
-        value = value.saturating_mul(16).saturating_add(u64::from(digit));
-    }
-    // strtoul saturates at ULONG_MAX (32-bit on the MCUs).
-    value.min(u64::from(u32::MAX)) as u32
-}
-
 fn metrics(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -264,9 +262,9 @@ fn metrics(
 ) -> Result<(), CommandError> {
     let args = invocation.args;
     if args.trim_start_matches(' ').is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
-    let num = strtoul_hex(args.strip_prefix('!').unwrap_or(args));
+    let num = crate::args::hex(args, 8).unwrap_or(0) as u32;
     match context.node_device_metrics(num) {
         None => write!(out, "OM: Node {num:08x} not found")?,
         Some(None) => write!(out, "OM: No metrics for {num:08x}")?,
@@ -290,9 +288,7 @@ fn admins(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if !exact(invocation, out)? {
-        return Ok(());
-    }
+    exact(invocation)?;
     out.start_report("Admins");
     // Our own node is NodeDB index 0 in C++.
     let system = context.system();
@@ -341,9 +337,7 @@ fn nodes28(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if !exact(invocation, out)? {
-        return Ok(());
-    }
+    exact(invocation)?;
     let total = context.node_counts().total;
     if total == 0 {
         write!(out, "OM NODES28: empty nodeDB")?;
@@ -415,7 +409,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> (StdString, StdString) {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         (response.reply().into(), response.report_text().into())
     }
 
@@ -456,7 +450,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, &METRICS, "/nexus-local METRICS").0,
-            "OM: Unknown command 'METRICS'"
+            "OM: Usage: METRICS <!node>"
         );
         let (reply, report) = run(&mut context, &ADMINS, "/nexus-local ADMINS");
         assert_eq!(reply, "OM: Paging admins to mesh...");

@@ -1290,7 +1290,10 @@ where
                 if IrqMask::Timeout.is_set(irq_flags) {
                     return Err(RadioError::ReceiveTimeout);
                 }
-                if IrqMask::PreambleDetected.is_set(irq_flags) || IrqMask::SyncWordHeaderValid.is_set(irq_flags) {
+                if IrqMask::SyncWordHeaderValid.is_set(irq_flags) {
+                    return Ok(Some(IrqState::HeaderReceived));
+                }
+                if IrqMask::PreambleDetected.is_set(irq_flags) {
                     return Ok(Some(IrqState::PreambleReceived));
                 }
             }

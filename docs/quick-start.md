@@ -353,6 +353,18 @@ inside the filesystem, as the phone app's backup) work as well.
 - **nRF52**: as a first install, drag the `.uf2` in. `meshtastic
   --enter-dfu` should start the bootloader drive without the button
   (not yet tried on hardware).
+- **nRF52 over Bluetooth** (not yet tried on hardware): send `/nexus-local
+  BLEOTA`, disconnect the phone app, and after 20 s open nRF Connect. The
+  bootloader advertises under its own name (`AdaDFU` or the board maker's);
+  connect to it and send the `.zip`. OxiMesh itself has no DFU service, so
+  nRF Connect cannot start the update on its own.
+  - Without an upload the bootloader starts the old firmware again after 6
+    minutes (the time in the current Adafruit bootloader); a reset does so
+    at once.
+  - During that time anyone in Bluetooth range can send an image: the
+    bootloader asks for no PIN and checks no signature.
+  - The old firmware is erased when the upload starts. If the upload breaks
+    off, try again from the bootloader; have a USB cable within reach.
 - **ESP32-S3 over Wi-Fi**: `meshtastic --host <node IP> --ota-update
   <image>-app.bin`. The node reboots into the loader and takes the image.
   - **A/B updates**: `/nexus-local OTAMODE AB` makes OxiMesh take the

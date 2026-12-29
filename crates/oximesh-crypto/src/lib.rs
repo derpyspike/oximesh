@@ -773,6 +773,15 @@ pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
+/// SHA-256 over `parts`, one after the other.
+pub fn sha256_parts(parts: &[&[u8]]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update(part);
+    }
+    hash.finalize().into()
+}
+
 /// HMAC-SHA256 over `parts`. The key is a fixed 32 bytes: it fits the 64-byte
 /// block, so it is padded with zeros as RFC 2104 says, and a longer key (which
 /// RFC 2104 hashes first) cannot be passed at all.

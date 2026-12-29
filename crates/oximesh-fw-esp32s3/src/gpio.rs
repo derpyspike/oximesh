@@ -17,6 +17,11 @@ const CHIP_PINS: &[u8] = &[19, 20, 26, 27, 28, 29, 30, 31, 32, 43, 44];
 pub struct EspGpio;
 
 fn pin(number: u8) -> Result<Flex<'static>, GpioError> {
+    free_pin(number).map(Flex::new)
+}
+
+/// A pin that neither the board nor the chip needs.
+pub(crate) fn free_pin(number: u8) -> Result<AnyPin<'static>, GpioError> {
     // GPIO 22-25 do not exist on the S3.
     if number > 48 || (22..=25).contains(&number) {
         return Err(GpioError::Unavailable);
@@ -26,7 +31,7 @@ fn pin(number: u8) -> Result<Flex<'static>, GpioError> {
     }
     // SAFETY: the pin is none of the ones the firmware drives (checked
     // above), and GPIO commands run one at a time.
-    Ok(Flex::new(unsafe { AnyPin::steal(number) }))
+    Ok(unsafe { AnyPin::steal(number) })
 }
 
 fn input(flex: &mut Flex<'_>, pull: Pull) {

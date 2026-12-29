@@ -88,7 +88,7 @@ mod tests {
 
     use super::*;
     use crate::command::{CommandTable, Origin};
-    use crate::context::{FlrcSetting, TestContext};
+    use crate::context::{AltModem, FlrcSetting, TestContext};
     use crate::invocation::parse;
 
     fn run(context: &mut TestContext, line: &str) -> String {
@@ -148,12 +148,12 @@ mod tests {
             "JT CONVOLUTIONAL: OFF (TX on the configured coding rate)"
         );
         // LoRa only: not while FLRC runs, but OFF still works
-        context.flrc = Some(FlrcSetting {
+        context.alt_modem = Some(AltModem::Flrc(FlrcSetting {
             bitrate_kbps: 650,
             cr: 3,
             bt: 2,
             preamble_bits: 16,
-        });
+        }));
         assert_eq!(
             run(&mut context, "/nexus-local CONVOLUTIONAL ON"),
             "JT CONVOLUTIONAL: LoRa only, turn SETFSK/SETFLRC off first"

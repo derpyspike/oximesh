@@ -9,6 +9,9 @@ use core::fmt;
 pub enum CommandError {
     /// No registered command matches the invocation.
     UnknownCommand,
+    /// The command exists, its arguments do not fit: the answer is its usage
+    /// ([`crate::command::CommandTable::dispatch`] writes it).
+    Usage,
     /// A required argument is missing.
     MissingArgument,
     /// An argument has the wrong syntax or value.
@@ -26,6 +29,7 @@ impl CommandError {
     pub fn text(self) -> &'static str {
         match self {
             Self::UnknownCommand => "unknown command",
+            Self::Usage => "a value is missing or not known",
             Self::MissingArgument => "missing argument",
             Self::InvalidArgument => "invalid argument",
             Self::Unsupported => "not supported here",

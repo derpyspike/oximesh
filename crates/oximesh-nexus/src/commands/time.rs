@@ -81,7 +81,7 @@ mod tests {
     ) -> heapless::String<1024> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        (spec.run)(&invocation, context, &mut response).unwrap();
+        spec.answer(&invocation, context, &mut response).unwrap();
         heapless::String::try_from(response.reply()).unwrap()
     }
 
@@ -104,7 +104,9 @@ mod tests {
 
         let invocation = parse("/nexus-local SETTIME 1600000000").unwrap();
         let mut response = Response::new();
-        assert!((SETTIME.run)(&invocation, &mut context, &mut response).is_err());
+        assert!(SETTIME
+            .answer(&invocation, &mut context, &mut response)
+            .is_err());
         assert!(response.reply().contains("Time rejected"));
     }
 }

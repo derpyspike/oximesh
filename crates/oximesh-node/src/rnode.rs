@@ -282,7 +282,7 @@ fn refresh_standalone(force: bool) {
 #[cfg(feature = "persona-rnode")]
 fn host_mode() -> bool {
     let alone = !crate::MESHTASTIC && !crate::jencore::BUILT;
-    !crate::flrc::active() && (mode() == Mode::Standalone || (alone && mode() == Mode::Bridge))
+    !crate::alt_modem::active() && (mode() == Mode::Standalone || (alone && mode() == Mode::Bridge))
 }
 
 /// A link reload the radio task has not taken yet (its command queue was
@@ -527,6 +527,21 @@ impl Engine {
         #[cfg(feature = "persona-rnode")]
         {
             mode() != Mode::Off && (ota::looks_like_rnode(frame) || self.joiner.continues(frame))
+        }
+        #[cfg(not(feature = "persona-rnode"))]
+        {
+            let _ = frame;
+            false
+        }
+    }
+
+    /// Whether a frame is RNode's by Reticulum's own header rules, not only
+    /// by its shape. Ask before [`Self::on_air`], which takes the waiting
+    /// first half of a split packet.
+    pub fn is_certain(&self, frame: &[u8]) -> bool {
+        #[cfg(feature = "persona-rnode")]
+        {
+            ota::is_certainly_rnode(frame) || self.joiner.continues_certainly(frame)
         }
         #[cfg(not(feature = "persona-rnode"))]
         {

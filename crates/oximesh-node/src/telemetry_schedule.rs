@@ -62,11 +62,24 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    /// Whether the next tick broadcasts to the mesh.
+    pub fn due(&self, now_s: u32, interval_s: u32) -> bool {
+        interval_s != 0 && now_s.wrapping_sub(self.last_mesh_s) >= interval_s
+    }
+
+    /// Before a sensor's tick: reads the sensors anew for a broadcast, as
+    /// C++ reads them for each telemetry it sends.
+    pub async fn prepare(&self, interval_s: u32) {
+        if self.due((state::now_ms64() / 1000) as u32, interval_s) {
+            crate::sensors::refresh().await;
+        }
+    }
+
     /// One tick at uptime `now_s`. `interval_s` is the configured broadcast
     /// interval (0: no broadcasts); `phone` says a phone is connected (C++
     /// takes an empty phone queue for that).
     pub fn step(&mut self, now_s: u32, interval_s: u32, phone: bool) -> Step {
-        if interval_s != 0 && now_s.wrapping_sub(self.last_mesh_s) >= interval_s {
+        if self.due(now_s, interval_s) {
             self.last_mesh_s = now_s;
             return Step::Mesh;
         }
@@ -101,7 +114,8 @@ pub fn send_to_phone(telemetry: &Telemetry) {
     }
 }
 
-fn queue_for_phone(data: Data) {
+/// Queues a broadcast of ours for the phone only.
+pub(crate) fn queue_for_phone(data: Data) {
     state::queue_phone_packet(MeshPacket {
         r#from: state::our_num(),
         r#to: NodeNum::BROADCAST.as_u32(),

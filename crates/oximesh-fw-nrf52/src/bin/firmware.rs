@@ -11,7 +11,14 @@
 
 use embassy_executor::Spawner;
 use embassy_nrf::nvmc::Nvmc;
-#[cfg(any(oximesh_pin = "i2c_oled_sda", oximesh_pin = "i2c_sensors_sda"))]
+#[cfg(any(
+    oximesh_pin = "i2c_oled_sda",
+    oximesh_pin = "drv_enable",
+    all(
+        oximesh_pin = "i2c_sensors_sda",
+        any(feature = "sensor-bme280", feature = "sensor-ina")
+    )
+))]
 use embassy_nrf::twim;
 use embassy_nrf::{bind_interrupts, peripherals, saadc, spim, uarte};
 use embassy_time::{Delay, Duration, Timer};
@@ -430,7 +437,15 @@ bind_interrupts!(struct DisplayIrqs {
 });
 
 // The sensor bus on a board without a screen on TWISPI0 (the X1).
-#[cfg(all(oximesh_pin = "i2c_sensors_sda", not(oximesh_pin = "i2c_oled_sda")))]
+#[cfg(all(
+    oximesh_pin = "i2c_sensors_sda",
+    not(oximesh_pin = "i2c_oled_sda"),
+    any(
+        oximesh_pin = "drv_enable",
+        feature = "sensor-bme280",
+        feature = "sensor-ina"
+    )
+))]
 bind_interrupts!(struct SensorIrqs {
     TWISPI0 => IsrEnter<{ isr_crumbs::TWIM }>, twim::InterruptHandler<peripherals::TWISPI0>, IsrExit;
 });
@@ -453,6 +468,10 @@ async fn main(spawner: Spawner) {
         board::HAS_GPS && cfg!(feature = "module-position-gps"),
     );
     oximesh_node::defaults::set_board_has_screen(board::HAS_SCREEN);
+    oximesh_node::defaults::set_screen_found(cfg!(all(
+        not(feature = "no-display"),
+        oximesh_pin = "i2c_oled_sda"
+    )));
     // What OxiRNode answers about this device (RNode_Firmware values).
     #[cfg(feature = "persona-rnode")]
     oximesh_node::rnode::init(oximesh_rnode::host::Device {
@@ -581,6 +600,8 @@ async fn main(spawner: Spawner) {
     }
 
     oximesh_fw_nrf52::init_heap();
+    #[cfg(feature = "module-traffic-management")]
+    oximesh_node::traffic_management::place_on_heap();
     oximesh_fw_nrf52::init_state_platform();
     oximesh_fw_nrf52::init_stack_guard();
     state::set_trace_sink(trace);
@@ -1092,6 +1113,10 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
         let mut i2c_config = twim::Config::default();
         i2c_config.frequency = twim::Frequency::K400;
         static I2C_TX: static_cell::StaticCell<[u8; 64]> = static_cell::StaticCell::new();
+        #[cfg_attr(
+            any(feature = "sensor-bme280", feature = "sensor-ina"),
+            allow(unused_mut)
+        )]
         let mut i2c = twim::Twim::new(
             p.TWISPI0,
             DisplayIrqs,
@@ -1100,6 +1125,11 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
             i2c_config,
             I2C_TX.init([0; 64]),
         );
+        #[cfg(any(feature = "sensor-bme280", feature = "sensor-ina"))]
+        let mut i2c = {
+            oximesh_fw_nrf52::sensors::install(i2c);
+            oximesh_fw_nrf52::sensors::SensorBus
+        };
         oximesh_i2c::scan::scan(&mut i2c, state::add_i2c_device);
         trace("boot: display spawn");
         spawner.spawn(oximesh_fw_nrf52::display_task::run(i2c).expect("display task"));
@@ -1189,10 +1219,19 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
         Delay,
     );
     // 'static: the radio runs as its own task and keeps the module bus.
-    // The sensor bus (the X1): the DRV2605 vibration motor driver and the
-    // SPA06, as C++ `main.cpp` and `EnvironmentTelemetry` set them up.
-    #[cfg(all(oximesh_pin = "i2c_sensors_sda", not(oximesh_pin = "i2c_oled_sda")))]
-    let vibration_ready = {
+    // The sensor bus: the X1's DRV2605 vibration motor driver and SPA06, as
+    // C++ `main.cpp` and `EnvironmentTelemetry` set them up, or what is
+    // wired to a ProMicro without a screen (only with a driver for it).
+    #[cfg(all(
+        oximesh_pin = "i2c_sensors_sda",
+        not(oximesh_pin = "i2c_oled_sda"),
+        any(
+            oximesh_pin = "drv_enable",
+            feature = "sensor-bme280",
+            feature = "sensor-ina"
+        )
+    ))]
+    {
         // PIN_DRV_EN high, then 10 ms (C++). Never dropped: a dropped
         // Output releases the pin and the driver loses power.
         #[cfg(oximesh_pin = "drv_enable")]
@@ -1211,7 +1250,7 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
         i2c_config.sda_pullup = true;
         i2c_config.scl_pullup = true;
         static SENSOR_TX: static_cell::StaticCell<[u8; 32]> = static_cell::StaticCell::new();
-        let mut i2c = twim::Twim::new(
+        let i2c = twim::Twim::new(
             p.TWISPI0,
             SensorIrqs,
             board_pin!(p, i2c_sensors_sda),
@@ -1219,22 +1258,37 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
             i2c_config,
             SENSOR_TX.init([0; 32]),
         );
-        oximesh_i2c::scan::scan(&mut i2c, state::add_i2c_device);
-        oximesh_fw_nrf52::sensors::install(i2c);
-        let vibration = oximesh_fw_nrf52::sensors::init_vibration();
-        if !vibration {
-            oximesh_node::faults::report(
-                oximesh_node::faults::Subsystem::Boot,
-                oximesh_node::faults::Health::Degraded,
-                format_args!("DRV2605 vibration driver did not answer"),
+        // What an owner wired may hold the lines; the X1's own chips do not
+        // (and its image has no room for the time limit).
+        #[cfg(not(any(feature = "sensor-bme280", feature = "sensor-ina")))]
+        {
+            let mut i2c = i2c;
+            oximesh_i2c::scan::scan(&mut i2c, state::add_i2c_device);
+            oximesh_fw_nrf52::sensors::install(i2c);
+        }
+        #[cfg(any(feature = "sensor-bme280", feature = "sensor-ina"))]
+        {
+            oximesh_fw_nrf52::sensors::install(i2c);
+            oximesh_i2c::scan::scan(
+                &mut oximesh_fw_nrf52::sensors::SensorBus,
+                state::add_i2c_device,
             );
         }
-        #[cfg(any(feature = "sensor-spa06", feature = "sensor-bme280"))]
-        spawner.spawn(oximesh_fw_nrf52::sensors::environment_task().expect("environment task"));
-        #[cfg(feature = "sensor-ina")]
-        spawner.spawn(oximesh_fw_nrf52::sensors::power_task().expect("power sensor task"));
-        vibration
-    };
+    }
+    #[cfg(oximesh_pin = "drv_enable")]
+    let vibration_ready = oximesh_fw_nrf52::sensors::init_vibration();
+    #[cfg(oximesh_pin = "drv_enable")]
+    if !vibration_ready {
+        oximesh_node::faults::report(
+            oximesh_node::faults::Subsystem::Boot,
+            oximesh_node::faults::Health::Degraded,
+            format_args!("DRV2605 vibration driver did not answer"),
+        );
+    }
+    #[cfg(any(feature = "sensor-spa06", feature = "sensor-bme280"))]
+    spawner.spawn(oximesh_fw_nrf52::sensors::environment_task().expect("environment task"));
+    #[cfg(feature = "sensor-ina")]
+    spawner.spawn(oximesh_fw_nrf52::sensors::power_task().expect("power sensor task"));
 
     static MODULES: static_cell::StaticCell<ModuleBus<MODULE_SLOTS>> =
         static_cell::StaticCell::new();
@@ -1255,14 +1309,14 @@ async fn run_board(spawner: Spawner, p: embassy_nrf::Peripherals) -> ! {
                 as &'static mut dyn NotificationOutput
         });
         // C++ output 1: the DRV2605 vibration motor, where it answered.
-        #[cfg(all(oximesh_pin = "i2c_sensors_sda", not(oximesh_pin = "i2c_oled_sda")))]
+        #[cfg(oximesh_pin = "drv_enable")]
         let vibration = vibration_ready.then(|| {
             static VIBRATION: static_cell::StaticCell<oximesh_fw_nrf52::sensors::Vibration> =
                 static_cell::StaticCell::new();
             VIBRATION.init(oximesh_fw_nrf52::sensors::Vibration)
                 as &'static mut dyn NotificationOutput
         });
-        #[cfg(not(all(oximesh_pin = "i2c_sensors_sda", not(oximesh_pin = "i2c_oled_sda"))))]
+        #[cfg(not(oximesh_pin = "drv_enable"))]
         let vibration: Option<&'static mut dyn NotificationOutput> = None;
         // Registered whenever there is an output, enabled or not, as C++'s
         // module: the app can switch it on and off without a reboot.
@@ -1555,6 +1609,20 @@ async fn radio_task(radio: BoardRadio, modules: &'static mut ModuleBus<MODULE_SL
     oximesh_node::radio_task::run_with_modules(radio, modules).await
 }
 
+/// The SX1262 as the board manifest describes it.
+#[cfg(not(any(oximesh_radio = "lr1110", oximesh_radio = "lr2021")))]
+fn sx1262_config(
+) -> oximesh_radio_sx126x::lora_support::Config<oximesh_radio_sx126x::lora_support::Sx1262> {
+    oximesh_radio_sx126x::lora_support::Config {
+        tcxo_optional: board::RADIO_TCXO_OPTIONAL,
+        ..oximesh_radio_sx126x::lora_support::sx1262_config(
+            board::RADIO_TCXO_MV,
+            board::RADIO_DCDC,
+            board::RADIO_RX_BOOST,
+        )
+    }
+}
+
 async fn run_radio_with_modules(
     spawner: Spawner,
     spi: RadioBus,
@@ -1608,15 +1676,9 @@ async fn run_radio_with_modules(
                     board::RADIO_LR2021_GPIO_HIGH,
                 ),
             )),
-            Some(Chip::Sx126x) | None => AnyKind::Sx126x(support::Sx126x::new(
-                spi,
-                interface,
-                support::sx1262_config(
-                    board::RADIO_TCXO_MV,
-                    board::RADIO_DCDC,
-                    board::RADIO_RX_BOOST,
-                ),
-            )),
+            Some(Chip::Sx126x) | None => {
+                AnyKind::Sx126x(support::Sx126x::new(spi, interface, sx1262_config()))
+            }
         };
         radio_ready(
             embassy_time::with_timeout(
@@ -1663,17 +1725,7 @@ async fn run_radio_with_modules(
     let mut radio = radio_ready(
         embassy_time::with_timeout(
             RADIO_INIT_TIMEOUT,
-            MeshtasticRadio::new(
-                spi,
-                interface,
-                oximesh_radio_sx126x::lora_support::sx1262_config(
-                    board::RADIO_TCXO_MV,
-                    board::RADIO_DCDC,
-                    board::RADIO_RX_BOOST,
-                ),
-                Delay,
-                state::chip_power,
-            ),
+            MeshtasticRadio::new(spi, interface, sx1262_config(), Delay, state::chip_power),
         )
         .await,
     )
@@ -1701,6 +1753,13 @@ async fn run_radio_with_modules(
     )
     .await;
     trace("radio: init done");
+    if oximesh_radio_sx126x::lora_support::crystal_found() {
+        logln!("radio: no TCXO, runs from its crystal");
+        state::set_board_info(state::BoardInfo {
+            radio_tcxo: false,
+            ..state::board_info()
+        });
+    }
 
     let link = state::link_config();
     trace("radio: set link");

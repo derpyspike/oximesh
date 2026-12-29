@@ -71,11 +71,18 @@ gps_rx = "P0_22"
 gps_enable = "P0_24"
 led = "P0_15"
 
+[[i2c]]
+# PIN_WIRE_SDA/SCL: the header pins for sensors, at Wire's default 100 kHz.
+name = "sensors"
+sda = "P1_04"
+scl = "P0_11"
+frequency_hz = 100000
+
 # Release images (`cargo xtask release`, `build-oximesh.sh`): the main
 # image's features and its subvariants. No `LNA`/`SETLNA`: no ProMicro DIY
 # board has a switchable LNA (Jenny, 2026-12-22).
 [release]
-features = ["ble-s140", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin", "no-cmd-lna"]
+features = ["ble-s140", "module-traffic-management", "gfsk", "crash-capture", "module-position-gps", "module-external-notification", "persona-oxicore", "adsb", "xmodem", "module-status-message", "module-mesh-beacon", "module-neighbor-info", "oxicore-repeater-admin", "sensor-bme280", "sensor-ina", "no-cmd-lna"]
 
 # The OxiCore images (Jenny, 2026-12-12): the MeshCore phone apps over BLE,
 # the full app (repeater and room-server management); repeater admin of this
@@ -84,10 +91,11 @@ features = ["ble-s140", "crash-capture", "module-position-gps", "module-external
 suffix = "oxicore"
 features = ["meshcore-app", "mcapp-full"]
 
-# and everything that fits, OxiRNode included.
+# and everything that fits, OxiRNode included; without `HELP` (flash: 2.3 KB
+# over with it and the sensor drivers, 2026-12-24).
 [[release.variant]]
 suffix = "oxicore-rnode-all"
-features = ["meshcore-app", "mcapp-full", "persona-rnode"]
+features = ["meshcore-app", "mcapp-full", "persona-rnode", "no-cmd-help"]
 
 # The satellite NodeDBs, as the Nexus C++ env (Jenny, 2026-12-07): per-list
 # caps (MAX_SATELLITE_NODES); 0 = the list is off (MESHTASTIC_EXCLUDE_*DB).

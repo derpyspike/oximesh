@@ -52,9 +52,11 @@ pub mod split_mode {
     pub const SPLIT: u8 = 1;
     /// Heard on either, relayed on both.
     pub const BRIDGE: u8 = 2;
+    /// Heard on one of the two, relayed on that same one.
+    pub const KEEP: u8 = 3;
 }
 
-/// `TIER SPLIT` / `TIER BRIDGE` for one protocol. The tiers are kept by SF,
+/// `TIER SPLIT` / `BRIDGE` / `KEEP` for one protocol. The tiers are kept by SF,
 /// so removing a side cannot make it name another tier.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TierSplit {
@@ -93,6 +95,7 @@ impl TierSplit {
             split_mode::SPLIT if sf == low => high,
             split_mode::SPLIT => low,
             split_mode::BRIDGE => self.sfs,
+            split_mode::KEEP => sf,
             _ => 0,
         }
     }
@@ -1131,6 +1134,9 @@ mod tests {
         let bridge = TierSplit::new(split_mode::BRIDGE, 6, 7);
         assert_eq!((bridge.targets(6), bridge.targets(7)), (0x76, 0x76));
         assert_eq!(bridge.targets(5), 0);
+        let keep = TierSplit::new(split_mode::KEEP, 7, 6);
+        assert_eq!((keep.targets(6), keep.targets(7)), (6, 7));
+        assert_eq!((keep.targets(8), keep.targets(0)), (0, 0));
         assert_eq!(TierSplit::NONE.targets(0), 0);
         let splits = TierSplits {
             meshtastic: bridge,

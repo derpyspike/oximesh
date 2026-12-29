@@ -15,6 +15,9 @@
 //! ([`crate::flrc_frames`]): every packet whole in one frame behind a
 //! header byte, so callers see the same packets as on LoRa.
 //!
+//! An FSK link (SX126x and LR2021, feature `gfsk`) runs the chip in GFSK on
+//! C++ Nexus's wire format, the same on every chip; a packet is the frame.
+//!
 //! An ADS-B link (LR2021, feature `adsb`) runs the chip as a 1090 MHz
 //! receiver: it hands over aircraft frames and refuses to transmit.
 
@@ -23,14 +26,15 @@ use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::spi::SpiDevice;
 use lora_phy::mod_params::{
     Bandwidth, CodingRate, FlrcCodingRate as ChipFlrcCodingRate, FlrcParams as ChipFlrc,
-    FlrcShaping, ModulationParams, PacketStatus, RadioError as LoraError, RxMode, SpreadingFactor,
+    FlrcShaping, GfskParams as ChipGfsk, ModulationParams, PacketStatus, RadioError as LoraError,
+    RxMode, SpreadingFactor,
 };
 use lora_phy::mod_traits::{InterfaceVariant, RadioKind};
 use lora_phy::sx126x::{Config, Sx126x, Sx126xVariant};
 use lora_phy::LoRa;
 use oximesh_radio::{
-    ChipMode, FlrcBt, FlrcCodingRate, LinkConfig, LoRaParams, Modulation, Preamble, Radio,
-    RadioCaps, RadioConfig, RadioError, RxInfo, SideDetector, SyncWord, TxRequest,
+    ChipMode, FlrcBt, FlrcCodingRate, GfskPulseShape, LinkConfig, LoRaParams, Modulation, Preamble,
+    Radio, RadioCaps, RadioConfig, RadioError, RxInfo, SideDetector, SyncWord, TxRequest,
 };
 
 use crate::board_io::{set_busy_timeout_ms, BUSY_TIMEOUT_INIT_MS, BUSY_TIMEOUT_RUN_MS};
@@ -154,14 +158,13 @@ where
     fn modulation(&mut self, link: &LinkConfig) -> Result<ModulationParams, RadioError> {
         let params = match link.modulation {
             Modulation::Lora(params) => params,
-            // The chip ignores the LoRa fields while it runs FLRC or ADS-B;
+            // The chip ignores the LoRa fields while it runs FSK, FLRC or ADS-B;
             // only the frequency counts.
-            Modulation::Flrc(_) | Modulation::Adsb => LoRaParams {
+            Modulation::Gfsk(_) | Modulation::Flrc(_) | Modulation::Adsb => LoRaParams {
                 spreading_factor: 7,
                 bandwidth_hz: 125_000,
                 coding_rate: 5,
             },
-            Modulation::Gfsk(_) => return Err(RadioError::Unsupported),
         };
         let mut modulation = self
             .lora
@@ -185,8 +188,8 @@ where
     fn preamble_len(link: &LinkConfig) -> Result<u16, RadioError> {
         match (link.preamble, link.modulation) {
             (Preamble::LoraSymbols(len), _) => Ok(len),
-            (Preamble::Bits(bits), Modulation::Flrc(_) | Modulation::Adsb) => Ok(bits),
-            (Preamble::Bits(_), _) => Err(RadioError::Unsupported),
+            (Preamble::Bits(_), Modulation::Lora(_)) => Err(RadioError::Unsupported),
+            (Preamble::Bits(bits), _) => Ok(bits),
         }
     }
 
@@ -201,6 +204,7 @@ where
         }
         let supported = match want {
             ChipModem::Lora => true,
+            ChipModem::Gfsk(_) => self.lora.supports_gfsk(),
             ChipModem::Flrc(_) => self.lora.supports_flrc(),
             ChipModem::Adsb => self.lora.supports_adsb(),
         };
@@ -217,6 +221,15 @@ where
         }
         match want {
             ChipModem::Lora => {}
+            #[cfg(not(feature = "gfsk"))]
+            ChipModem::Gfsk(_) => return Err(RadioError::Unsupported),
+            #[cfg(feature = "gfsk")]
+            ChipModem::Gfsk(params) => {
+                self.lora
+                    .set_gfsk(Some(params))
+                    .await
+                    .map_err(map_lora_error)?;
+            }
             ChipModem::Flrc(params) => {
                 self.lora
                     .set_flrc(Some(params))
@@ -292,6 +305,7 @@ where
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChipModem {
     Lora,
+    Gfsk(ChipGfsk),
     Flrc(ChipFlrc),
     /// ADS-B receive on 1090 MHz.
     Adsb,
@@ -302,7 +316,7 @@ enum ChipModem {
 /// LR2021 stays in continuous RX once the frame is read out of the FIFO
 /// and the interrupts are cleared, as RadioLib's `ADSB_Receive` arms once
 /// and only calls `readData` per frame (review M-17.1, Jenny, 2026-12-22).
-/// LoRa and FLRC re-arm after every frame, and every other failure
+/// LoRa, FSK and FLRC re-arm after every frame, and every other failure
 /// re-arms.
 fn keeps_listening(modem: ChipModem, error: Option<&LoraError>) -> bool {
     modem == ChipModem::Adsb
@@ -312,12 +326,13 @@ fn keeps_listening(modem: ChipModem, error: Option<&LoraError>) -> bool {
         )
 }
 
-/// The modem `link` needs, with the chip's FLRC settings.
+/// The modem `link` needs, with the chip's FSK or FLRC settings.
 fn chip_modem(link: &LinkConfig) -> Result<ChipModem, RadioError> {
     let params = match link.modulation {
         Modulation::Flrc(params) => params,
         Modulation::Adsb if cfg!(feature = "adsb") => return Ok(ChipModem::Adsb),
-        Modulation::Adsb | Modulation::Gfsk(_) => return Err(RadioError::Unsupported),
+        Modulation::Gfsk(params) if cfg!(feature = "gfsk") => return chip_gfsk(link, params),
+        Modulation::Gfsk(_) | Modulation::Adsb => return Err(RadioError::Unsupported),
         Modulation::Lora(_) => return Ok(ChipModem::Lora),
     };
     let (Preamble::Bits(preamble_bits), SyncWord::Flrc(sync_word)) =
@@ -344,6 +359,25 @@ fn chip_modem(link: &LinkConfig) -> Result<ChipModem, RadioError> {
     }))
 }
 
+/// The chip's settings for an FSK link: no pulse shaping, Nexus's wire format.
+fn chip_gfsk(
+    link: &LinkConfig,
+    params: oximesh_radio::GfskParams,
+) -> Result<ChipModem, RadioError> {
+    let (Preamble::Bits(preamble_bits), SyncWord::Gfsk(sync_word), GfskPulseShape::None) =
+        (link.preamble, link.sync_word, params.pulse_shape)
+    else {
+        return Err(RadioError::InvalidConfiguration);
+    };
+    Ok(ChipModem::Gfsk(ChipGfsk {
+        bitrate_bps: params.bitrate_bps,
+        deviation_hz: params.frequency_deviation_hz,
+        rx_bandwidth_hz: params.rx_bandwidth_hz,
+        preamble_bits,
+        sync_word,
+    }))
+}
+
 /// ADS-B's bit rate (RadioLib's example: 2000 kbit/s).
 const ADSB_BITRATE_BPS: u32 = 2_000_000;
 
@@ -361,10 +395,11 @@ where
         let bitrate_bps = match link.modulation {
             Modulation::Flrc(params) => Some(params.bitrate_bps),
             Modulation::Adsb => Some(ADSB_BITRATE_BPS),
-            Modulation::Lora(_) | Modulation::Gfsk(_) => None,
+            Modulation::Gfsk(params) => Some(params.bitrate_bps),
+            Modulation::Lora(_) => None,
         };
         if let Some(bitrate_bps) = bitrate_bps {
-            // FLRC and ADS-B report RSSI only.
+            // FSK, FLRC and ADS-B report RSSI only.
             return Ok(RxInfo {
                 len: usize::from(len),
                 rssi_dbm: status.rssi.dbm(),
@@ -454,7 +489,7 @@ where
     fn capabilities(&self) -> RadioCaps {
         RadioCaps {
             lora: true,
-            gfsk: false,
+            gfsk: self.lora.supports_gfsk(),
             flrc: self.lora.supports_flrc(),
             adsb: cfg!(feature = "adsb") && self.lora.supports_adsb(),
             convolutional: self.lora.supports_convolutional(),
@@ -570,6 +605,10 @@ where
         self.rx.is_some()
     }
 
+    fn header_seen(&self) -> bool {
+        self.lora.header_seen()
+    }
+
     async fn wait_irq(&mut self) -> Result<(), Self::Error> {
         self.lora.wait_for_irq().await.map_err(map_lora_error)
     }
@@ -580,7 +619,7 @@ where
         let packet = self.rx_packet(&link, &modulation)?;
         match self.lora.service_rx(&packet, buffer).await {
             Ok(Some((len, status))) => {
-                // LoRa and FLRC are re-armed fresh for the next frame: a
+                // LoRa, FSK and FLRC are re-armed fresh for the next frame: a
                 // chip that left RX after this one must not stay deaf
                 // unnoticed. ADS-B keeps listening.
                 if !keeps_listening(self.modem, None) {
@@ -612,7 +651,7 @@ where
     ) -> Result<Option<RxInfo>, Self::Error> {
         self.rx = None;
         let link = self.link.ok_or(RadioError::InvalidConfiguration)?;
-        // CAD is LoRa only: on FLRC the caller checks the RSSI instead.
+        // CAD is LoRa only: on FSK and FLRC the caller checks the RSSI instead.
         if self.modem != ChipModem::Lora {
             return Err(RadioError::Unsupported);
         }
@@ -679,8 +718,8 @@ where
         set_busy_timeout_ms(BUSY_TIMEOUT_INIT_MS);
         let result = self.lora.init().await;
         set_busy_timeout_ms(BUSY_TIMEOUT_RUN_MS);
-        // The chip is on LoRa again; the next arm or send puts FLRC or
-        // ADS-B back, without resetting it a second time.
+        // The chip is on LoRa again; the next arm or send puts FSK, FLRC
+        // or ADS-B back, without resetting it a second time.
         self.modem = ChipModem::Lora;
         self.fresh = result.is_ok();
         result.map_err(map_lora_error)
@@ -731,8 +770,10 @@ fn bandwidth(value: u32) -> Result<Bandwidth, RadioError> {
         125_000 => Ok(Bandwidth::_125KHz),
         250_000 => Ok(Bandwidth::_250KHz),
         500_000 => Ok(Bandwidth::_500KHz),
+        203_125 => Ok(Bandwidth::_203KHz),
         406_250 => Ok(Bandwidth::_406KHz),
         812_500 => Ok(Bandwidth::_812KHz),
+        1_000_000 => Ok(Bandwidth::_1000KHz),
         _ => Err(RadioError::InvalidConfiguration),
     }
 }
@@ -769,7 +810,7 @@ static LORA_ERROR_NAMES: [&str; 13] = [
 fn note_lora_error(error: &LoraError) {
     let (index, detail) = match *error {
         LoraError::SPI => (0, 0),
-        LoraError::Reset => (1, 0),
+        LoraError::Reset | LoraError::ResetNeeded => (1, 0),
         LoraError::RfSwitchRx | LoraError::RfSwitchTx => (2, 0),
         LoraError::Busy => (3, 0),
         LoraError::Irq => (4, 0),
@@ -820,6 +861,7 @@ fn map_lora_error(error: LoraError) -> RadioError {
         | LoraError::PayloadSizeMismatch(_, _) => RadioError::InvalidConfiguration,
         LoraError::SPI
         | LoraError::Reset
+        | LoraError::ResetNeeded
         | LoraError::RfSwitchRx
         | LoraError::RfSwitchTx
         | LoraError::Irq
@@ -862,6 +904,12 @@ mod tests {
 
     #[test]
     fn bandwidth_maps_the_62k5_narrow_setting() {
+        // Every bandwidth SETLORA and FREQSCAN take, in Hz.
+        for hz in [
+            31_250, 62_500, 125_000, 203_125, 250_000, 406_250, 500_000, 812_500, 1_000_000,
+        ] {
+            assert!(bandwidth(hz).is_ok(), "{hz}");
+        }
         assert!(bandwidth(62_500).is_ok());
         assert!(bandwidth(125_000).is_ok());
         assert_eq!(bandwidth(100_000), Err(RadioError::InvalidConfiguration));

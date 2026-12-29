@@ -546,6 +546,15 @@ pub fn handle(packet: &MeshPacket) -> Option<MeshPacket> {
                 ))
             }
         }
+        // Only the owner's own app runs a verification (C++ `mp.from == 0`).
+        #[cfg(feature = "module-key-verification")]
+        Some(AdminMessage_::PayloadVariant::KeyVerification(verification)) => {
+            if packet.r#from == 0 || packet.r#from == state::our_num() {
+                crate::key_verification::on_admin(&verification);
+            }
+            Some(response(packet, ack_data(packet.id)))
+        }
+        #[cfg(not(feature = "module-key-verification"))]
         Some(AdminMessage_::PayloadVariant::KeyVerification(verification)) => {
             match verification.message_type {
                 oximesh_proto::meshtastic::KeyVerificationAdmin_::MessageType::DoVerify => {
@@ -921,9 +930,9 @@ fn module_config_for(kind: i32, remote: bool) -> ModuleConfig {
             config.statusmessage().cloned().unwrap_or_default(),
         )
     } else if kind == AdminMessage_::ModuleConfigType::TrafficmanagementConfig.0 {
-        ModuleConfig_::PayloadVariant::TrafficManagement(
-            config.traffic_management().cloned().unwrap_or_default(),
-        )
+        ModuleConfig_::PayloadVariant::TrafficManagement(crate::modules::traffic_management_config(
+            &config,
+        ))
     } else if kind == AdminMessage_::ModuleConfigType::TakConfig.0 {
         ModuleConfig_::PayloadVariant::Tak(config.tak().cloned().unwrap_or_default())
     } else {

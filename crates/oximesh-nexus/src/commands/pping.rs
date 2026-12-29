@@ -219,7 +219,9 @@ fn pping(
         return Ok(());
     }
     if p.eq_ignore_ascii_case("ON") || p.eq_ignore_ascii_case("OFF") {
-        let enable = p.eq_ignore_ascii_case("ON");
+        let Some(enable) = crate::args::on_off(out, p) else {
+            return Ok(());
+        };
         set_mask(
             context,
             if enable {
@@ -293,7 +295,10 @@ fn pping(
         return Ok(());
     }
     if starts(p, "SETHEX ") {
-        let hex = strtoul_base16(&p[7..]);
+        let Some(hex) = crate::args::hex(&p[7..], 8) else {
+            write!(out, "OM: Invalid hex. Ping settings unchanged.")?;
+            return Ok(());
+        };
         set_mask(context, from_hex(hex as u16));
         write!(out, "OM: PPING hex updated to 0x{:04X}", hex & 0xFFFF)?;
         return Ok(());
@@ -307,21 +312,6 @@ fn pping(
         "OM PPING: ON|OFF|RSSI|SNR|FREQERR|FLAGS|OM|DIRECT IGNORE|IGNORE REMOTE|ALLOWDM|SETHEX|GETHEX"
     )?;
     Ok(())
-}
-
-/// C++ `strtoul(text, NULL, 16)`: an optional `0x`, then hex digits.
-fn strtoul_base16(text: &str) -> u32 {
-    let text = text.trim_start_matches(' ');
-    let digits = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit()))
-        .unwrap_or(text);
-    let end = digits
-        .find(|c: char| !c.is_ascii_hexdigit())
-        .unwrap_or(digits.len());
-    // strtoul saturates; the mask keeps 16 bits anyway.
-    u32::from_str_radix(&digits[..end], 16).unwrap_or(if end > 0 { u32::MAX } else { 0 })
 }
 
 #[cfg(test)]

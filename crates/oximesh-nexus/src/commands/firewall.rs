@@ -187,8 +187,7 @@ fn outdrop(
 ) -> Result<(), CommandError> {
     let target = invocation.args.trim();
     if target.is_empty() {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Err(CommandError::UnknownCommand);
+        return Err(CommandError::Usage);
     }
     let Some(tag) = oximesh_firewall::find(EGRESS_TAGS, target) else {
         write!(out, "OM: Invalid output filter target")?;
@@ -231,7 +230,7 @@ fn sethexout(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    let Some(mask) = crate::commands::drops::parse_hex_mask(invocation.args) else {
+    let Some(mask) = crate::args::hex(invocation.args, 16) else {
         write!(out, "OM: SETHEXOUT needs a mask of 1 to 16 hex digits")?;
         return Ok(());
     };
@@ -249,7 +248,7 @@ mod tests {
     fn run(spec: CommandSpec, line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response
     }
 

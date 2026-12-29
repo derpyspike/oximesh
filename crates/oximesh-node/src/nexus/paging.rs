@@ -55,7 +55,7 @@ pub fn start(text: &str, origin: Origin, route: Route, response: &Response, sent
         Route::Mesh(_) => state::with_nexus_vault(|vault| {
             u32::from(vault.u16(oximesh_store::nexus_vault::fields::BROADCAST_DELAY_MAX_S)) * 1000
         }),
-        Route::Phone(_) | Route::Log => 0,
+        _ => 0,
     };
     let continuation = Continuation {
         text,
@@ -146,6 +146,8 @@ pub fn tick(now: u32) {
             );
         }
         Route::Log => {}
+        #[cfg(feature = "jenwan")]
+        Route::JenWan => {}
         Route::Phone(request) => {
             let page = response
                 .pages(oximesh_nexus::Signature::Unsigned)

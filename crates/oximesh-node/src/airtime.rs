@@ -11,7 +11,7 @@ use core::cell::RefCell;
 
 use critical_section::Mutex;
 use oximesh_proto::meshtastic::Config_;
-use oximesh_radio::{LinkConfig, LoRaParams, Modulation, Preamble};
+use oximesh_radio::{LinkConfig, LoRaParams, Modulation, Preamble, TxCoding};
 
 /// Channel-utilisation window length in seconds.
 pub const CHANNEL_WINDOW_SECS: u32 = 60;
@@ -281,20 +281,22 @@ fn tx_bucket_left_ms(now_ms: u32) -> u32 {
 
 /// LoRa time-on-air for `payload_len` bytes on `link`, rounded up to 1 ms.
 pub fn packet_time_ms(payload_len: usize, link: &LinkConfig) -> u32 {
-    if crate::flrc::is_flrc(link) {
-        return crate::flrc::packet_time_ms(payload_len, link);
+    if crate::alt_modem::is_alt(link) {
+        return crate::alt_modem::packet_time_ms(payload_len, link);
     }
     let Modulation::Lora(params) = link.modulation else {
         return 1;
     };
-    // CONVOLUTIONAL: RadioLib times raw 8 and 9 as 4/8 and 4/9, at or
-    // above their real overhead (C++ LR20x0Band.h)
-    let denominator = match (link.packet.tx_coding, crate::convolutional::raw()) {
-        // TIER CR
-        (Some(coding), _) => coding.airtime_denominator(),
-        (None, 0) => params.coding_rate.clamp(5, 8),
-        (None, raw) => raw,
-    };
+    // The convolutional 4/6 and 4/8 take their real time. RadioLib, and so
+    // C++, times them as 4/8 and 4/9 (LR20x0Band.h), which uses up the duty
+    // cycle too fast.
+    let denominator = link
+        .packet
+        .tx_coding // TIER CR, the Maxi presets
+        .or(crate::convolutional::coding())
+        .map_or(params.coding_rate.clamp(5, 8), |coding| {
+            coding.denominator()
+        });
     lora_time_ms(payload_len, link, params, denominator)
 }
 
@@ -343,7 +345,8 @@ pub fn max_rx_frame_ms(link: &LinkConfig) -> u32 {
         params.coding_rate = 8;
     }
     worst.packet.crc = true;
-    worst.packet.tx_coding = None;
+    // Also when we send with a shorter one ourselves (CONVOLUTIONAL).
+    worst.packet.tx_coding = TxCoding::new(8);
     packet_time_ms(255, &worst)
 }
 
@@ -351,9 +354,9 @@ pub fn max_rx_frame_ms(link: &LinkConfig) -> u32 {
 /// its header: the rest of the preamble, sync word/SFD, explicit header and
 /// two extra symbols because detection dates from a look, not the first symbol.
 pub fn preamble_header_grace_ms(link: &LinkConfig) -> u32 {
-    // FLRC: a whole frame takes a few ms, so allow one.
-    if crate::flrc::is_flrc(link) {
-        return crate::flrc::packet_time_ms(126, link);
+    // FSK and FLRC have no header to wait for: allow a frame of 126 bytes.
+    if crate::alt_modem::is_alt(link) {
+        return crate::alt_modem::packet_time_ms(126, link);
     }
     let Modulation::Lora(params) = link.modulation else {
         return 1;
@@ -377,8 +380,8 @@ pub fn preamble_header_grace_ms(link: &LinkConfig) -> u32 {
 
 /// The C++ `slotTimeMsec`: CAD + propagation + turnaround + MAC time.
 pub fn slot_time_ms(link: &LinkConfig) -> u32 {
-    if crate::flrc::is_flrc(link) {
-        return crate::flrc::SLOT_TIME_MS;
+    if crate::alt_modem::is_alt(link) {
+        return crate::alt_modem::SLOT_TIME_MS;
     }
     let Modulation::Lora(params) = link.modulation else {
         return 1;
@@ -536,31 +539,12 @@ mod tests {
     }
 
     #[test]
-    fn convolutional_rates_are_timed_as_their_raw_denominator() {
-        let link = link();
-        let Modulation::Lora(params) = link.modulation else {
-            unreachable!()
-        };
-        // CR8 (4/6 on air) is timed as 4/8, CR9 (4/8) as 4/9
-        let mut at_4_8 = link;
-        at_4_8.modulation = Modulation::Lora(LoRaParams {
-            coding_rate: 8,
-            ..params
-        });
-        assert_eq!(
-            lora_time_ms(50, &link, params, 8),
-            packet_time_ms(50, &at_4_8)
-        );
-        assert!(lora_time_ms(50, &link, params, 9) > lora_time_ms(50, &link, params, 8));
-    }
-
-    #[test]
     fn a_tier_cr_is_timed_as_itself() {
         let mut link = link();
         let Modulation::Lora(params) = link.modulation else {
             unreachable!()
         };
-        for (number, denominator) in [(8, 8), (9, 5), (12, 8), (13, 8), (14, 9)] {
+        for (number, denominator) in [(8, 8), (9, 5), (12, 8), (13, 6), (14, 8)] {
             link.packet.tx_coding = oximesh_radio::TxCoding::new(number);
             assert_eq!(
                 packet_time_ms(50, &link),

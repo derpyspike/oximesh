@@ -1071,7 +1071,7 @@ fn set_saved(name: &str, value: &str, out: &mut Text) -> bool {
         },
         "tx" => match value.trim_matches(' ').parse::<i8>() {
             Ok(dbm) if crate::mc_companion::tx_power_valid(dbm) => {
-                let mut lora = state::config().lora.clone();
+                let mut lora = state::staged_lora();
                 lora.set_tx_power(dbm);
                 state::stage_lora(lora);
                 "OK"

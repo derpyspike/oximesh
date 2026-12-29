@@ -178,6 +178,11 @@ impl NexusContext for NodeContext {
         }
     }
 
+    fn psram(&self) -> Option<(u32, u32)> {
+        let (total, used) = state::psram_usage();
+        Some((total as u32, total.saturating_sub(used) as u32))
+    }
+
     fn stats(&self) -> PacketStats {
         PacketStats {
             rx_good: state::PACKETS_RX.load(Ordering::Relaxed),
@@ -185,11 +190,9 @@ impl NexusContext for NodeContext {
             rx_dupe: state::PACKETS_RX_DUPE.load(Ordering::Relaxed),
             tx: state::PACKETS_TX.load(Ordering::Relaxed),
             tx_relay: state::PACKETS_TX_RELAY.load(Ordering::Relaxed),
-            // OxiMesh does not cancel a pending relay when another node
-            // relays first (parity plan, Phase 2), so this stays 0.
-            tx_relay_canceled: 0,
+            tx_relay_canceled: state::PACKETS_RELAY_CANCELED.load(Ordering::Relaxed),
             tx_drop: state::PACKETS_TX_DROP.load(Ordering::Relaxed),
-            noise_dbm: None,
+            noise_dbm: crate::radio_stats::measured_noise_floor(),
         }
     }
 
@@ -338,6 +341,21 @@ impl NexusContext for NodeContext {
         super::trace::start(node, Some(pin))
     }
 
+    fn wait_for_readings(&self) -> bool {
+        use super::deferred::Route;
+        if !crate::sensors::present() {
+            return false;
+        }
+        // A CLI takes one answer, at once: it gets the last reading, and
+        // the next command the one started here.
+        let at_once =
+            super::current_request().is_none_or(|request| matches!(request.route, Route::Log));
+        if at_once {
+            crate::sensors::ask();
+        }
+        !at_once
+    }
+
     fn environment(&self) -> Option<oximesh_nexus::context::EnvironmentReading> {
         let metrics = state::environment()?;
         Some(oximesh_nexus::context::EnvironmentReading {
@@ -383,20 +401,18 @@ impl NexusContext for NodeContext {
 
     fn set_power_config(&mut self, change: oximesh_nexus::context::PowerChange) {
         use oximesh_nexus::context::PowerChange;
-        let mut config = state::config();
-        let mut power = config.power().cloned().unwrap_or_default();
-        match change {
-            PowerChange::Saving(on) => power.is_power_saving = on,
-            PowerChange::Shutdown(secs) => power.on_battery_shutdown_after_secs = secs,
-            PowerChange::BluetoothWait(secs) => power.wait_bluetooth_secs = secs,
-            PowerChange::Sds(secs) => power.sds_secs = secs,
-            PowerChange::Ls(secs) => power.ls_secs = secs,
-            PowerChange::MinWake(secs) => power.min_wake_secs = secs,
-            PowerChange::AdcMultiplier(value) => power.adc_multiplier_override = value,
-        }
-        config.set_power(power);
-        state::set_config(config);
-        state::request_save(state::SaveRequest::Config);
+        state::edit_config(&mut |config| {
+            let power = &mut config.power;
+            match change {
+                PowerChange::Saving(on) => power.is_power_saving = on,
+                PowerChange::Shutdown(secs) => power.on_battery_shutdown_after_secs = secs,
+                PowerChange::BluetoothWait(secs) => power.wait_bluetooth_secs = secs,
+                PowerChange::Sds(secs) => power.sds_secs = secs,
+                PowerChange::Ls(secs) => power.ls_secs = secs,
+                PowerChange::MinWake(secs) => power.min_wake_secs = secs,
+                PowerChange::AdcMultiplier(value) => power.adc_multiplier_override = value,
+            }
+        });
     }
 
     fn i2c_devices(&self) -> Vec<oximesh_nexus::context::I2cDevice, 16> {
@@ -490,8 +506,8 @@ impl NexusContext for NodeContext {
         super::scan::start_clientscan(secs, text)
     }
 
-    fn start_noise(&mut self, scan: Option<(f32, u16)>) -> bool {
-        super::scan::start_noise(scan)
+    fn start_noise(&mut self) -> bool {
+        super::scan::start_noise()
     }
 
     fn start_preset_scan(
@@ -683,8 +699,8 @@ impl NexusContext for NodeContext {
         }))
     }
 
-    fn chip_power(&self, dbm: i32) -> i32 {
-        i32::from(state::chip_power(dbm.clamp(-128, 127) as i8))
+    fn chip_power(&self) -> i32 {
+        i32::from(state::chip_power(state::tx_power_dbm()))
     }
 
     fn screen_brightness(&self) -> Option<u8> {
@@ -758,6 +774,7 @@ impl NexusContext for NodeContext {
             .unwrap_or_default()
     }
 
+    #[cfg(not(feature = "no-cmd-watch"))]
     fn with_watchlist(
         &mut self,
         f: &mut dyn FnMut(&mut oximesh_nexus::commands::watch::Watchlist),
@@ -832,6 +849,46 @@ impl NexusContext for NodeContext {
         state::RADIO_COMMANDS
             .try_send(state::RadioCommand::SendPacket(packet))
             .is_ok()
+    }
+
+    #[cfg(feature = "module-traffic-management")]
+    fn traffic_management(&self) -> Option<oximesh_nexus::context::TrafficManagement> {
+        let config = state::traffic_management_config();
+        let stats = crate::traffic_management::stats().unwrap_or_default();
+        Some(oximesh_nexus::context::TrafficManagement {
+            position_interval: config.position_min_interval_secs,
+            rate_window: config.rate_limit_window_secs,
+            rate_max: config.rate_limit_max_packets,
+            unknown_max: config.unknown_packet_threshold,
+            positions: stats.positions,
+            rate_limited: stats.rate_limited,
+            unknown: stats.unknown,
+        })
+    }
+
+    #[cfg(feature = "module-traffic-management")]
+    fn set_traffic_management(
+        &mut self,
+        setting: oximesh_nexus::context::TrafficSetting,
+        value: u32,
+    ) {
+        use oximesh_nexus::context::TrafficSetting;
+        let mut modules = state::module_config();
+        let mut config = crate::modules::traffic_management_config(&modules);
+        match setting {
+            TrafficSetting::PositionInterval => config.position_min_interval_secs = value,
+            TrafficSetting::RateWindow => config.rate_limit_window_secs = value,
+            TrafficSetting::RateMax => config.rate_limit_max_packets = value,
+            TrafficSetting::UnknownMax => config.unknown_packet_threshold = value,
+        }
+        modules.set_traffic_management(config);
+        state::set_module_config(modules);
+        state::request_save(state::SaveRequest::ModuleConfig);
+    }
+
+    #[cfg(feature = "module-traffic-management")]
+    fn reset_traffic_management(&mut self) {
+        crate::traffic_management::reset_stats();
     }
 
     fn send_status(&mut self, text: &str, channel: u8) {
@@ -1023,17 +1080,13 @@ impl NexusContext for NodeContext {
 
     fn apply_config_value(&mut self, change: oximesh_nexus::context::ConfigValue) {
         use oximesh_nexus::context::ConfigValue;
-        let mut config = state::config();
-        let mut position = config.position().cloned().unwrap_or_default();
-        let mut modules = state::module_config();
-        let mut telemetry = modules.telemetry().cloned().unwrap_or_default();
+        use oximesh_proto::meshtastic::Config_::PositionConfig_::GpsMode;
         match change {
             ConfigValue::NodeInfo(secs) => {
-                let mut device = config.device().cloned().unwrap_or_default();
+                let mut device = state::config().device;
                 device.node_info_broadcast_secs = secs;
                 crate::admin::set_device_config(device);
                 state::request_save(state::SaveRequest::Config);
-                return;
             }
             ConfigValue::Location(latitude_i, longitude_i) => {
                 let mut fix = oximesh_proto::meshtastic::Position::default();
@@ -1043,38 +1096,35 @@ impl NexusContext for NodeContext {
                     fix.set_time(epoch);
                 }
                 state::set_fixed_position(fix);
-                return;
             }
-            ConfigValue::DeviceTelemetry(secs) => telemetry.device_update_interval = secs,
-            ConfigValue::EnvironmentTelemetry(secs) => telemetry.environment_update_interval = secs,
-            ConfigValue::PowerTelemetry(secs) => telemetry.power_update_interval = secs,
-            ConfigValue::Position(secs) => position.position_broadcast_secs = secs,
-            ConfigValue::SmartPosition(on) => position.position_broadcast_smart_enabled = on,
-            ConfigValue::FixedPosition(on) => position.fixed_position = on,
-            // C++ sets the deprecated gps_enabled, which its GPS never
-            // reads (OFF did nothing, ON only after the boot conversion):
-            // fixed to the mode the GPS follows.
-            ConfigValue::Gps(on) => {
-                position.set_gps_mode(if on {
-                    oximesh_proto::meshtastic::Config_::PositionConfig_::GpsMode::Enabled
-                } else {
-                    oximesh_proto::meshtastic::Config_::PositionConfig_::GpsMode::Disabled
+            ConfigValue::DeviceTelemetry(_)
+            | ConfigValue::EnvironmentTelemetry(_)
+            | ConfigValue::PowerTelemetry(_) => {
+                state::edit_telemetry(&mut |telemetry| match change {
+                    ConfigValue::DeviceTelemetry(secs) => telemetry.device_update_interval = secs,
+                    ConfigValue::EnvironmentTelemetry(secs) => {
+                        telemetry.environment_update_interval = secs
+                    }
+                    ConfigValue::PowerTelemetry(secs) => telemetry.power_update_interval = secs,
+                    _ => {}
                 });
             }
-        }
-        if matches!(
-            change,
-            ConfigValue::DeviceTelemetry(_)
-                | ConfigValue::EnvironmentTelemetry(_)
-                | ConfigValue::PowerTelemetry(_)
-        ) {
-            modules.set_telemetry(telemetry);
-            state::set_module_config(modules);
-            state::request_save(state::SaveRequest::ModuleConfig);
-        } else {
-            config.set_position(position);
-            state::set_config(config);
-            state::request_save(state::SaveRequest::Config);
+            _ => state::edit_config(&mut |config| {
+                let position = &mut config.position;
+                match change {
+                    ConfigValue::Position(secs) => position.position_broadcast_secs = secs,
+                    ConfigValue::SmartPosition(on) => {
+                        position.position_broadcast_smart_enabled = on
+                    }
+                    ConfigValue::FixedPosition(on) => position.fixed_position = on,
+                    // C++ sets the deprecated gps_enabled, which its GPS
+                    // never reads (OFF did nothing, ON only after the boot
+                    // conversion): fixed to the mode the GPS follows.
+                    ConfigValue::Gps(true) => position.gps_mode = GpsMode::Enabled,
+                    ConfigValue::Gps(false) => position.gps_mode = GpsMode::Disabled,
+                    _ => {}
+                }
+            }),
         }
     }
 
@@ -1105,22 +1155,16 @@ impl NexusContext for NodeContext {
     }
 
     fn set_tx_power(&mut self, dbm: i8) {
-        let mut config = state::config();
-        let mut lora = config.lora().cloned().unwrap_or_default();
-        lora.set_tx_power(dbm);
-        config.set_lora(lora);
-        state::set_config(config);
-        state::request_save(state::SaveRequest::Config);
+        state::edit_lora(&|lora| {
+            lora.set_tx_power(dbm);
+        });
         let _ = state::RADIO_COMMANDS.try_send(state::RadioCommand::ReloadLink);
     }
 
     fn set_ignore_mqtt(&mut self, ignore: bool) {
-        let mut config = state::config();
-        let mut lora = config.lora().cloned().unwrap_or_default();
-        lora.set_ignore_mqtt(ignore);
-        config.set_lora(lora);
-        state::set_config(config);
-        state::request_save(state::SaveRequest::Config);
+        state::edit_lora(&|lora| {
+            lora.set_ignore_mqtt(ignore);
+        });
     }
 
     #[cfg(not(feature = "no-cmd-lna"))]
@@ -1131,23 +1175,20 @@ impl NexusContext for NodeContext {
     #[cfg(not(feature = "no-cmd-lna"))]
     fn set_lna(&mut self, enabled: bool) {
         use oximesh_proto::meshtastic::Config_::LoRaConfig_::FEM_LNA_Mode;
-        let mut config = state::config();
-        let mut lora = config.lora().cloned().unwrap_or_default();
-        lora.set_fem_lna_mode(if enabled {
-            FEM_LNA_Mode::Enabled
-        } else {
-            FEM_LNA_Mode::Disabled
+        // Switches the LNA for the next receive.
+        state::edit_lora(&|lora| {
+            lora.set_fem_lna_mode(if enabled {
+                FEM_LNA_Mode::Enabled
+            } else {
+                FEM_LNA_Mode::Disabled
+            });
         });
-        config.set_lora(lora);
-        // set_config switches the LNA for the next receive.
-        state::set_config(config);
-        state::request_save(state::SaveRequest::Config);
         let _ = state::RADIO_COMMANDS.try_send(state::RadioCommand::ReloadLink);
     }
 
     fn stage_lora(&mut self, change: oximesh_nexus::context::LoraStage) {
         use oximesh_nexus::context::LoraStage;
-        let mut lora = state::config().lora().cloned().unwrap_or_default();
+        let mut lora = state::staged_lora();
         if let LoraStage::Manual {
             sf,
             bw,
@@ -1170,15 +1211,15 @@ impl NexusContext for NodeContext {
         state::stage_lora(lora);
     }
 
-    fn flrc(&self) -> Option<oximesh_nexus::context::FlrcSetting> {
-        crate::flrc::wanted()
+    fn alt_modem(&self) -> Option<oximesh_nexus::context::AltModem> {
+        crate::alt_modem::wanted()
     }
 
-    fn stage_flrc(&mut self, setting: Option<oximesh_nexus::context::FlrcSetting>) -> bool {
-        if setting.is_some() && !crate::flrc::supported() {
+    fn stage_alt_modem(&mut self, setting: Option<oximesh_nexus::context::AltModem>) -> bool {
+        if setting.is_some_and(|modem| !crate::alt_modem::supported(modem)) {
             return false;
         }
-        crate::flrc::stage(setting);
+        crate::alt_modem::stage(setting);
         true
     }
 
@@ -1192,7 +1233,7 @@ impl NexusContext for NodeContext {
             return ConvolutionalChange::Unsupported;
         }
         // C++: refused while an alternate modem runs (as last asked)
-        if raw != 0 && crate::flrc::wanted().is_some() {
+        if raw != 0 && crate::alt_modem::wanted().is_some() {
             return ConvolutionalChange::AltModem;
         }
         crate::convolutional::set(raw);
@@ -1302,13 +1343,23 @@ impl NexusContext for NodeContext {
         state::request_reset(seconds as i32);
     }
 
+    #[cfg(not(feature = "no-cmd-bleota"))]
+    fn ble_dfu(&mut self, seconds: u32) -> bool {
+        state::request_ble_dfu(seconds as i32)
+    }
+
     fn set_tx_enabled(&mut self, enabled: bool) {
-        let mut config = state::config();
-        let mut lora = config.lora().cloned().unwrap_or_default();
-        lora.set_tx_enabled(enabled);
-        config.set_lora(lora);
-        state::set_config(config);
-        state::request_save(state::SaveRequest::Config);
+        state::edit_lora(&|lora| {
+            lora.set_tx_enabled(enabled);
+        });
+    }
+
+    fn tx_blocked(&self) -> Option<&'static str> {
+        #[cfg(feature = "persona-rnode")]
+        if crate::rnode::standalone() {
+            return Some("JRNODE is STANDALONE");
+        }
+        (!state::tx_enabled()).then_some("transmitter is off")
     }
 
     fn set_owner_names(&mut self, short: Option<&str>, long: &str) {
@@ -1318,6 +1369,7 @@ impl NexusContext for NodeContext {
         }
         owner.set_long_name(String::try_from(long).unwrap_or_default());
         state::set_owner(owner);
+        state::request_save(state::SaveRequest::Device);
     }
 
     fn fix_own_record(&mut self) -> Option<heapless::String<32>> {
@@ -1372,49 +1424,41 @@ impl NexusContext for NodeContext {
     fn apply_good_practices(&mut self) -> u32 {
         const TWELVE_HOURS: u32 = 43_200;
         const DAY: u32 = 86_400;
-        let mut config = state::config();
-        let mut device = config.device().cloned().unwrap_or_default();
-        device.node_info_broadcast_secs = 259_200;
-        config.set_device(device);
-        let mut position = config.position().cloned().unwrap_or_default();
-        position.position_broadcast_secs = 259_200;
-        position.position_broadcast_smart_enabled = false;
-        config.set_position(position);
-        state::set_config(config);
-
-        let mut modules = state::module_config();
-        let mut telemetry = modules.telemetry().cloned().unwrap_or_default();
+        state::edit_config(&mut |config| {
+            config.device.node_info_broadcast_secs = 259_200;
+            config.position.position_broadcast_secs = 259_200;
+            config.position.position_broadcast_smart_enabled = false;
+        });
         let mut bumped = 0;
-        let mut bump = |enabled: bool, interval: &mut u32| {
-            if enabled && *interval > 0 && *interval < TWELVE_HOURS {
-                *interval = DAY;
-                bumped += 1;
+        state::edit_telemetry(&mut |telemetry| {
+            for (enabled, interval) in [
+                (
+                    telemetry.device_telemetry_enabled,
+                    &mut telemetry.device_update_interval,
+                ),
+                (
+                    telemetry.environment_measurement_enabled,
+                    &mut telemetry.environment_update_interval,
+                ),
+                (
+                    telemetry.air_quality_enabled,
+                    &mut telemetry.air_quality_interval,
+                ),
+                (
+                    telemetry.power_measurement_enabled,
+                    &mut telemetry.power_update_interval,
+                ),
+                (
+                    telemetry.health_measurement_enabled,
+                    &mut telemetry.health_update_interval,
+                ),
+            ] {
+                if enabled && *interval > 0 && *interval < TWELVE_HOURS {
+                    *interval = DAY;
+                    bumped += 1;
+                }
             }
-        };
-        bump(
-            telemetry.device_telemetry_enabled,
-            &mut telemetry.device_update_interval,
-        );
-        bump(
-            telemetry.environment_measurement_enabled,
-            &mut telemetry.environment_update_interval,
-        );
-        bump(
-            telemetry.air_quality_enabled,
-            &mut telemetry.air_quality_interval,
-        );
-        bump(
-            telemetry.power_measurement_enabled,
-            &mut telemetry.power_update_interval,
-        );
-        bump(
-            telemetry.health_measurement_enabled,
-            &mut telemetry.health_update_interval,
-        );
-        modules.set_telemetry(telemetry);
-        state::set_module_config(modules);
-        state::request_save(state::SaveRequest::Config);
-        state::request_save(state::SaveRequest::ModuleConfig);
+        });
         bumped
     }
 
@@ -1541,6 +1585,10 @@ impl NexusContext for NodeContext {
     }
 
     fn format_storage(&mut self) -> Result<(), &'static str> {
+        #[cfg(feature = "jenwan")]
+        if crate::jenwan::by_command() {
+            return Err("not over LoRaWAN, it would cut us off");
+        }
         state::request_storage_format().map_err(|refused| match refused {
             state::FormatRefused::StorageHealthy => "storage is readable",
             state::FormatRefused::Unsupported => "not supported on this board",
@@ -1567,6 +1615,18 @@ impl NexusContext for NodeContext {
     #[cfg(feature = "g3")]
     fn g3_reinit(&mut self) -> Option<oximesh_nexus::context::G3Frontend> {
         state::g3_reinit()
+    }
+
+    #[cfg(feature = "cmd-full-config-dump")]
+    fn write_config_dump(&self, out: &mut dyn core::fmt::Write) {
+        let config = state::config();
+        let modules = state::module_config();
+        let _ = super::config_dump::write(out, &config, &modules);
+    }
+
+    #[cfg(feature = "jenwan")]
+    fn jenwan(&mut self, args: &str, out: &mut dyn core::fmt::Write) {
+        crate::jenwan::command(args, out);
     }
 
     #[cfg(feature = "radio-ota")]
@@ -1733,12 +1793,9 @@ impl NexusContext for NodeContext {
     }
 
     fn set_ok_to_mqtt(&mut self, enabled: bool) {
-        let mut config = state::config();
-        let mut lora = config.lora().cloned().unwrap_or_default();
-        lora.set_config_ok_to_mqtt(enabled);
-        config.set_lora(lora);
-        state::set_config(config);
-        state::request_save(state::SaveRequest::Config);
+        state::edit_lora(&|lora| {
+            lora.set_config_ok_to_mqtt(enabled);
+        });
     }
 
     fn with_vault(&mut self, f: &mut dyn FnMut(&mut oximesh_store::nexus_vault::NexusVault)) {
@@ -1779,6 +1836,11 @@ impl NexusContext for NodeContext {
 
     fn firewall_stats(&self) -> oximesh_firewall::meshtastic::Stats {
         crate::firewall::stats()
+    }
+
+    #[cfg(feature = "opaque-to-phone")]
+    fn forwarded_to_phone(&self) -> (u32, u32) {
+        crate::opaque_phone::counts()
     }
 
     fn private_lists(&self) -> ([u32; 16], [u32; 16]) {
@@ -1913,6 +1975,7 @@ fn node_summary(record: &oximesh_mesh::NodeRecord) -> NodeSummary {
         has_user: !record.user.id.is_empty(),
         public_key: record.user.public_key.as_slice().try_into().ok(),
         xeddsa_signed: record.has_xeddsa_signed,
+        key_verified: record.is_key_manually_verified,
     }
 }
 

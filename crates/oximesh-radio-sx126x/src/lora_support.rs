@@ -41,9 +41,16 @@ pub fn sx1262_config(tcxo_mv: u16, use_dcdc: bool, rx_boost: bool) -> Config<Sx1
     Config {
         chip: Sx1262,
         tcxo_ctrl,
+        tcxo_optional: false,
         use_dcdc,
         rx_boost,
     }
+}
+
+/// Whether an SX126x that may have a TCXO or a crystal
+/// (`Config::tcxo_optional`) has the crystal; known once it is initialised.
+pub fn crystal_found() -> bool {
+    lora_phy::sx126x::CRYSTAL_FOUND.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 pub use lora_phy::lr1110::Lr1110;

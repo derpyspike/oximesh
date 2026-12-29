@@ -396,6 +396,7 @@ pub fn get_emulated_sx1261(chip: &Chip) -> Sx126x<FakeSpi, FakeIv, Sx1261> {
         Config {
             chip: Sx1261,
             tcxo_ctrl: None,
+            tcxo_optional: false,
             use_dcdc: false,
             rx_boost: true,
         },

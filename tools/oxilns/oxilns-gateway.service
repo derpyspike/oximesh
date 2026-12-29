@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Jennifer Sanchez (@derpyspike) and OxiMesh contributors
+# For an SX1302 with Semtech's sx1302_hal built in /root/sx1302_hal.
+[Unit]
+Description=Semtech packet forwarder for oxilns (ESP915)
+Conflicts=lora-pkt-fwd.service
+
+[Service]
+WorkingDirectory=/root/sx1302_hal/packet_forwarder
+ExecStartPre=/root/sx1302_hal/packet_forwarder/reset_lgw.sh start
+ExecStart=/root/sx1302_hal/packet_forwarder/lora_pkt_fwd -c /etc/oxilns/gateway.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -141,16 +141,15 @@ pub fn same_cell(a: (i32, i32), b: (i32, i32), precision: u32) -> bool {
         && truncate(a.1, precision) == truncate(b.1, precision)
 }
 
+const EARTH_RADIUS_M: f32 = 6_366_000.0;
+
 /// C++ `GeoCoord::latLongToMeter` (equirectangular, `cos_52` for the mean
-/// latitude): at least `meters` apart. In `f32` on the coordinate
-/// differences (the nRF52's FPU is single precision; f64 is soft-float),
-/// and compared squared (no `sqrt` here).
-pub fn at_least_apart(a: (i32, i32), b: (i32, i32), meters: u32) -> bool {
+/// latitude), as the squared angle between the points. In `f32` on the
+/// coordinate differences (the nRF52's FPU is single precision; f64 is
+/// soft-float).
+fn squared_angle(a: (i32, i32), b: (i32, i32)) -> f32 {
     const TO_RAD: f32 = core::f32::consts::PI / 180.0 * 1e-7;
     const FULL_TURN: i64 = 3_600_000_000;
-    if a == b {
-        return meters == 0;
-    }
     let mean = (a.0 as f32 + b.0 as f32) / 2.0 * TO_RAD;
     let mut d_lon = i64::from(b.1) - i64::from(a.1);
     if d_lon > FULL_TURN / 2 {
@@ -162,8 +161,23 @@ pub fn at_least_apart(a: (i32, i32), b: (i32, i32), meters: u32) -> bool {
     let cos = 0.999_993_3 + x2 * (-0.499_912_44 + x2 * (0.041_487_75 + -0.001_271_21 * x2));
     let x = d_lon as f32 * TO_RAD * cos;
     let y = (i64::from(b.0) - i64::from(a.0)) as f32 * TO_RAD;
-    let limit = meters as f32 / 6_366_000.0;
-    x * x + y * y >= limit * limit
+    x * x + y * y
+}
+
+/// At least `meters` apart (compared squared: no `sqrt` here).
+pub fn at_least_apart(a: (i32, i32), b: (i32, i32), meters: u32) -> bool {
+    if a == b {
+        return meters == 0;
+    }
+    let limit = meters as f32 / EARTH_RADIUS_M;
+    squared_angle(a, b) >= limit * limit
+}
+
+/// The distance in whole meters.
+#[cfg(feature = "module-waypoint")]
+pub fn distance_m(a: (i32, i32), b: (i32, i32)) -> u32 {
+    let squared = squared_angle(a, b) * EARTH_RADIUS_M * EARTH_RADIUS_M;
+    (squared as u64).isqrt() as u32
 }
 
 /// A coordinate in degrees with six decimals, as C++ `%f` (rounded), without

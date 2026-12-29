@@ -17,7 +17,7 @@
 use core::fmt::Write as _;
 
 use oximesh_proto::meshtastic::{
-    DeviceMetrics, EnvironmentMetrics, NodeInfoLite, PositionLite, User,
+    DeviceMetrics, EnvironmentMetrics, NodeInfoLite, PositionLite, StatusMessage, User,
 };
 use oximesh_time::Millis;
 
@@ -490,6 +490,8 @@ pub struct NodeTable {
     telemetry: Satellite<DeviceMetrics>,
     /// Environment metrics by node (C++ `nodeEnvironment`).
     environment: Satellite<EnvironmentMetrics>,
+    /// Status messages by node (C++ `nodeStatus`).
+    statuses: Satellite<StatusMessage>,
 }
 
 impl NodeTable {
@@ -507,6 +509,7 @@ impl NodeTable {
             positions: Satellite::new(),
             telemetry: Satellite::new(),
             environment: Satellite::new(),
+            statuses: Satellite::new(),
         }
     }
 
@@ -559,10 +562,16 @@ impl NodeTable {
         self.environment.attach(environment);
     }
 
+    /// Takes the storage of the status list; none leaves it switched off.
+    pub fn attach_statuses(&mut self, statuses: &'static mut [SatelliteSlot<StatusMessage>]) {
+        self.statuses.attach(statuses);
+    }
+
     fn clear_satellites(&mut self) {
         self.positions.clear();
         self.telemetry.clear();
         self.environment.clear();
+        self.statuses.clear();
     }
 
     /// The position list.
@@ -636,6 +645,18 @@ impl NodeTable {
         let mut environment = core::mem::take(&mut self.environment);
         environment.insert(num, metrics, self.owner_staleness(now));
         self.environment = environment;
+    }
+
+    /// The status list.
+    pub fn statuses(&self) -> &Satellite<StatusMessage> {
+        &self.statuses
+    }
+
+    /// Stores a node's status. A full list gives up the stalest node's.
+    pub fn set_status(&mut self, num: NodeNum, status: StatusMessage, now: Millis) {
+        let mut statuses = core::mem::take(&mut self.statuses);
+        statuses.insert(num, status, self.owner_staleness(now));
+        self.statuses = statuses;
     }
 
     /// The stored environment metrics.
@@ -719,11 +740,13 @@ impl NodeTable {
     }
 
     /// Drops what a node told us about itself beyond its identity (C++
-    /// `eraseNodeSatellites`): position, telemetry and environment metrics.
+    /// `eraseNodeSatellites`): position, telemetry, environment metrics and
+    /// status.
     pub fn erase_satellites(&mut self, num: NodeNum) {
         self.positions.remove(num);
         self.telemetry.remove(num);
         self.environment.remove(num);
+        self.statuses.remove(num);
     }
 
     /// Looks up a peer by node number.

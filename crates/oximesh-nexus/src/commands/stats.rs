@@ -69,7 +69,9 @@ mod tests {
         let invocation = parse("/nexus-local STATS").unwrap();
         let mut context = TestContext::default();
         let mut response = Response::new();
-        (STATS.run)(&invocation, &mut context, &mut response).unwrap();
+        STATS
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         let text = response.reply();
         // Phantump's numbers in the test context, layout of C++ `STATS`.
         assert_eq!(

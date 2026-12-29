@@ -227,7 +227,13 @@ pub async fn run(controller: BleController) {
     crate::logln!("ble: advertising as {}", name.as_str());
     let _ = join(
         runner_task(runner),
-        advertise_loop(&mut peripheral, &server, &stack, name.as_str()),
+        advertise_loop(
+            &mut peripheral,
+            &server,
+            &stack,
+            name.as_str(),
+            BdAddr::new(address_bytes),
+        ),
     )
     .await;
 }
@@ -262,11 +268,16 @@ async fn advertise_loop<'values, C: Controller>(
     server: &Server<'values>,
     stack: &Stack<'_, C, DefaultPacketPool>,
     name: &str,
+    address: BdAddr,
 ) {
     loop {
         match advertise(&mut *peripheral, server, name).await {
-            Ok(conn) => {
+            Ok(Some(conn)) => {
                 let _ = gatt_session(server, &conn, stack).await;
+            }
+            Ok(None) => {
+                #[cfg(feature = "jentag")]
+                be_a_tag(&mut *peripheral, stack, address).await;
             }
             Err(error) => {
                 report(core::format_args!("ble: advertise error: {error:?}"));
@@ -276,11 +287,74 @@ async fn advertise_loop<'values, C: Controller>(
     }
 }
 
+/// How long the node advertises itself before the tag has its turn (C++).
+#[cfg(feature = "jentag")]
+const NODE_TURN: embassy_time::Duration = embassy_time::Duration::from_secs(30);
+#[cfg(feature = "jentag")]
+const TAG_TURN: embassy_time::Duration = embassy_time::Duration::from_secs(10);
+
+/// The key of the tag while it is on.
+#[cfg(feature = "jentag")]
+fn tag_key() -> Option<[u8; oximesh_nexus::commands::jentag::KEY_LEN]> {
+    crate::state::with_nexus_vault(|vault| oximesh_nexus::commands::jentag::active_key(vault))
+}
+
+/// Advertises the owner's tag for its turn, then takes our `home` address
+/// back: a phone would see another node without it.
+#[cfg(feature = "jentag")]
+async fn be_a_tag<C: Controller>(
+    peripheral: &mut Peripheral<'_, C, DefaultPacketPool>,
+    stack: &Stack<'_, C, DefaultPacketPool>,
+    home: BdAddr,
+) {
+    use oximesh_nexus::commands::jentag;
+    let Some(key) = tag_key() else { return };
+    let mut address = jentag::address(&key);
+    // The controller wants the last byte first.
+    address.reverse();
+    if set_address(stack, BdAddr::new(address)).await {
+        let interval = embassy_time::Duration::from_secs(1);
+        let parameters = AdvertisementParameters {
+            interval_min: interval,
+            interval_max: interval,
+            ..Default::default()
+        };
+        let advert = jentag::advertisement(&key);
+        let data = Advertisement::NonconnectableNonscannableUndirected { adv_data: &advert };
+        match peripheral.advertise(&parameters, data).await {
+            Ok(_advertiser) => embassy_time::Timer::after(TAG_TURN).await,
+            Err(error) => report(core::format_args!("ble: tag not advertised: {error:?}")),
+        }
+    }
+    while !set_address(stack, home).await {
+        report(core::format_args!("ble: our address is not back yet"));
+        embassy_time::Timer::after(RETRY_DELAY).await;
+    }
+}
+
+/// Changes our address. The controller refuses that while it advertises, and
+/// the host stops an advertiser a moment after it is dropped.
+#[cfg(feature = "jentag")]
+async fn set_address<C: Controller>(
+    stack: &Stack<'_, C, DefaultPacketPool>,
+    address: BdAddr,
+) -> bool {
+    for _ in 0..10 {
+        let command = bt_hci::cmd::le::LeSetRandomAddr::new(address);
+        if stack.command(command).await.is_ok() {
+            return true;
+        }
+        embassy_time::Timer::after_millis(20).await;
+    }
+    false
+}
+
+/// Advertises the node until a phone connects; `None` when the tag is due.
 async fn advertise<'values, 'server, C: Controller>(
     peripheral: &mut Peripheral<'values, C, DefaultPacketPool>,
     server: &'server Server<'values>,
     name: &str,
-) -> Result<GattConnection<'values, 'server, DefaultPacketPool>, BleHostError<C::Error>> {
+) -> Result<Option<GattConnection<'values, 'server, DefaultPacketPool>>, BleHostError<C::Error>> {
     let mut adv_data = [0u8; 31];
     let mut scan_data = [0u8; 31];
 
@@ -305,7 +379,25 @@ async fn advertise<'values, 'server, C: Controller>(
         )
         .await?;
 
-    let conn = advertiser.accept().await?.with_attribute_server(server)?;
+    #[cfg(feature = "jentag")]
+    let accepted = {
+        use embassy_futures::select::{select, Either};
+        let tag_due = async {
+            loop {
+                embassy_time::Timer::after(NODE_TURN).await;
+                if tag_key().is_some() {
+                    return;
+                }
+            }
+        };
+        match select(advertiser.accept(), tag_due).await {
+            Either::First(accepted) => accepted,
+            Either::Second(()) => return Ok(None),
+        }
+    };
+    #[cfg(not(feature = "jentag"))]
+    let accepted = advertiser.accept().await;
+    let conn = accepted?.with_attribute_server(server)?;
     BLE_CONNECTED.store(true, core::sync::atomic::Ordering::Relaxed);
     crate::logln!("ble: connected");
     // Bonds are only produced when both sides request bonding. The phone app
@@ -316,7 +408,7 @@ async fn advertise<'values, 'server, C: Controller>(
     if let Err(error) = conn.raw().request_security() {
         crate::logln!("ble: security request failed: {error:?}");
     }
-    Ok(conn)
+    Ok(Some(conn))
 }
 
 /// The scan response: the name, and with OxiCore the Nordic UART UUID in
@@ -503,6 +595,15 @@ fn configured_fixed_pin() -> Option<u32> {
     (crate::state::bluetooth_mode()
         == oximesh_proto::meshtastic::Config_::BluetoothConfig_::PairingMode::FixedPin)
         .then(|| crate::state::bluetooth_fixed_pin() % 1_000_000)
+}
+
+/// No screen answered at boot: a random PIN becomes the fixed one, as
+/// nobody could read it.
+pub fn no_screen() {
+    oximesh_node::defaults::set_screen_found(false);
+    let pin = configured_fixed_pin();
+    trouble_host::set_fixed_passkey(pin);
+    crate::state::set_ble_pin(pin);
 }
 
 /// Ends any pairing prompt: unlocks the screen and goes back to showing the

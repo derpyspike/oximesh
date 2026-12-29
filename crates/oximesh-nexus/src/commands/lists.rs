@@ -9,6 +9,7 @@ use core::fmt::Write as _;
 use oximesh_store::nexus_vault::{fields, Field, NexusVault};
 
 use crate::command::{Category, CommandSpec, Scope};
+use crate::commands::node_lists::find_node;
 use crate::context::NexusContext;
 use crate::error::CommandError;
 use crate::invocation::Invocation;
@@ -81,28 +82,6 @@ fn write_u32_list(vault: &mut NexusVault, field: Field, list: &[u32]) {
     vault.set_bytes(field, &bytes[..field.len]);
 }
 
-/// Reads a number like C `strtoul(text, NULL, base)`: leading digits only,
-/// base 0 meaning `0x` hex, leading-0 octal or decimal. Nothing gives 0.
-pub(crate) fn strtoul(text: &str, base: u32) -> u32 {
-    let text = text.trim_start();
-    let (digits, radix) = match base {
-        0 if text.starts_with("0x") || text.starts_with("0X") => (&text[2..], 16),
-        0 if text.starts_with('0') && text.len() > 1 => (&text[1..], 8),
-        0 => (text, 10),
-        16 => (
-            text.strip_prefix("0x")
-                .or_else(|| text.strip_prefix("0X"))
-                .unwrap_or(text),
-            16,
-        ),
-        radix => (text, radix),
-    };
-    let end = digits
-        .find(|c: char| !c.is_digit(radix))
-        .unwrap_or(digits.len());
-    u32::from_str_radix(&digits[..end], radix).unwrap_or(if end > 0 { u32::MAX } else { 0 })
-}
-
 /// Splits `ADD 123` into the keyword and the rest.
 fn keyword(args: &str) -> (&str, &str) {
     let args = args.trim();
@@ -125,9 +104,19 @@ fn private_list(
     let mut list = [0u32; 16];
     context.with_vault(&mut |vault| list = read_u32_list(vault, field));
     let (word, rest) = keyword(invocation.args);
+    let (add, remove) = (
+        word.eq_ignore_ascii_case("ADD"),
+        word.eq_ignore_ascii_case("REM"),
+    );
+    let hash = crate::args::whole_number(rest, 0).and_then(|hash| u32::try_from(hash).ok());
 
-    if word.eq_ignore_ascii_case("ADD") {
-        let hash = strtoul(rest, 0);
+    if hash.is_none() && (add || remove) {
+        let rest = crate::args::capped(rest, 20);
+        write!(out, "OM: Invalid channel hash '{rest}' (195 or 0xC3)")?;
+        return Ok(());
+    }
+    let hash = hash.unwrap_or(0);
+    if add {
         if hash < 8 {
             write!(out, "OM: {name} - Only Ch 8+ allowed")?;
         } else if list.contains(&hash) {
@@ -139,9 +128,8 @@ fn private_list(
         } else {
             write!(out, "OM: List full (max 16)")?;
         }
-    } else if word.eq_ignore_ascii_case("REM") {
-        let hash = strtoul(rest, 0);
-        if let Some(slot) = list.iter_mut().find(|entry| **entry == hash) {
+    } else if remove {
+        if let Some(slot) = list.iter_mut().find(|entry| hash != 0 && **entry == hash) {
             *slot = 0;
             context.with_vault(&mut |vault| write_u32_list(vault, field, &list));
             write!(out, "OM: Ch {hash} (0x{hash:X}) removed from {name}")?;
@@ -204,8 +192,7 @@ fn relay_mask(
 ) -> Result<(), CommandError> {
     let arg = invocation.args.trim();
     if arg.is_empty() && command != MaskCommand::Add {
-        write!(out, "OM: Unknown command '{}'", invocation.line)?;
-        return Ok(());
+        return Err(CommandError::Usage);
     }
     let mut mask = [0u8; 32];
     context.with_vault(&mut |vault| mask.copy_from_slice(vault.bytes(mask_spec.field)));
@@ -223,19 +210,8 @@ fn relay_mask(
         }
     } else {
         let add = matches!(command, MaskCommand::Add | MaskCommand::AddNeedsArgument);
-        // One relay byte, 1 or 2 hex digits: C++ strtoul made "xyz" relay
-        // *00 and cut "1FF" to *FF (review NX-10).
-        let hex = arg.strip_prefix('*').unwrap_or(arg);
-        let Some(relay) = (1..=2)
-            .contains(&hex.len())
-            .then(|| u8::from_str_radix(hex, 16).ok())
-            .flatten()
-        else {
-            write!(
-                out,
-                "OM {}: give the relay byte as hex, e.g. *A4",
-                mask_spec.name
-            )?;
+        let Some(relay) = crate::args::relay_id(arg) else {
+            crate::args::not_a_relay(out, arg)?;
             return Ok(());
         };
         let (byte, bit) = (usize::from(relay / 8), 1 << (relay % 8));
@@ -307,12 +283,10 @@ fn nign(
             vault.set_u16(fields::NEXUS_IGNORE_COUNT, list.len() as u16);
         });
     };
-    // C++ parseNexusID: skip spaces and '!', then hex.
-    let node_id = |text: &str| strtoul(text.trim_start_matches([' ', '!']), 16);
     let (word, rest) = keyword(invocation.args);
 
     if word.eq_ignore_ascii_case("ADD") {
-        let node = node_id(rest);
+        let node = find_node(context, rest);
         if node == 0 {
             write!(out, "OM: Invalid node ID")?;
         } else if list.is_full() {
@@ -325,7 +299,7 @@ fn nign(
             write!(out, "OM: !{node:08x} ADDED to ignores")?;
         }
     } else if word.eq_ignore_ascii_case("REM") {
-        let node = node_id(rest);
+        let node = find_node(context, rest);
         if let Some(index) = list.iter().position(|&entry| entry == node) {
             list.remove(index);
             save(context, &list);
@@ -360,6 +334,7 @@ fn nign(
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use crate::context::TestContext;
     use crate::invocation::parse;
@@ -367,7 +342,7 @@ mod tests {
     fn run(spec: CommandSpec, line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response
     }
 
@@ -448,11 +423,11 @@ mod tests {
         // (review NX-10).
         assert_eq!(
             run(IDR, "/nexus-local UNIDR CLEAR", &mut context).reply(),
-            "OM IDR: give the relay byte as hex, e.g. *A4"
+            "OM: 'CLEAR' is not a hex relay ID"
         );
         assert_eq!(
-            run(RDROP, "/nexus-local RDROP 1FF", &mut context).reply(),
-            "OM RDROP: give the relay byte as hex, e.g. *A4"
+            run(RDROP, "/nexus-local RDROP xyz", &mut context).reply(),
+            "OM: 'xyz' is not a hex relay ID"
         );
         assert_eq!(
             run(IDR, "/nexus-local UNIDR A4", &mut context).reply(),
@@ -464,11 +439,11 @@ mod tests {
         );
         assert_eq!(
             run(IDR, "/nexus-local UNIDR", &mut context).reply(),
-            "OM: Unknown command 'UNIDR'"
+            "OM: Usage: IDR [<relay hex>|CLEAR|LIST], UNIDR <relay hex>"
         );
         assert_eq!(
             run(RDROP, "/nexus-local RUNDROP", &mut context).reply(),
-            "OM: Unknown command 'RUNDROP'"
+            "OM: Usage: RDROP [<relay hex>|CLEAR|LIST]"
         );
     }
 
@@ -491,6 +466,28 @@ mod tests {
             "OM: !0a1b2c67 REMOVED"
         );
         assert_eq!(context.vault.u16(fields::NEXUS_IGNORE_COUNT), 0);
-        assert_eq!(strtoul("010", 0), 8);
+        // Short names too, as C++; and a typo is no node and no relay.
+        assert_eq!(
+            run(NIGN, "/nexus-local NIGN ADD Uxie", &mut context).reply(),
+            "OM: !0a1b2c67 ADDED to ignores"
+        );
+        for (spec, line, reply) in [
+            (NIGN, "NIGN ADD !12zz", "OM: Invalid node ID"),
+            (RDROP, "RDROP zz", "OM: 'zz' is not a hex relay ID"),
+            (RDROP, "RDROP !0a1b2c67", "OM: Relay *67 DROPPED"),
+            (
+                PRALLOW,
+                "PRALLOW ADD 195x",
+                "OM: Invalid channel hash '195x' (195 or 0xC3)",
+            ),
+            (
+                PRALLOW,
+                "PRALLOW REM 0",
+                "OM: Ch 0 (0x0) not found in Whitelist",
+            ),
+        ] {
+            let line = std::format!("/nexus-local {line}");
+            assert_eq!(run(spec, &line, &mut context).reply(), reply);
+        }
     }
 }

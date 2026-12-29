@@ -49,9 +49,9 @@ pub const INVALID: CommandSpec = CommandSpec {
 
 /// Each bucket's name for `RL <name>`, its short alias and vault field.
 const BUCKETS: [(Bucket, &str, &str, Field); 7] = [
-    (Bucket::Text, "TEXT", "", fields::RL_TEXT_LIMIT),
-    (Bucket::Trace, "TRACE", "", fields::RL_TRACE_LIMIT),
-    (Bucket::Other, "OTHER", "", fields::RL_OTHER_LIMIT),
+    (Bucket::Text, "TEXT", "TX", fields::RL_TEXT_LIMIT),
+    (Bucket::Trace, "TRACE", "TR", fields::RL_TRACE_LIMIT),
+    (Bucket::Other, "OTHER", "OT", fields::RL_OTHER_LIMIT),
     (
         Bucket::NodeInfo,
         "NODEINFO",
@@ -82,31 +82,18 @@ const FILTERS: [(u8, &[&str], &str); 5] = [
     (invalid_rule::ID_MISMATCH, &["ID_MISMATCH", "ID"], "ID"),
 ];
 
-/// C `atoi`: optional sign and leading digits after spaces, wrapping.
-pub(crate) fn atoi(text: &str) -> i32 {
-    let text = text.trim_start();
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let value = digits
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .fold(0i32, |value, digit| {
-            value.wrapping_mul(10).wrapping_add(i32::from(digit - b'0'))
-        });
-    if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    }
-}
-
 fn limits(context: &mut dyn NexusContext) -> [u16; 7] {
     let mut limits = [0; 7];
     context.with_vault(&mut |vault| limits = BUCKETS.map(|(.., field)| vault.u16(field)));
     limits
+}
+
+/// `bit` is an `RL_*` drop whose limit is 0, so it drops nothing.
+pub(super) fn bucket_without_limit(context: &mut dyn NexusContext, bit: u8) -> bool {
+    let limits = limits(context);
+    Bucket::ALL
+        .iter()
+        .any(|bucket| bucket.enable_bit() == bit && limits[bucket.index()] == 0)
 }
 
 fn ratelimit(
@@ -119,20 +106,28 @@ fn ratelimit(
         .split_once(' ')
         .map(|(target, value)| (target, value.trim_start()))
         .unwrap_or((args, ""));
-    let is = |name: &str| !name.is_empty() && target.eq_ignore_ascii_case(name);
+    let is = |name: &str| target.eq_ignore_ascii_case(name);
 
     if let Some((bucket, name, _, field)) = BUCKETS
         .iter()
         .find(|(_, name, alias, _)| is(name) || is(alias))
     {
-        let Some(limit) = crate::args::number_in(value, 0..=i64::from(u16::MAX)) else {
-            write!(out, "OM: RL {name} needs a limit, 0 to 65535 pkts/hr")?;
+        // The vault holds 10000 at most (C++).
+        let Some(limit) = crate::args::number_in(value, 0..=10_000) else {
+            let still = limits(context)[bucket.index()];
+            write!(
+                out,
+                "OM: Usage RATELIMIT {name} <0-10000 pkts/hr>. Still {still}."
+            )?;
             return Ok(());
         };
         let limit = limit as u16;
         context.with_vault(&mut |vault| vault.set_u16(*field, limit));
         context.fill_rate_limit_bucket(*bucket, limit);
         write!(out, "OM: RL {name} set to {limit} pkts/hr")?;
+        if context.drop_mask() & (1 << bucket.enable_bit()) == 0 {
+            write!(out, ". Not active: needs DROP RL_{name}")?;
+        }
     } else if is("STATUS") || is("STAT") || is("BUCKETS") {
         return buckets(invocation, context, out);
     } else {
@@ -256,7 +251,7 @@ mod tests {
     fn run(spec: CommandSpec, line: &str, context: &mut TestContext) -> Response {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response
     }
 
@@ -265,12 +260,12 @@ mod tests {
         let mut context = TestContext::default();
         assert_eq!(
             run(RATELIMIT, "/nexus-local RL NI 30", &mut context).reply(),
-            "OM: RL NODEINFO set to 30 pkts/hr"
+            "OM: RL NODEINFO set to 30 pkts/hr. Not active: needs DROP RL_NODEINFO"
         );
         // C++ wraps 70000 to 4464; OxiMesh refuses it (review NX-10).
         assert_eq!(
             run(RATELIMIT, "/nexus-local RATELIMIT text 70000", &mut context).reply(),
-            "OM: RL TEXT needs a limit, 0 to 65535 pkts/hr"
+            "OM: Usage RATELIMIT TEXT <0-10000 pkts/hr>. Still 0."
         );
         assert_eq!(context.vault.u16(fields::RL_NODEINFO_LIMIT), 30);
         assert_eq!(context.limiter.tokens(Bucket::NodeInfo.index()), 30.0);
@@ -338,7 +333,10 @@ mod tests {
             "/nexus-local RATELIMIT TEXT -1",
         ] {
             let reply = run(RATELIMIT, line, &mut context);
-            assert!(reply.reply().contains("needs a limit"), "{line}");
+            assert!(
+                reply.reply().starts_with("OM: Usage RATELIMIT TEXT"),
+                "{line}"
+            );
         }
         assert_eq!(context.vault.u16(fields::RL_TEXT_LIMIT), before);
     }

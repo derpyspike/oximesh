@@ -19,6 +19,16 @@ command!(
     reboot,
     Targeted
 );
+#[cfg(not(feature = "no-cmd-bleota"))]
+command!(
+    BLEOTA,
+    ["BLEOTA", "BLEDFU"],
+    System,
+    "BLEOTA",
+    "nRF52: reboot into the bootloader's Bluetooth update mode in 20 s",
+    ble_ota,
+    Targeted
+);
 command!(
     TX,
     ["TX"],
@@ -92,18 +102,11 @@ command!(
     restore
 );
 
-/// C++ compares these commands as a whole (`strcasecmp`): anything after
-/// the name makes them unknown.
-fn unknown(invocation: &Invocation<'_>, out: &mut Response) -> Result<(), CommandError> {
-    write!(out, "OM: Unknown command '{}'", invocation.line)?;
-    Err(CommandError::UnknownCommand)
-}
-
-fn exact(invocation: &Invocation<'_>, out: &mut Response) -> Result<bool, CommandError> {
+fn exact(invocation: &Invocation<'_>) -> Result<(), CommandError> {
     if invocation.args.trim_start_matches(' ').is_empty() {
-        Ok(true)
+        Ok(())
     } else {
-        unknown(invocation, out).map(|_| false)
+        Err(CommandError::Usage)
     }
 }
 
@@ -112,9 +115,29 @@ fn reboot(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if exact(invocation, out)? {
-        context.reboot(20);
-        write!(out, "OM: Rebooting in 20s...")?;
+    exact(invocation)?;
+    context.reboot(20);
+    write!(out, "OM: Rebooting in 20s...")?;
+    Ok(())
+}
+
+/// `BLEOTA`: the bootloader takes the update from nRF Connect. It is open to
+/// anyone in Bluetooth range, and starts the old firmware again after 6
+/// minutes without an upload.
+#[cfg(not(feature = "no-cmd-bleota"))]
+fn ble_ota(
+    invocation: &Invocation<'_>,
+    context: &mut dyn NexusContext,
+    out: &mut Response,
+) -> Result<(), CommandError> {
+    exact(invocation)?;
+    if context.ble_dfu(20) {
+        write!(
+            out,
+            "OM: Bluetooth update mode in 20s, for 6 min. Send the .zip with nRF Connect"
+        )?;
+    } else {
+        write!(out, "OM BLEOTA:\nOnly available on nRF52")?;
     }
     Ok(())
 }
@@ -132,7 +155,7 @@ fn tx(
         context.set_tx_enabled(false);
         write!(out, "OM: LoRa TX DISABLED (Silent)")?;
     } else {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     Ok(())
 }
@@ -142,9 +165,6 @@ fn long_name(text: &str) -> &str {
     &text[..floor_char_boundary(text, 39)]
 }
 
-/// C++ also calls `pickNewNodeNum`, which keeps the number on 2.8 (it is
-/// the crc32 of the public key); the reply still says a new one was
-/// assigned. Neither command saves or announces the new name.
 fn name(
     invocation: &Invocation<'_>,
     context: &mut dyn NexusContext,
@@ -152,10 +172,11 @@ fn name(
 ) -> Result<(), CommandError> {
     let args = invocation.args.trim_start_matches(' ');
     if args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
-    context.set_owner_names(None, long_name(args));
-    write!(out, "OM: Name set. New NodeNum assigned.")?;
+    let long = long_name(args);
+    context.set_owner_names(None, long);
+    write!(out, "OM: Name set to '{long}'.")?;
     Ok(())
 }
 
@@ -166,7 +187,7 @@ fn owner(
 ) -> Result<(), CommandError> {
     let args = invocation.args.trim_start_matches(' ');
     if args.is_empty() {
-        return unknown(invocation, out);
+        return Err(CommandError::Usage);
     }
     // The short name is the first token, at most 4 bytes.
     let token_end = args.find(' ').unwrap_or(args.len());
@@ -179,10 +200,7 @@ fn owner(
     }
     let long = long_name(long);
     context.set_owner_names(Some(short), long);
-    write!(
-        out,
-        "OM: Owner updated to {short} / {long}. New NodeNum assigned."
-    )?;
+    write!(out, "OM: Owner updated to {short} / {long}.")?;
     Ok(())
 }
 
@@ -191,9 +209,7 @@ fn fix_my_info(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if !exact(invocation, out)? {
-        return Ok(());
-    }
+    exact(invocation)?;
     match context.fix_own_record() {
         None => write!(out, "OM FMI Error: Local node not found in NodeDB!")?,
         Some(fixed) if fixed.is_empty() => write!(out, "OM FMI: Info already in sync.")?,
@@ -242,14 +258,20 @@ fn good_practices(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if exact(invocation, out)? {
-        let bumped = context.apply_good_practices();
-        write!(
-            out,
-            "OM: Good Practices applied: NI=72h, POS=72h, SmartPos=OFF, TelemBumped={bumped} (to 24h)"
-        )?;
-    }
+    exact(invocation)?;
+    let bumped = context.apply_good_practices();
+    write!(
+        out,
+        "OM: Good Practices applied: NI=72h, POS=72h, SmartPos=OFF, TelemBumped={bumped} (to 24h)"
+    )?;
     Ok(())
+}
+
+/// Degrees as Meshtastic stores them: whole 1e-7 steps, within `max`
+/// degrees.
+fn degrees_e7(text: &str, max: i32) -> Option<i32> {
+    let value = (crate::args::parse_decimal(text)? * 1e7) as i32;
+    (value.unsigned_abs() <= max as u32 * 10_000_000).then_some(value)
 }
 
 fn set_config(
@@ -257,7 +279,7 @@ fn set_config(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    use crate::args::{atof, skip_token};
+    use crate::args::skip_token;
     use crate::context::ConfigValue;
     let key = invocation.args.trim_start_matches(' ');
     let value = skip_token(key);
@@ -300,21 +322,16 @@ fn set_config(
         Some(ConfigValue::Gps(on))
     } else if starts("LOC") {
         value.split_once(',').and_then(|(lat, lon)| {
-            let (lat, lon) = (atof(lat), atof(lon));
-            if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-                return None;
-            }
+            let lat = degrees_e7(lat, 90)?;
+            let lon = degrees_e7(lon.trim_matches(' '), 180)?;
             write!(
                 out,
-                "OM: Manual location set to {lat:.5},{lon:.5}",
-                lat = crate::fixed::Fixed(lat),
-                lon = crate::fixed::Fixed(lon)
+                "OM: Manual location set to {:.5},{:.5}",
+                crate::fixed::Fixed(lat as f32 / 1e7),
+                crate::fixed::Fixed(lon as f32 / 1e7)
             )
             .ok();
-            Some(ConfigValue::Location(
-                (f64::from(lat) * 1e7) as i32,
-                (f64::from(lon) * 1e7) as i32,
-            ))
+            Some(ConfigValue::Location(lat, lon))
         })
     } else {
         None
@@ -323,7 +340,12 @@ fn set_config(
         Some(change) => {
             context.apply_config_value(change);
             if out.reply().is_empty() {
-                write!(out, "OM: Config updated.")?;
+                let stored = context.config_view().node_info_secs;
+                if starts("NI") && stored > number {
+                    write!(out, "OM: NI set to {stored}s, the minimum.")?;
+                } else {
+                    write!(out, "OM: Config updated.")?;
+                }
             }
         }
         None => write!(
@@ -339,10 +361,9 @@ fn backup(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if exact(invocation, out)? {
-        context.request_backup();
-        out.defer(Deferred::Backup);
-    }
+    exact(invocation)?;
+    context.request_backup();
+    out.defer(Deferred::Backup);
     Ok(())
 }
 
@@ -351,10 +372,9 @@ fn restore(
     context: &mut dyn NexusContext,
     out: &mut Response,
 ) -> Result<(), CommandError> {
-    if exact(invocation, out)? {
-        context.request_restore();
-        out.defer(Deferred::Restore);
-    }
+    exact(invocation)?;
+    context.request_restore();
+    out.defer(Deferred::Restore);
     Ok(())
 }
 
@@ -371,7 +391,7 @@ mod tests {
     fn run(context: &mut TestContext, spec: &CommandSpec, line: &str) -> String {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         response.reply().into()
     }
 
@@ -419,7 +439,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, &REBOOT, "/nexus-local REBOOT now"),
-            "OM: Unknown command 'REBOOT now'"
+            "OM: Usage: REBOOT"
         );
         assert_eq!(
             run(&mut context, &TX, "/nexus-local TX off"),
@@ -427,15 +447,15 @@ mod tests {
         );
         assert_eq!(
             run(&mut context, &TX, "/nexus-local TX"),
-            "OM: Unknown command 'TX'"
+            "OM: Usage: TX ON|OFF"
         );
         assert_eq!(
             run(&mut context, &NAME, "/nexus-local NAME Jenny's node"),
-            "OM: Name set. New NodeNum assigned."
+            "OM: Name set to 'Jenny's node'."
         );
         assert_eq!(
             run(&mut context, &OWNER, "/nexus-local OWNER Abcdef Long name"),
-            "OM: Owner updated to Abcd / ef Long name. New NodeNum assigned."
+            "OM: Owner updated to Abcd / ef Long name."
         );
         assert_eq!(
             run(&mut context, &OWNER, "/nexus-local OWNER Ab"),
@@ -490,7 +510,9 @@ mod tests {
         .starts_with("OM SETCONFIG: NI|"));
         let invocation = parse("/nexus-local BLOAD").unwrap();
         let mut response = Response::new();
-        (BLOAD.run)(&invocation, &mut context, &mut response).unwrap();
+        BLOAD
+            .answer(&invocation, &mut context, &mut response)
+            .unwrap();
         assert_eq!(response.deferred(), Some(&Deferred::Restore));
         let mut done = Response::new();
         Deferred::Backup.finish(false, &mut done);

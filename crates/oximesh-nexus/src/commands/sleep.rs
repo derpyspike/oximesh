@@ -229,7 +229,7 @@ mod tests {
     ) -> String<512> {
         let invocation = parse(line).unwrap();
         let mut response = Response::new();
-        let _ = (spec.run)(&invocation, context, &mut response);
+        let _ = spec.answer(&invocation, context, &mut response);
         let mut text = String::new();
         text.push_str(response.reply()).unwrap();
         text
