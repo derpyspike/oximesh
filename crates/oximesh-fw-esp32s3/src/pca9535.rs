@@ -5,10 +5,8 @@
 //! resets and the user LED behind the expander, and every line comes up as
 //! an input at power-on, so none of them is driven until the firmware
 //! configures them ([`init`](self::init) does, before the I2C scan). The
-//! radio's NRESET (P13, active low) is the one line the radio driver needs
-//! again after boot, at every re-init: [`RadioReset`] is the `OutputPin`
-//! the driver's `InterfaceVariant` toggles, over the shared I2C bus
-//! instead of through a GPIO.
+//! radio driver toggles NRESET (P13, active low) through [`RadioReset`].
+//! The battery monitor enables the divider with P10, also on the shared bus.
 //!
 //! Register map (the PCA9535 data sheet): 0x00/0x01 input, 0x02/0x03
 //! output latch, 0x06/0x07 configuration, where a 0 bit drives the line.
@@ -38,6 +36,8 @@ const P0_LED: u8 = 1 << 6;
 
 // Port 1: the radio's NRESET (P13, active low).
 const P1_RADIO_RESET: u8 = 1 << 3;
+#[cfg(any(test, oximesh_pin = "battery_ctrl_pca9535-p10"))]
+const P1_BATTERY_ENABLE: u8 = 1 << 0;
 
 /// An expander register.
 fn read<B: I2c>(bus: &mut B, register: u8) -> Result<u8, B::Error> {
@@ -72,6 +72,17 @@ fn drive<B: I2c>(
 
 fn assert_radio_reset<B: I2c>(bus: &mut B) -> Result<(), B::Error> {
     drive(bus, OUTPUT_P1, CONFIG_P1, P1_RADIO_RESET, false)
+}
+
+#[cfg(any(test, oximesh_pin = "battery_ctrl_pca9535-p10"))]
+fn drive_battery_divider<B: I2c>(bus: &mut B, enabled: bool) -> Result<(), B::Error> {
+    drive(bus, OUTPUT_P1, CONFIG_P1, P1_BATTERY_ENABLE, enabled)
+}
+
+/// Switches the battery divider without changing the radio reset or charge flags.
+#[cfg(all(feature = "firmware", oximesh_pin = "battery_ctrl_pca9535-p10"))]
+pub fn battery_divider(bus: &SharedI2c, enabled: bool) -> Result<(), esp_hal::i2c::master::Error> {
+    critical_section::with(|cs| drive_battery_divider(&mut *bus.borrow(cs).borrow_mut(), enabled))
 }
 
 fn init_outputs<B: I2c>(bus: &mut B) -> Result<(), B::Error> {
@@ -192,6 +203,29 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn battery_divider_preserves_other_port_one_lines() {
+        let mut bus = Expander {
+            registers: [0xff; 8],
+            fail_write: None,
+        };
+        assert_radio_reset(&mut bus).unwrap();
+        drive_battery_divider(&mut bus, true).unwrap();
+        assert_eq!(bus.registers[usize::from(OUTPUT_P1)], !P1_RADIO_RESET);
+        assert_eq!(
+            bus.registers[usize::from(CONFIG_P1)],
+            !(P1_RADIO_RESET | P1_BATTERY_ENABLE)
+        );
+
+        write_latch(&mut bus, OUTPUT_P1, P1_RADIO_RESET, true).unwrap();
+        drive_battery_divider(&mut bus, false).unwrap();
+        assert_eq!(bus.registers[usize::from(OUTPUT_P1)], !P1_BATTERY_ENABLE);
+        assert_eq!(
+            bus.registers[usize::from(CONFIG_P1)],
+            !(P1_RADIO_RESET | P1_BATTERY_ENABLE)
+        );
     }
 
     #[test]

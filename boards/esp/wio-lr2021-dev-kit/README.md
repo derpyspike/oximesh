@@ -24,6 +24,7 @@ cross-checked on hardware in GATE0's LR2021-LoRa board baseline
 | OLED | rail enable P03 (active high, 100 ms startup), reset P05 (active low) |
 | Button | USER on GPIO46, 10 k pull-up (a strapping pin) |
 | User LED | expander P06, active low (not wired to the firmware yet) |
+| Battery voltage | ADC1 on GPIO8, 2:1 divider enabled by expander P10 (active high) |
 | Camera/audio rails | expander P01/P02, driven off |
 
 The radio and OLED resets and the OLED rail sit behind the expander, whose
@@ -49,5 +50,8 @@ during boot can be recovered when the radio starts.
   image). The expander init, the LR2021 behind the PCA9535 reset (SFNarrow
   RX/TX on 869.618 MHz), the CH1116 as an SH1106 (drawing correctly,
   confirmed on the panel) and the USB and BLE phone APIs all run; the phone
-  API answers `meshtastic --info` over USB. Not wired yet: the user LED
-  (P06) and the battery divider (P10 into GPIO8).
+  API answers `meshtastic --info` over USB. The user LED (P06) remains
+  unimplemented.
+- The battery monitor samples at startup and once a minute, publishing
+  voltage and estimated charge in device telemetry. With USB connected
+  and no cell fitted, the charger can still produce a voltage reading.

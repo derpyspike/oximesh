@@ -20,7 +20,10 @@ pub type SharedI2c = critical_section::Mutex<
 pub mod board {
     include!(concat!(env!("OUT_DIR"), "/board.rs"));
 }
-#[cfg(feature = "firmware")]
+#[cfg(all(
+    feature = "firmware",
+    any(oximesh_pin = "battery_ctrl", oximesh_pin = "battery_ctrl_pca9535-p10")
+))]
 pub mod battery_task;
 #[cfg(feature = "ble")]
 pub mod ble_task;
