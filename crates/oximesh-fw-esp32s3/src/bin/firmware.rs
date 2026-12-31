@@ -306,8 +306,10 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
         let bus = SENSOR_BUS.init(critical_section::Mutex::new(RefCell::new(i2c)));
         spawner.spawn(oximesh_fw_esp32s3::sensor_task::run(bus).expect("sensor task"));
     }
-    // Only the expander's radio reset reads the bus a second time.
-    #[cfg(not(oximesh_pin = "radio_reset_pca9535-p13"))]
+    #[cfg(not(any(
+        oximesh_pin = "radio_reset_pca9535-p13",
+        oximesh_pin = "battery_ctrl_pca9535-p10"
+    )))]
     let _ = shared_i2c;
     #[cfg(not(oximesh_pin = "i2c_oled_sda"))]
     let _ = (vext, oled_reset);
@@ -354,6 +356,15 @@ async fn run_board(spawner: Spawner, peripherals: Peripherals) -> ! {
             peripherals.ADC1,
             board_pin!(peripherals, battery),
             board_pin!(peripherals, battery_ctrl),
+        )
+        .expect("battery task"),
+    );
+    #[cfg(all(oximesh_pin = "battery", oximesh_pin = "battery_ctrl_pca9535-p10"))]
+    spawner.spawn(
+        oximesh_fw_esp32s3::battery_task::run_expander(
+            peripherals.ADC1,
+            board_pin!(peripherals, battery),
+            shared_i2c.expect("battery divider I2C bus"),
         )
         .expect("battery task"),
     );

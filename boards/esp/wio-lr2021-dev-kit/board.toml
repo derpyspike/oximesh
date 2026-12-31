@@ -39,6 +39,7 @@ gps = false
 # USER on GPIO46: 10k pull-up, pressed = low, and a strapping pin. For manual
 # download mode, hold both USER (GPIO46) and BOOT (GPIO0) while releasing RESET.
 button_active_high = false
+battery_multiplier = 2.0
 # Octal (OPI) PSRAM. The node table lives there: 200 nodes, as C++ on an
 # 8 MB ESP32-S3.
 psram = true
@@ -68,10 +69,10 @@ rx_boost = true
 max_power = 22
 
 [pins]
-# USER button. No led_power: the user LED is the expander's P06 (active low),
-# and no battery pin is wired yet (the divider is the expander's P10 into
-# GPIO8).
+# USER button. No led_power: the user LED is the expander's P06 (active low).
 button = 46
+battery = 8
+battery_ctrl = "pca9535-p10"
 
 [[i2c]]
 name = "oled"

@@ -630,9 +630,13 @@ fn pins_of(manifest: &Table, family: Family, path: &Path) -> Vec<Pin> {
                     });
                 (key, name.clone(), Some(port * 32 + pin))
             }
-            // The Wio-LR2021's reset has no HAL field. The cfg selects its
-            // PCA9535-backed driver.
-            (Family::Esp, Value::String(name)) if key == "radio_reset" && name == "pca9535-p13" => {
+            // Expander lines have no HAL field. The cfg selects their driver.
+            (Family::Esp, Value::String(name))
+                if matches!(
+                    (key.as_str(), name.as_str()),
+                    ("radio_reset", "pca9535-p13") | ("battery_ctrl", "pca9535-p10")
+                ) =>
+            {
                 (format!("{key}_{name}"), String::new(), None)
             }
             _ => panic!(
